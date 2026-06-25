@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}Morning Briefing{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1 id="brief-greeting">Good morning</h1>
+    <p class="text-muted text-sm" id="brief-sub">What happened while you were away…</p>
+  </div>
+  <button class="btn btn-secondary btn-sm" onclick="loadBrief()">↻ Refresh</button>
+</div>
+
+<div id="brief-body">
+  <div style="padding:40px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+</div>
+
+<!-- AI engine: run the recruitment AI on Anthropic Claude -->
+<div class="card" id="ai-card" style="margin-top:8px">
+  <div class="card-header">
+    <span class="card-title">🧠 AI engine</span>
+    <span id="ai-status" class="text-muted text-xs"></span>
+  </div>
+  <div class="card-body">
+    <p class="text-muted" style="font-size:12px;margin-bottom:10px">
+      The recruitment AI (candidate scoring, the WhatsApp conversation agent, message wording, daily plan)
+      can run on <strong>Anthropic Claude</strong>. Paste an Anthropic API key (from
+      <code>console.anthropic.com → API keys</code>) and it switches over — everything else stays the same.
+    </p>
+    <div class="form-group"><label>Anthropic API key</label>
+      <input type="password" id="ai-key" placeholder="sk-ant-..." style="font-family:monospace;font-size:12px"></div>
+    <button class="btn btn-primary btn-sm" onclick="saveAI(this)">🧠 Switch to Claude</button>
+    <span id="ai-msg" style="font-size:12px;margin-left:10px"></span>
+  </div>
+</div>
+
+<!-- Optional: connect Google for hands-off Gmail/Calendar refresh -->
+<div class="card" id="gconnect-card" style="margin-top:8px">
+  <div class="card-header">
+    <span class="card-title">🔗 Auto-refresh Gmail &amp; Calendar (optional)</span>
+    <span id="gconnect-status" class="text-muted text-xs"></span>
+  </div>
+  <div class="card-body">
+    <p class="text-muted" style="font-size:12px;margin-bottom:10px">
+      Right now this briefing's inbox/calendar refresh while the assistant is working.
+      To keep it updating <strong>every 20 minutes on its own</strong> (even overnight), paste a Google
+      <strong>service-account key</strong> once. Your Workspace admin creates it with Gmail + Calendar
+      read access (domain-wide delegation). Nothing else to set up — the assistant handles the rest.
+    </p>
+    <div class="form-group"><label>Mailbox to read</label>
+      <input type="email" id="g-subject" placeholder="kirti@kgirdharlal.com"></div>
+    <div class="form-group"><label>Service-account JSON key</label>
+      <textarea id="g-json" placeholder='{ "type": "service_account", "client_email": "...", "private_key": "..." }' style="min-height:90px;font-family:monospace;font-size:11px"></textarea></div>
+    <button class="btn btn-primary btn-sm" onclick="saveGoogle(this)">💾 Save &amp; connect</button>
+    <span id="g-msg" style="font-size:12px;margin-left:10px"></span>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function fmtTime(iso){ return tIST(iso); }   // UTC -> IST (global helper)
+
+async function loadBrief(){
+  const body=document.getElementById('brief-body');
+  body.innerHTML='<div style="padding:40px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>';
+  let d;
+  try{ d=await api('/api/v1/memory/morning-brief'); }
+  catch(e){ body.innerHTML=`<div class="alert alert-error">Couldn't load the briefing: ${esc(e.message)}</div>`; return; }
+
+  document.getElementById('brief-greeting').textContent=d.greeting||'Good morning';
+  document.getElementById('brief-sub').textContent=
+    `Covering the last ${d.window_hours}h`+(d.last_sync_at?` · last synced ${fmtTime(d.last_sync_at)}`:'');
+
+  const wa=d.whatsapp||{}, em=d.email||{}, cal=d.calendar||{}, act=d.action_needed||{};
+
+  body.innerHTML=`
+  <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:20px">
+    <div class="kpi green"><div class="kpi-label">WhatsApp replies</div><div class="kpi-value">${wa.new_replies||0}</div><div class="kpi-sub">while you were away</div></div>
+    <div class="kpi purple"><div class="kpi-label">Interviews today</div><div class="kpi-value">${(cal.today||[]).length}</div><div class="kpi-sub">confirmed</div></div>
+    <div class="kpi yellow"><div class="kpi-label">Warm leads</div><div class="kpi-value">${(act.interested_to_schedule||[]).length}</div><div class="kpi-sub">said yes — to schedule</div></div>
+    <div class="kpi blue"><div class="kpi-label">Emails sent</div><div class="kpi-value">${em.sent||0}</div><div class="kpi-sub">${em.bounced?em.bounced+' bounced':'by the system'}</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card"><div class="card-header"><span class="card-title">💬 WhatsApp replies</span></div>
+      <div class="card-body">${(wa.items&&wa.items.length)?wa.items.map(r=>`
+        <div style="padding:8px 0;border-bottom:1px solid var(--border-subtle)">
+          <div style="font-weight:600;font-size:12.5px">${esc(r.candidate)} <span class="text-muted" style="font-weight:400">· ${fmtTime(r.ts)}</span></div>
+          <div style="font-size:12px;color:var(--text-secondary)">${esc(r.text)}</div>
+        </div>`).join(''):'<p class="text-muted" style="font-size:12.5px">No new replies.</p>'}</div></div>
+
+    <div class="card"><div class="card-header"><span class="card-title">📧 Job applicants &amp; responses</span>${em.inbox?`<span class="text-muted text-xs">${em.inbox.unread} unread · snapshot ${fmtTime(em.inbox.fetched_at)}</span>`:''}</div>
+      <div class="card-body">${(em.inbox&&em.inbox.recent&&em.inbox.recent.length)?em.inbox.recent.map(m=>`
+        <div style="padding:7px 0;border-bottom:1px solid var(--border-subtle)">
+          <div style="font-size:12.5px;font-weight:${m.unread?'700':'500'}">${esc(m.subject||'(no subject)')} ${m.unread?'<span class="badge badge-blue" style="font-size:9px">new</span>':''}</div>
+          <div style="font-size:11px;color:var(--text-muted)">${esc(m.from||'')} · ${fmtTime(m.date)}</div>
+        </div>`).join(''):`<p class="text-muted" style="font-size:12px">${esc(em.note||'No inbox snapshot yet.')}</p>`}</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card"><div class="card-header"><span class="card-title">📅 Calendar — interviews</span></div>
+      <div class="card-body">
+        <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;margin-bottom:4px">Today</div>
+        ${(cal.today&&cal.today.length)?cal.today.map(i=>`<div style="font-size:12.5px;padding:3px 0">🟢 ${esc(i.candidate)} — ${esc(i.role)} <span class="text-muted">${fmtTime(i.when)}</span></div>`).join(''):'<p class="text-muted" style="font-size:12px">Nothing today.</p>'}
+        <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;margin:10px 0 4px">Upcoming</div>
+        ${(cal.upcoming&&cal.upcoming.length)?cal.upcoming.map(i=>`<div style="font-size:12.5px;padding:3px 0">▫ ${esc(i.candidate)} — ${esc(i.role)} <span class="text-muted">${fmtTime(i.when)}</span></div>`).join(''):'<p class="text-muted" style="font-size:12px">None scheduled.</p>'}
+        <p class="text-muted" style="font-size:10.5px;margin-top:8px">${esc(cal.note||'')}</p>
+      </div></div>
+  </div>
+
+  <div class="card"><div class="card-header"><span class="card-title">✅ Needs your attention</span></div>
+    <div class="card-body">
+      ${(act.interested_to_schedule&&act.interested_to_schedule.length)?`
+        <div style="font-size:12.5px;margin-bottom:8px"><strong>${act.interested_to_schedule.length}</strong> interested candidate(s) waiting for an interview slot:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${act.interested_to_schedule.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-green" style="cursor:pointer">${esc(c.candidate)}</a>`).join('')}</div>`:''}
+      ${act.interviews_to_log_outcome?`<div style="font-size:12.5px">📝 <strong>${act.interviews_to_log_outcome}</strong> completed interview(s) need an outcome logged — <a href="/ui/interviews" style="color:var(--accent)">open Interviews</a>.</div>`:''}
+      ${(!(act.interested_to_schedule||[]).length && !act.interviews_to_log_outcome)?'<p class="text-muted" style="font-size:12.5px">Nothing urgent. 🎉</p>':''}
+      <p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(em.note||'')}</p>
+    </div></div>`;
+}
+async function refreshGStatus(){
+  try{
+    const s=await api('/api/v1/memory/google-credentials');
+    document.getElementById('gconnect-status').textContent =
+      s.configured ? ('Connected · '+(s.impersonate_email||'')) : 'Not connected — refreshes while assistant is active';
+    if(s.configured){ document.getElementById('g-subject').value=s.impersonate_email||''; }
+  }catch(e){}
+}
+async function saveGoogle(btn){
+  const subject=document.getElementById('g-subject').value.trim();
+  const json=document.getElementById('g-json').value.trim();
+  const msg=document.getElementById('g-msg');
+  if(!subject||!json){ msg.style.color='var(--red)'; msg.textContent='Enter both the mailbox and the JSON key.'; return; }
+  btn.disabled=true; msg.style.color='var(--text-muted)'; msg.textContent='Connecting…';
+  try{
+    const r=await api('/api/v1/memory/google-credentials',{method:'POST',body:{service_account_json:json,impersonate_email:subject}});
+    const g=r.first_sync||{};
+    msg.style.color='var(--accent)';
+    msg.textContent = g.error==='auth_failed'
+      ? 'Saved, but Google refused access — ask your admin to enable domain-wide delegation for Gmail+Calendar read scopes.'
+      : `Connected ✓ (pulled ${g.gmail||0} emails, ${g.calendar||0} events). It now refreshes every 20 min.`;
+    document.getElementById('g-json').value='';
+    refreshGStatus(); loadBrief();
+  }catch(e){ msg.style.color='var(--red)'; msg.textContent=e.message; }
+  btn.disabled=false;
+}
+async function refreshAIStatus(){
+  try{
+    const s=await api('/api/v1/memory/ai-engine');
+    document.getElementById('ai-status').textContent =
+      'Running on '+(s.provider==='claude'?'Claude':s.provider==='gemini'?'Gemini':'—')+(s.model?(' · '+s.model):'');
+  }catch(e){}
+}
+async function saveAI(btn){
+  const key=document.getElementById('ai-key').value.trim();
+  const msg=document.getElementById('ai-msg');
+  if(!key){ msg.style.color='var(--red)'; msg.textContent='Paste your Anthropic API key first.'; return; }
+  btn.disabled=true; msg.style.color='var(--text-muted)'; msg.textContent='Switching…';
+  try{
+    const r=await api('/api/v1/memory/ai-engine',{method:'POST',body:{anthropic_api_key:key,provider:'claude'}});
+    msg.style.color='var(--accent)';
+    msg.textContent='Now running on '+(r.provider==='claude'?('Claude ✓ ('+(r.model||'')+')'):r.provider);
+    document.getElementById('ai-key').value='';
+    refreshAIStatus();
+  }catch(e){ msg.style.color='var(--red)'; msg.textContent=e.message; }
+  btn.disabled=false;
+}
+loadBrief();
+refreshGStatus();
+refreshAIStatus();
+</script>
+{% endblock %}

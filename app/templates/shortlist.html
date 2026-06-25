@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}Shortlist{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Shortlist</h1>
+    <p class="text-muted text-sm">Candidate pipeline by job</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="filter-bar">
+    <div class="filter-group">
+      <span class="filter-label">Job</span>
+      <select id="job-filter" onchange="loadShortlist()" class="filter-select">
+        <option value="">All jobs</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Status</span>
+      <select id="status-filter" onchange="loadShortlist()" class="filter-select">
+        <option value="">All statuses</option>
+        <option value="SHORTLISTED">Shortlisted</option>
+        <option value="PENDING">Pending review</option>
+        <option value="CONTACTED">Contacted</option>
+        <option value="INTERESTED">Interested</option>
+        <option value="INTERVIEW_SCHEDULED">Interview Scheduled</option>
+        <option value="REJECTED">Rejected</option>
+        <option value="DROPPED">Dropped</option>
+        <option value="HIRED">Hired</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Min Score</span>
+      <input type="number" id="score-filter" value="0" min="0" max="100" onchange="loadShortlist()"
+        class="filter-select" style="width:72px">
+    </div>
+    <div class="filter-group">
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer">
+        <input type="checkbox" id="hide-nocontact" checked onchange="loadShortlist()">
+        Hide candidates with no contact info
+      </label>
+    </div>
+    <div style="margin-left:auto">
+      <button class="btn btn-primary btn-sm" onclick="bulkOutreach()" id="bulk-btn">▶ Bulk Outreach</button>
+    </div>
+  </div>
+
+  <div class="card-header" style="border-top:none;border-bottom:1px solid var(--border-subtle)">
+    <span class="card-title" id="sl-count">Shortlist</span>
+  </div>
+  <div id="sl-table-body">
+    <div style="padding:28px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+<!-- Notes modal -->
+<div id="notes-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <span class="modal-title">Recruiter Notes</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('notes-modal')">✕</button>
+    </div>
+    <div class="form-group">
+      <label>Notes</label>
+      <textarea id="notes-text" placeholder="e.g. Strong communication, 2 yrs HR ops…" style="min-height:90px"></textarea>
+    </div>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-primary" onclick="saveNotes()">Save</button>
+      <button class="btn btn-secondary" onclick="hideModal('notes-modal')">Cancel</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const STATUS_COLORS={SHORTLISTED:'badge-green',PENDING:'badge-yellow',REJECTED:'badge-red',CONTACTED:'badge-blue',INTERESTED:'badge-green',NOT_INTERESTED:'badge-red',INTERVIEW_SCHEDULED:'badge-purple',HIRED:'badge-green',DROPPED:'badge-grey'};
+const STATUS_OPTIONS=['SHORTLISTED','PENDING','CONTACTED','INTERESTED','NOT_INTERESTED','INTERVIEW_SCHEDULED','HIRED','REJECTED','DROPPED'];
+
+let jobsMap={};
+let _notesEntryId=null;
+
+async function init(){
+  const jobs=await api('/api/v1/jobs?limit=100');
+  jobsMap=Object.fromEntries(jobs.map(j=>[j.id,j]));
+  const sel=document.getElementById('job-filter');
+  jobs.forEach(j=>{
+    const opt=document.createElement('option');
+    opt.value=j.id;opt.textContent=j.title+(j.company?' ('+j.company+')':'');
+    sel.appendChild(opt);
+  });
+  // Honor ?job= param
+  const params=new URLSearchParams(location.search);
+  if(params.get('job'))sel.value=params.get('job');
+  loadShortlist();
+}
+
+async function loadShortlist(){
+  const jobId=document.getElementById('job-filter').value;
+  const status=document.getElementById('status-filter').value;
+  const minScore=document.getElementById('score-filter').value||0;
+  let url=`/api/v1/shortlist?limit=200&min_score=${minScore}`;
+  if(jobId)url+=`&job_id=${jobId}`;
+  if(status)url+=`&status=${status}`;
+  let entries=await api(url);
+  // Hide candidates we have no way to contact (no valid email or mobile),
+  // unless the owner unticks the box to review them.
+  const hideNoContact=document.getElementById('hide-nocontact').checked;
+  if(hideNoContact)entries=entries.filter(e=>e.reachable!==false);
+  document.getElementById('sl-count').textContent=`Shortlist (${entries.length})`;
+
+  const body=document.getElementById('sl-table-body');
+  if(!entries.length){
+    body.innerHTML='<div class="empty-state"><div class="empty-state-icon">◈</div><p>No entries match this filter.</p></div>';return;
+  }
+
+  const candIds=[...new Set(entries.map(e=>e.candidate_id))];
+  const candMap={};
+  await Promise.all(candIds.slice(0,60).map(async id=>{
+    try{candMap[id]=await api('/api/v1/candidates/'+id)}catch(e){}
+  }));
+
+  body.innerHTML=`<div class="table-wrap"><table>
+    <thead><tr><th>Candidate</th><th>Job</th><th>Score</th><th>Status</th><th>Notes</th><th class="tr-action">Actions</th></tr></thead>
+    <tbody>${entries.map(e=>{
+      const c=candMap[e.candidate_id];
+      const j=jobsMap[e.job_id];
+      const sc=e.score||0;
+      const scColor=sc>=65?'#34d399':sc>=40?'#fbbf24':'#f87171';
+      return`<tr>
+        <td>
+          <a href="/ui/candidate/${e.candidate_id}" style="font-weight:600;font-size:12.5px;color:var(--text-primary);text-decoration:none" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--text-primary)'">${c?esc(c.name):'#'+e.candidate_id}</a>
+          ${e.reachable===false?`<span class="badge badge-yellow" style="font-size:9.5px;margin-left:6px" title="No valid email or phone on record — add contact info before reaching out">⚠ No contact</span>`:''}
+          <div style="font-size:11px;color:var(--text-muted)">${c?esc(c.location||c.current_role||''):''}</div>
+        </td>
+        <td style="font-size:12px;color:var(--text-secondary)">${j?esc(j.title):'#'+e.job_id}</td>
+        <td>
+          <div class="score-bar-wrap">
+            <div class="score-bar"><div class="score-fill" style="width:${sc}%;background:${scColor}"></div></div>
+            <span class="score-text" style="color:${scColor}">${sc.toFixed(0)}</span>
+          </div>
+        </td>
+        <td>
+          <select class="badge ${STATUS_COLORS[e.status]||'badge-grey'}" onchange="updateStatus(${e.id},this.value)"
+            style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
+            ${STATUS_OPTIONS.map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:#27272a;color:#e4e4e7">${s.replace(/_/g,' ')}</option>`).join('')}
+          </select>
+        </td>
+        <td style="font-size:11.5px;color:var(--text-muted);max-width:160px" class="truncate" title="${esc(e.recruiter_notes||'')}">
+          ${e.recruiter_notes?esc(e.recruiter_notes):'<span style="color:var(--text-dim)">–</span>'}
+        </td>
+        <td class="tr-action">
+          <div class="flex gap-2">
+            ${c&&c.email?`<button class="btn btn-secondary btn-sm" onclick="sendOutreach(${e.job_id},${e.candidate_id})" title="Email">✉</button>`:''}
+            ${c&&(c.phone||c.whatsapp)?`<button class="btn btn-secondary btn-sm" onclick="sendWhatsApp(${e.job_id},${e.candidate_id})" title="WhatsApp">💬</button>`:''}
+            <button class="btn btn-ghost btn-sm" onclick="openNotes(${e.id},'${esc(e.recruiter_notes||'')}')" title="Notes">📝</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+
+async function updateStatus(entryId,newStatus){
+  try{
+    await api('/api/v1/shortlist/'+entryId,{method:'PATCH',body:{status:newStatus}});
+    showToast('Status → '+newStatus.replace(/_/g,' '),'success');
+  }catch(e){showToast('Update failed','error');loadShortlist()}
+}
+
+async function sendOutreach(jobId,candidateId){
+  try{
+    await api(`/api/v1/outreach/send?candidate_id=${candidateId}&job_id=${jobId}&channel=EMAIL&outreach_type=INITIAL_CONTACT`,{method:'POST'});
+    showToast('Email queued','success');
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+async function sendWhatsApp(jobId,candidateId){
+  try{
+    await api(`/api/v1/outreach/send?candidate_id=${candidateId}&job_id=${jobId}&channel=WHATSAPP&outreach_type=INITIAL_CONTACT`,{method:'POST'});
+    showToast('WhatsApp queued','success');
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+async function bulkOutreach(){
+  const jobId=document.getElementById('job-filter').value;
+  if(!jobId){showToast('Select a specific job first','error');return}
+  const btn=document.getElementById('bulk-btn');
+  btn.disabled=true;btn.textContent='Sending…';
+  try{
+    const res=await api(`/api/v1/outreach/bulk/${jobId}?channel=EMAIL`,{method:'POST'});
+    showToast(`Sent ${res.sent} / ${res.total}`,'success');
+    loadShortlist();
+  }catch(e){showToast('Failed: '+e.message,'error')}
+  btn.disabled=false;btn.textContent='▶ Bulk Outreach';
+}
+
+function openNotes(entryId,current){
+  _notesEntryId=entryId;
+  document.getElementById('notes-text').value=current;
+  showModal('notes-modal');
+}
+
+async function saveNotes(){
+  if(!_notesEntryId)return;
+  const notes=document.getElementById('notes-text').value;
+  try{
+    await api('/api/v1/shortlist/'+_notesEntryId,{method:'PATCH',body:{recruiter_notes:notes}});
+    showToast('Notes saved','success');
+    hideModal('notes-modal');
+    loadShortlist();
+  }catch(e){showToast('Failed','error')}
+}
+
+init();
+</script>
+{% endblock %}

@@ -1,0 +1,403 @@
+"""THE one outreach service — Email, WhatsApp, SMS, Call (placeholder).
+
+All channels route through send_outreach().  Channel implementations are
+self-contained; adding a new provider means adding a new _send_* function.
+"""
+import asyncio
+from datetime import datetime
+from typing import Optional
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models.outreach import OutreachLog, OutreachChannel, OutreachStatus, OutreachType
+from app.models.candidate import Candidate
+from app.models.job import Job
+from app.config import get_settings
+from app.utils.interview_format import schedule_block
+from app.utils.logging import get_logger
+from app.utils.retry import with_retry
+
+logger = get_logger(__name__)
+settings = get_settings()
+
+# ── Message templates ──────────────────────────────────────────────────────────
+
+def _render_initial_contact(candidate: Candidate, job: Job) -> tuple[str, str]:
+    subject = f"Exciting Opportunity: {job.title} at {job.company or 'our company'}"
+    if job.salary_min:
+        _sal = f"₹{int(job.salary_min):,}"
+        if job.salary_max:
+            _sal += f"–₹{int(job.salary_max):,}"
+        salary_line = f"{_sal}/month"
+    else:
+        salary_line = "No bar for the right candidate"
+    body = f"""Hi {candidate.name},
+
+I hope this message finds you well.
+
+We came across your profile and believe you could be a great fit for the role of
+{job.title} at {job.company or 'our company'}.
+
+Role details:
+• Position   : {job.title}
+• Location   : {job.location or 'TBD'}
+• Experience : {job.experience_min or ''}–{job.experience_max or ''} years
+• Salary     : {salary_line}
+
+If you are interested or would like more details, please reply with:
+1. Current CTC & Expected CTC
+2. Notice period / availability
+3. Current location
+
+Warm regards,
+Kirti Chand
+HR Manager | K. Girdharlal International Pvt. Ltd.
+Ph: 9033410606 | hr@kgirdharlal.com
+"""
+    return subject, body
+
+
+def _render_slot_proposal(candidate: Candidate, job: Job, slots: list[str], token: str) -> tuple[str, str]:
+    slot_lines = "\n".join(f"  • {s}" for s in slots)
+    confirm_url = f"{settings.interview_confirmation_base_url}/confirm/{token}"
+    subject = f"Interview Slots — {job.title}"
+    body = f"""Hi {candidate.name},
+
+Great news! We'd love to invite you for a face-to-face interview for the {job.title} role.
+
+Please pick a slot that works for you:
+{slot_lines}
+
+Confirm your preferred slot here:
+{confirm_url}
+
+Once you confirm, your interview details will be:
+
+{schedule_block(designation=job.title)}
+"""
+    return subject, body
+
+
+def _render_reminder(candidate: Candidate, job: Job, scheduled_at: datetime, location: Optional[str]) -> tuple[str, str]:
+    subject = f"Interview Reminder — {job.title} tomorrow"
+    body = f"""Hi {candidate.name},
+
+This is a friendly reminder about your face-to-face interview tomorrow.
+
+{schedule_block(designation=job.title, scheduled_at=scheduled_at)}
+
+If you need to reschedule, just reply to this message.
+"""
+    return subject, body
+
+
+# ── Channel implementations ────────────────────────────────────────────────────
+
+@with_retry(max_attempts=3, wait_min=1.0, wait_max=8.0, exceptions=(Exception,))
+async def _send_email(to: str, subject: str, body: str, candidate_name: str = "", role: str = "") -> str:
+    """Send email: Google Sheets Email Queue (primary) → SMTP (fallback)."""
+    # Primary: write to Sheets Email Queue (Apps Script sends within 5 min)
+    if settings.use_sheets_email_queue:
+        from app.services.email_queue_sheets import queue_email
+        queued = await queue_email(
+            to=to, subject=subject, body=body,
+            candidate_name=candidate_name, role=role,
+        )
+        if queued:
+            return f"queue-{hash(to + subject)}"
+
+    # If no SMTP password configured, mock immediately (avoids hanging TCP connection)
+    if not settings.smtp_password:
+        logger.warning("MOCK email (dev) to %s | %s", to, subject[:60])
+        return f"mock-email-{hash(to)}"
+
+    # Fallback: direct SMTP
+    try:
+        import aiosmtplib
+        from email.message import EmailMessage
+        msg = EmailMessage()
+        msg["From"] = f"{settings.email_from_name} <{settings.email_from_address}>"
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.set_content(body)
+        await aiosmtplib.send(
+            msg,
+            hostname=settings.smtp_host,
+            port=settings.smtp_port,
+            username=settings.smtp_user,
+            password=settings.smtp_password,
+            start_tls=True,
+            timeout=10,
+        )
+        logger.info("Email sent (SMTP) to %s subject=%r", to, subject)
+        return f"email-{hash(to + subject)}"
+    except Exception as exc:
+        if settings.app_env == "development":
+            logger.warning("MOCK email to %s | %s | %s", to, subject, str(exc)[:80])
+            return f"mock-email-{hash(to)}"
+        raise
+
+
+@with_retry(max_attempts=2, exceptions=(Exception,))
+async def _send_whatsapp(to: str, body: str, db=None) -> str:
+    """Send WhatsApp through the ONE unified sender (whatsapp_openclaw.send_whatsapp):
+    DB queue (the Baileys bridge polls it) → direct WAHA. Passing the db session is
+    what lets outreach actually queue to the bridge instead of silently mocking."""
+    from app.services.whatsapp_openclaw import send_whatsapp as _wa_send
+    msg_id = await _wa_send(to, body, db=db)
+    if msg_id:
+        return msg_id
+    if settings.app_env == "development":
+        logger.warning("MOCK WhatsApp to %s: %s", to, body[:60])
+        return f"mock-wa-{hash(to)}"
+    raise RuntimeError("WhatsApp not sent — bridge offline and WAHA not configured")
+
+
+@with_retry(max_attempts=2, exceptions=(Exception,))
+async def _send_sms(to: str, body: str) -> str:
+    """Send via Twilio SMS."""
+    if settings.app_env == "development" or not settings.twilio_account_sid:
+        logger.warning("MOCK SMS to %s: %s", to, body[:60])
+        return f"mock-sms-{hash(to)}"
+    import httpx
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{settings.twilio_account_sid}/Messages.json"
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            url,
+            data={"From": settings.twilio_sms_from, "To": to, "Body": body},
+            auth=(settings.twilio_account_sid, settings.twilio_auth_token),
+            timeout=15,
+        )
+        resp.raise_for_status()
+        return resp.json().get("sid", "unknown")
+
+
+async def _send_call(to: str, body: str) -> str:
+    """Call workflow placeholder — logs intent, returns placeholder ID."""
+    logger.info("CALL QUEUED for %s — script: %s", to, body[:80])
+    return f"call-placeholder-{hash(to)}"
+
+
+async def _send_platform_message(profile_url: str, body: str) -> str:
+    """Log a message intended for a closed platform (CAD Crowd, LinkedIn, etc).
+
+    No API access to these platforms, so the message is stored for the
+    recruiter to send manually through the platform's interface.
+    """
+    logger.info("PLATFORM_MESSAGE logged for %s — send manually: %s", profile_url, body[:80])
+    return f"platform-{hash(profile_url)}"
+
+
+# ── Public API ─────────────────────────────────────────────────────────────────
+
+async def send_outreach(
+    *,
+    candidate: Candidate,
+    job: Job,
+    channel: OutreachChannel,
+    outreach_type: OutreachType,
+    db: AsyncSession,
+    subject: Optional[str] = None,
+    body: Optional[str] = None,
+    slots: Optional[list[str]] = None,
+    confirmation_token: Optional[str] = None,
+    scheduled_at: Optional[datetime] = None,
+    location: Optional[str] = None,
+) -> OutreachLog:
+    """Send a single outreach message on the given channel and log it.
+
+    Callers pass body/subject directly or let the service render them
+    from outreach_type.
+    """
+    # Auto-render message if not provided
+    if body is None:
+        # Try AI-personalized message for initial contact
+        if outreach_type == OutreachType.INITIAL_CONTACT:
+            from app.services.ai_scoring import ai_generate_outreach
+            try:
+                ch_name = channel.value if hasattr(channel, 'value') else str(channel)
+                ai_subject, ai_body = await ai_generate_outreach(candidate, job, channel=ch_name)
+                if ai_subject and ai_body:
+                    subject, body = ai_subject, ai_body
+            except Exception:
+                pass  # fall through to template
+        # Template fallback
+        if body is None:
+            if outreach_type == OutreachType.INITIAL_CONTACT:
+                subject, body = _render_initial_contact(candidate, job)
+            elif outreach_type == OutreachType.SLOT_PROPOSAL and slots and confirmation_token:
+                subject, body = _render_slot_proposal(candidate, job, slots, confirmation_token)
+            elif outreach_type == OutreachType.REMINDER and scheduled_at:
+                subject, body = _render_reminder(candidate, job, scheduled_at, location)
+            else:
+                body = body or "Please reply to confirm your interest."
+                subject = subject or f"Regarding {job.title}"
+
+    log = OutreachLog(
+        candidate_id=candidate.id,
+        job_id=job.id,
+        channel=channel,
+        outreach_type=outreach_type,
+        subject=subject,
+        message=body,
+        status=OutreachStatus.PENDING,
+    )
+    db.add(log)
+    await db.flush()
+
+    try:
+        effective_channel, recipient = _resolve_channel(candidate, channel)
+
+        # Update log with the actual channel used (may differ from requested)
+        log.channel = effective_channel
+
+        if effective_channel == OutreachChannel.UNREACHABLE:
+            log.status = OutreachStatus.FAILED
+            log.error_detail = "No reachable contact — no email, phone, or platform profile"
+            logger.warning(
+                "Outreach UNREACHABLE: candidate=%d (%s) job=%d",
+                candidate.id, candidate.name, log.job_id,
+            )
+            return log
+
+        if effective_channel == OutreachChannel.PLATFORM_MESSAGE:
+            msg_id = await _send_platform_message(recipient, body)
+        elif effective_channel == OutreachChannel.EMAIL:
+            msg_id = await _send_email(
+                recipient, subject or "", body,
+                candidate_name=candidate.name,
+                role=candidate.current_role or "",
+            )
+        elif effective_channel == OutreachChannel.WHATSAPP:
+            msg_id = await _send_whatsapp(recipient, body, db=db)
+        elif effective_channel == OutreachChannel.SMS:
+            msg_id = await _send_sms(recipient, body)
+        else:
+            msg_id = await _send_call(recipient, body)
+
+        log.status = OutreachStatus.SENT
+        log.sent_at = datetime.utcnow()
+        log.provider_message_id = msg_id
+        logger.info(
+            "Outreach sent: log_id=%d channel=%s candidate=%d",
+            log.id, effective_channel, candidate.id,
+        )
+
+    except Exception as exc:
+        log.status = OutreachStatus.FAILED
+        log.error_detail = str(exc)[:500]
+        logger.error("Outreach failed: log_id=%d error=%s", log.id, exc)
+
+    return log
+
+
+def _resolve_channel(
+    candidate: Candidate, requested: OutreachChannel
+) -> tuple[OutreachChannel, str]:
+    """Return (channel, recipient) choosing the best available contact method.
+
+    Priority: requested channel → email → phone (WhatsApp/SMS) → platform profile → unreachable
+
+    A phone is only usable for WhatsApp/SMS/Call when it normalizes to a valid
+    Indian mobile — junk numbers ("NA", landlines, <10 digits) are treated as
+    NO phone, so the candidate falls back to email/platform or is reported
+    UNREACHABLE (surfaced in Needs Fixing) rather than messaged with garbage.
+    """
+    from app.utils.phone import normalize_indian_mobile
+
+    raw_mobile = candidate.whatsapp or candidate.phone
+    valid_mobile = normalize_indian_mobile(raw_mobile)
+
+    # Try the explicitly requested channel first
+    if requested == OutreachChannel.EMAIL and candidate.email:
+        return OutreachChannel.EMAIL, candidate.email
+    if requested == OutreachChannel.WHATSAPP and valid_mobile:
+        return OutreachChannel.WHATSAPP, valid_mobile
+    if requested in (OutreachChannel.SMS, OutreachChannel.CALL) and valid_mobile:
+        return requested, valid_mobile
+    if requested == OutreachChannel.PLATFORM_MESSAGE and candidate.source_ref:
+        return OutreachChannel.PLATFORM_MESSAGE, candidate.source_ref
+
+    # Auto-fallback chain
+    if candidate.email:
+        return OutreachChannel.EMAIL, candidate.email
+    if valid_mobile:
+        return OutreachChannel.WHATSAPP, valid_mobile
+    if candidate.source_ref:
+        return OutreachChannel.PLATFORM_MESSAGE, candidate.source_ref
+
+    return OutreachChannel.UNREACHABLE, ""
+
+
+async def send_bulk_outreach(
+    *,
+    candidates: list[Candidate],
+    job: Job,
+    channel: OutreachChannel,
+    outreach_type: OutreachType,
+    db: AsyncSession,
+    delay_seconds: float = 2.0,
+    max_per_minute: int = 20,
+) -> list[OutreachLog]:
+    """Send outreach to many candidates with rate limiting.
+
+    Enforces max_per_minute to avoid triggering Gmail / Twilio rate limits.
+    Default 2s delay between sends = 30/min, well under Gmail's 100/min quota.
+    """
+    logs: list[OutreachLog] = []
+    min_delay = 60.0 / max_per_minute
+    effective_delay = max(delay_seconds, min_delay)
+
+    for i, candidate in enumerate(candidates):
+        log = await send_outreach(
+            candidate=candidate,
+            job=job,
+            channel=channel,
+            outreach_type=outreach_type,
+            db=db,
+        )
+        logs.append(log)
+        if effective_delay > 0 and i < len(candidates) - 1:
+            await asyncio.sleep(effective_delay)
+    return logs
+
+
+async def queue_email_direct(
+    *,
+    to: str,
+    subject: str,
+    body: str,
+    candidate_name: str = "",
+    role: str = "",
+    priority: str = "NORMAL",
+) -> bool:
+    """Queue an email without a DB session — for use from cron handlers or admin scripts.
+
+    Tries Sheets queue first (Apps Script picks up within 5 min), then falls
+    back to direct SMTP if Sheets is unavailable or not configured.
+    Returns True on success (either path), False only if both fail.
+    """
+    # Path 1: Sheets queue → Apps Script sends within 5 minutes
+    if settings.use_sheets_email_queue:
+        from app.services.email_queue_sheets import queue_email
+        ok = await queue_email(
+            to=to, subject=subject, body=body,
+            candidate_name=candidate_name, role=role, priority=priority,
+        )
+        if ok:
+            return True
+        logger.warning("queue_email_direct: Sheets queue failed, trying SMTP fallback")
+
+    # Path 2: Direct SMTP send
+    if settings.smtp_password:
+        try:
+            await _send_email(to, subject, body, candidate_name=candidate_name, role=role)
+            logger.info("queue_email_direct: sent via SMTP to %s", to)
+            return True
+        except Exception as exc:
+            logger.error("queue_email_direct: SMTP failed: %s", exc)
+            return False
+
+    logger.error(
+        "queue_email_direct: no delivery method configured. "
+        "Set APPS_SCRIPT_WEB_APP_URL (preferred) or SMTP_PASSWORD in Vercel env vars."
+    )
+    return False

@@ -1,0 +1,28 @@
+"""WhatsApp outgoing message queue — polled by the Baileys bridge every 3 s."""
+import enum
+from datetime import datetime
+from sqlalchemy import Integer, String, Text, DateTime, Enum as SAEnum
+from sqlalchemy.orm import Mapped, mapped_column
+from app.database import Base
+
+
+class WAQueueStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    SENT = "SENT"
+    FAILED = "FAILED"
+
+
+class WAQueue(Base):
+    __tablename__ = "wa_queue"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[WAQueueStatus] = mapped_column(
+        SAEnum(WAQueueStatus), default=WAQueueStatus.PENDING, nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

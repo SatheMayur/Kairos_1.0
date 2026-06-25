@@ -1,0 +1,610 @@
+{% extends "base.html" %}
+{% block title %}Import Candidates{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left"><h1>Import Candidates</h1><p>Bulk upload from Naukri, WorkIndia CSV or paste manually</p></div>
+</div>
+
+<div class="alert alert-info" style="margin-bottom:16px">
+  <strong>🔍 Apna Live Search is on</strong> (scroll down). Searching Apna is free — but a candidate's phone &amp;
+  email stay hidden until you <em>unlock</em> them on Apna (that costs Apna credits). Only unlocked, contactable
+  candidates get added; locked ones are skipped automatically.<br>
+  <span style="opacity:.85">Bulk <strong>CSV / batch</strong> upload is turned off (it brought in low-value, no-contact profiles) — use Apna search, sourcing, manual add, or WhatsApp/email CVs instead.</span>
+</div>
+
+<div id="alert-area"></div>
+
+<div class="grid-2">
+  <!-- CSV Upload -->
+  <div class="card">
+    <div class="card-header"><span class="card-title">📂 Upload Applicants (Naukri / Apna / WorkIndia — CSV or Excel)</span></div>
+    <div class="card-body">
+      <div class="form-group">
+        <label>Job</label>
+        <select id="csv-job" style="width:100%">
+          <option value="">Loading jobs…</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Source Portal</label>
+        <select id="csv-source" style="width:100%">
+          <option value="NAUKRI">Naukri</option>
+          <option value="APNA">Apna</option>
+          <option value="WORKINDIA">WorkIndia</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>CSV File</label>
+        <input type="file" id="csv-file" accept=".csv,.xlsx" style="width:100%">
+      </div>
+      <div class="form-group" style="display:flex;align-items:center;gap:10px">
+        <input type="checkbox" id="csv-outreach" checked style="width:auto">
+        <label style="margin:0">Auto-send outreach to shortlisted candidates</label>
+      </div>
+      <button class="btn btn-primary" onclick="uploadCSV()" id="csv-btn">📤 Import & Score</button>
+    </div>
+  </div>
+
+  <!-- How to get candidates from Naukri -->
+  <div class="card">
+    <div class="card-header"><span class="card-title">📋 How to Import from Naukri</span></div>
+    <div class="card-body">
+      <p class="text-muted text-sm" style="margin-bottom:14px">Naukri is your primary source. Follow these steps to import applicants:</p>
+      <ol style="color:var(--text-secondary);font-size:13px;line-height:2;padding-left:18px;margin:0 0 14px 0">
+        <li>Log in to <strong style="color:var(--text-primary)">naukri.com</strong> → Employer Dashboard</li>
+        <li>Go to <strong style="color:var(--text-primary)">Manage Jobs</strong> → click your active job</li>
+        <li>Click <strong style="color:var(--text-primary)">View Applications</strong></li>
+        <li>Click <strong style="color:var(--text-primary)">Download / Export CSV</strong></li>
+        <li>Upload that CSV file here using <strong style="color:var(--text-primary)">Import & Score ←</strong></li>
+      </ol>
+      <div style="background:var(--bg-surface);border-radius:var(--radius-md);padding:12px;border-left:3px solid var(--accent)">
+        <p style="margin:0;font-size:12px;color:#34d399;font-weight:600">✓ What happens automatically</p>
+        <p style="margin:4px 0 0 0;font-size:12px;color:var(--text-muted)">System scores every applicant, shortlists top candidates, and sends WhatsApp + email outreach — all in one click.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- URL Import -->
+<div class="grid-2" style="margin-top:0">
+  <div class="card">
+    <div class="card-header"><span class="card-title">🔗 Smart URL Import (CAD Crowd / Portfolio)</span></div>
+    <div class="card-body">
+      <p class="text-muted text-sm" style="margin-bottom:16px">Paste any public profile URL — CAD Crowd, portfolio sites, WorkIndia, Apna, Shine. Claude reads the page and extracts candidate data automatically.</p>
+      <div class="form-group">
+        <label>Job</label>
+        <select id="url-job" style="width:100%">
+          <option value="">Loading jobs…</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Profile URL</label>
+        <input type="url" id="url-single" placeholder="https://cadcrowd.com/profile/166710-abhyudayc1" style="width:100%">
+      </div>
+      <div class="form-group">
+        <label>Source Portal</label>
+        <select id="url-source" style="width:100%">
+          <option value="MANUAL">Other / Portfolio</option>
+          <option value="WORKINDIA">WorkIndia</option>
+          <option value="LINKEDIN">LinkedIn</option>
+          <option value="NAUKRI">Naukri</option>
+          <option value="APNA">Apna</option>
+          <option value="SHINE">Shine</option>
+        </select>
+      </div>
+      <div class="form-group" style="display:flex;align-items:center;gap:10px">
+        <input type="checkbox" id="url-outreach" checked style="width:auto">
+        <label style="margin:0">Auto-send outreach if shortlisted</label>
+      </div>
+      <button class="btn btn-primary" onclick="importURL()" id="url-btn">🤖 Extract & Import</button>
+      <div id="url-result" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><span class="card-title">🔗 Bulk URL Import (up to 20 profiles)</span></div>
+    <div class="card-body">
+      <p class="text-muted text-sm" style="margin-bottom:16px">Paste one URL per line. All profiles are fetched and scored in parallel.</p>
+      <div class="form-group">
+        <label>Job</label>
+        <select id="bulk-job" style="width:100%">
+          <option value="">Loading jobs…</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Profile URLs (one per line)</label>
+        <textarea id="bulk-urls" rows="5" placeholder="https://cadcrowd.com/profile/...&#10;https://cadcrowd.com/profile/..." style="width:100%;resize:vertical"></textarea>
+      </div>
+      <div class="form-group">
+        <label>Source Portal</label>
+        <select id="bulk-source" style="width:100%">
+          <option value="MANUAL">Other / Portfolio</option>
+          <option value="WORKINDIA">WorkIndia</option>
+          <option value="LINKEDIN">LinkedIn</option>
+          <option value="NAUKRI">Naukri</option>
+          <option value="APNA">Apna</option>
+          <option value="SHINE">Shine</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick="importBulkURLs()" id="bulk-btn">🤖 Extract & Import All</button>
+      <div id="bulk-result" style="margin-top:12px"></div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── Apna Hire Live Search ──────────────────────────────────────────────── -->
+<div class="card" style="margin-top:0">
+  <div class="card-header">
+    <span class="card-title">🔍 Apna Hire Live Search</span>
+    <span style="font-size:12px;color:var(--text-muted)">Search Apna's white-collar database and import directly</span>
+  </div>
+  <div class="card-body">
+    <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:flex-end;margin-bottom:14px">
+      <div class="form-group" style="margin:0">
+        <label>Apna JWT Token <span style="font-size:11px;font-weight:400;color:var(--text-muted)">— from employer.apna.co localStorage → <code>__token__</code></span></label>
+        <input type="text" id="apna-token" placeholder="Paste your Apna JWT token here…" style="width:100%;font-family:monospace;font-size:12px" oninput="apnaAutoSave(this.value)">
+      </div>
+      <button class="btn btn-secondary btn-sm" onclick="apnaSaveToken()" style="white-space:nowrap">💾 Save token</button>
+    </div>
+
+    <!-- One-click connect (no developer tools, no copy-paste) -->
+    <div style="background:var(--accent-dim,#13312a);border:1px solid var(--accent-border,#1f5c4a);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:12.5px">
+      <div style="font-weight:600;margin-bottom:6px">⚡ Easiest way — connect in one click (no copy-paste, no developer tools)</div>
+      <div style="color:var(--text-secondary);line-height:1.7">
+        <b>Step 1 (once):</b> drag this green button up to your browser's bookmarks bar →
+        <a id="apna-bookmarklet" href="#" onclick="return apnaConnectHelp()" title="Drag me to your bookmarks bar" class="btn btn-primary btn-sm" style="cursor:grab;padding:2px 10px">📌 Connect Apna</a><br>
+        <b>Step 2:</b> open <b>employer.apna.co</b> and log in.<br>
+        <b>Step 3:</b> click your new <b>📌 Connect Apna</b> bookmark — you'll see “Done!”. Come back here and click <b>Search Apna</b>.
+      </div>
+      <div id="apna-status" style="margin-top:8px;font-size:12px;font-weight:600"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:2fr 1fr 100px 100px;gap:10px;align-items:flex-end;margin-bottom:10px">
+      <div class="form-group" style="margin:0">
+        <label>Keywords (comma-separated)</label>
+        <input type="text" id="apna-keywords" placeholder="HR Executive, Payroll, Recruitment" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>City / Region</label>
+        <input type="text" id="apna-location" placeholder="Surat, Mumbai" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp min (yrs)</label>
+        <input type="number" id="apna-exp-min" placeholder="0" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp max (yrs)</label>
+        <input type="number" id="apna-exp-max" placeholder="10" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
+      <div class="form-group" style="margin:0;flex:1;min-width:180px">
+        <label>Job to score against</label>
+        <select id="apna-job" style="width:100%"><option value="">Loading jobs…</option></select>
+      </div>
+      <div class="form-group" style="margin:0;width:90px">
+        <label>Results</label>
+        <select id="apna-size" style="width:100%">
+          <option value="10">10</option><option value="20" selected>20</option><option value="40">40</option>
+        </select>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;align-self:flex-end">
+        <input type="checkbox" id="apna-outreach" checked style="width:auto">
+        <label style="margin:0;font-size:13px">Auto-outreach if shortlisted</label>
+      </div>
+      <button class="btn btn-primary" onclick="apnaSearch(1)" id="apna-btn" style="align-self:flex-end">🔍 Search Apna</button>
+    </div>
+    <div id="apna-results"></div>
+  </div>
+</div>
+
+<!-- Import results -->
+<div id="import-result"></div>
+
+<!-- Manual batch entry -->
+<div class="card">
+  <div class="card-header"><span class="card-title">✍️ Manual Entry (paste from portal)</span></div>
+  <div class="card-body">
+    <p class="text-muted text-sm" style="margin-bottom:16px">Enter candidate details one by one. Useful for WorkIndia handpicked candidates or LinkedIn profiles.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+      <div class="form-group"><label>Full Name *</label><input type="text" id="m-name" placeholder="Chinmay Pandya"></div>
+      <div class="form-group"><label>Email</label><input type="email" id="m-email" placeholder="candidate@gmail.com"></div>
+      <div class="form-group"><label>Phone</label><input type="text" id="m-phone" placeholder="9876543210"></div>
+      <div class="form-group"><label>Current Role</label><input type="text" id="m-role" placeholder="HR Executive"></div>
+      <div class="form-group"><label>Current Employer</label><input type="text" id="m-employer" placeholder="Company Name"></div>
+      <div class="form-group"><label>Experience (years)</label><input type="number" id="m-exp" placeholder="2" step="0.5" min="0"></div>
+      <div class="form-group"><label>Location</label><input type="text" id="m-location" placeholder="Surat"></div>
+      <div class="form-group"><label>Expected Salary (₹/mo)</label><input type="number" id="m-salary" placeholder="25000"></div>
+      <div class="form-group"><label>Notice Period (days)</label><input type="number" id="m-notice" placeholder="30"></div>
+    </div>
+    <div class="form-group"><label>Skills (comma-separated)</label><input type="text" id="m-skills" placeholder="Payroll, Recruitment, Leave Management"></div>
+    <div class="form-group">
+      <label>Job to score against</label>
+      <select id="m-job" style="width:100%">
+        <option value="">Loading…</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" onclick="addManual()" id="m-btn">➕ Add & Score Candidate</button>
+    <span id="m-result" style="margin-left:16px;font-size:13px"></span>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function init() {
+  const jobs = await api('/api/v1/jobs?limit=100');
+  ['csv-job','m-job','url-job','bulk-job','apna-job'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = '<option value="">Select job…</option>' +
+      jobs.filter(j=>j.status==='ACTIVE').map(j=>
+        `<option value="${j.id}">${esc(j.title)} ${j.company?'('+esc(j.company)+')':''}</option>`
+      ).join('');
+  });
+}
+
+async function uploadCSV() {
+  const jobId = document.getElementById('csv-job').value;
+  const source = document.getElementById('csv-source').value;
+  const file = document.getElementById('csv-file').files[0];
+  const autoOutreach = document.getElementById('csv-outreach').checked;
+  if (!jobId || !file) { showToast('Select a job and upload a CSV file', 'error'); return; }
+  const btn = document.getElementById('csv-btn');
+  btn.disabled = true; btn.textContent = 'Processing…';
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('job_id', jobId);
+    fd.append('source', source);
+    fd.append('auto_outreach', autoOutreach);
+    const r = await fetch('/api/v1/import/csv', {method:'POST', body:fd});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || 'Import failed');
+    showImportResult(data, parseInt(jobId));
+    showToast(`Imported ${data.inserted} candidates, ${data.auto_shortlisted} shortlisted`, 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  btn.disabled = false; btn.textContent = '📤 Import & Score';
+}
+
+function showImportResult(r, jobId) {
+  const hasAI = r.details && r.details.some(d => d.strengths && d.strengths.length > 0);
+  document.getElementById('import-result').innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">📊 Screening Results</span>
+        ${jobId ? `<button class="btn btn-secondary btn-sm" onclick="runAIScreen(${jobId})">🤖 Re-run AI Screen on Pending</button>` : ''}
+      </div>
+      <div class="card-body">
+        <div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:16px">
+          <div class="kpi green"><div class="kpi-label">Inserted</div><div class="kpi-value" style="font-size:22px">${r.inserted??r.screened??0}</div></div>
+          <div class="kpi blue"><div class="kpi-label">Auto-Shortlisted</div><div class="kpi-value" style="font-size:22px">${r.auto_shortlisted??r.promoted_to_shortlist??0}</div></div>
+          <div class="kpi yellow"><div class="kpi-label">Manual Review</div><div class="kpi-value" style="font-size:22px">${r.pending_review??r.stayed_pending??0}</div></div>
+          <div class="kpi red"><div class="kpi-label">Rejected</div><div class="kpi-value" style="font-size:22px">${r.rejected??0}</div></div>
+          <div class="kpi purple"><div class="kpi-label">Outreach Sent</div><div class="kpi-value" style="font-size:22px">${r.outreach_queued??0}</div></div>
+        </div>
+        ${!hasAI ? '<div class="alert alert-info" style="margin-bottom:12px">💡 AI insights not shown (ANTHROPIC_API_KEY not configured or AI scoring was skipped). Scores are rule-based.</div>' : ''}
+        <div class="table-wrap"><table>
+          <tr><th>Candidate</th><th>Score</th><th>Decision</th>${hasAI?'<th>AI Strengths</th><th>AI Concerns</th>':''}</tr>
+          ${(r.details||[]).map(d=>`<tr>
+            <td>
+              <div style="font-weight:600">${esc(d.name||'')}</div>
+              ${d.email?`<div style="font-size:11px;color:var(--text-muted)">${esc(d.email)}</div>`:''}
+              ${d.reasoning?`<div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;font-style:italic">${esc(d.reasoning.substring(0,100))}${d.reasoning.length>100?'…':''}</div>`:''}
+            </td>
+            <td>
+              <div style="font-size:18px;font-weight:700;color:${(d.score||0)>=65?'#34d399':(d.score||0)>=40?'#fbbf24':'#f87171'}">${d.score!=null?Math.round(d.score):'–'}</div>
+            </td>
+            <td><span class="badge ${d.result==='AUTO_SHORTLISTED'?'badge-green':d.result==='PENDING_REVIEW'?'badge-yellow':d.result==='REJECTED'?'badge-red':'badge-grey'}">${(d.result||'').replace(/_/g,' ')}</span></td>
+            ${hasAI?`
+            <td class="text-sm" style="color:#34d399;max-width:180px">
+              ${(d.strengths||[]).map(s=>`<div>✓ ${esc(s)}</div>`).join('') || '<span class="text-dim">–</span>'}
+            </td>
+            <td class="text-sm" style="color:#f87171;max-width:180px">
+              ${(d.concerns||[]).map(c=>`<div>⚠ ${esc(c)}</div>`).join('') || '<span style="color:var(--text-dim)">–</span>'}
+            </td>`:''}
+          </tr>`).join('')}
+        </table></div>
+      </div>
+    </div>`;
+}
+
+async function runAIScreen(jobId) {
+  showToast('Running AI on pending candidates… this may take 30–60 seconds', 'info');
+  try {
+    const r = await api('/api/v1/import/ai-screen/'+jobId, {method:'POST'});
+    showImportResult({
+      inserted: r.screened,
+      auto_shortlisted: r.promoted_to_shortlist,
+      pending_review: r.stayed_pending,
+      rejected: r.rejected,
+      outreach_queued: 0,
+      details: r.details,
+    }, jobId);
+    showToast(`AI screened ${r.screened} candidates — ${r.promoted_to_shortlist} promoted, ${r.rejected} rejected`, 'success');
+  } catch(e) { showToast('AI screen failed: '+e.message, 'error'); }
+}
+
+
+async function importURL() {
+  const jobId = document.getElementById('url-job').value;
+  const url = document.getElementById('url-single').value.trim();
+  const source = document.getElementById('url-source').value;
+  const autoOutreach = document.getElementById('url-outreach').checked;
+  if (!jobId || !url) { showToast('Select a job and enter a URL', 'error'); return; }
+  const btn = document.getElementById('url-btn');
+  const result = document.getElementById('url-result');
+  btn.disabled = true; btn.textContent = 'Extracting…';
+  result.innerHTML = '<div class="text-muted text-sm">Claude is reading the profile page…</div>';
+  try {
+    const r = await api('/api/v1/import/url', {
+      method: 'POST',
+      body: { url, job_id: parseInt(jobId), source, auto_outreach: autoOutreach }
+    });
+    const d = r.details?.[0] || {};
+    const color = r.auto_shortlisted > 0 ? '#34d399' : r.pending_review > 0 ? '#fbbf24' : '#f87171';
+    result.innerHTML = `<div style="padding:12px;background:var(--bg-surface);border-radius:var(--radius-md);border-left:3px solid ${color}">
+      <strong>${esc(r.name || '?')}</strong> — ${esc(d.result||'').replace(/_/g,' ')}
+      ${d.score != null ? `<span class="text-muted"> · Score: ${parseFloat(d.score).toFixed(0)}</span>` : ''}
+      ${r.skills_found ? `<span class="text-muted"> · ${r.skills_found} skills found</span>` : ''}
+      ${r.outreach_queued > 0 ? '<span class="badge badge-green" style="margin-left:8px">Outreach Sent</span>' : ''}
+    </div>`;
+    showToast(r.name + ' imported', 'success');
+  } catch(e) {
+    result.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+  btn.disabled = false; btn.textContent = '🤖 Extract & Import';
+}
+
+async function importBulkURLs() {
+  const jobId = document.getElementById('bulk-job').value;
+  const raw = document.getElementById('bulk-urls').value;
+  const source = document.getElementById('bulk-source').value;
+  if (!jobId || !raw.trim()) { showToast('Select a job and enter URLs', 'error'); return; }
+  const urls = raw.split('\n').map(u=>u.trim()).filter(u=>u.startsWith('http'));
+  if (!urls.length) { showToast('No valid URLs found (must start with http)', 'error'); return; }
+  if (urls.length > 20) { showToast('Max 20 URLs at a time', 'error'); return; }
+  const btn = document.getElementById('bulk-btn');
+  const result = document.getElementById('bulk-result');
+  btn.disabled = true; btn.textContent = `Extracting ${urls.length} profiles…`;
+  result.innerHTML = `<div class="text-muted text-sm">Fetching ${urls.length} URLs in parallel…</div>`;
+  try {
+    const r = await api('/api/v1/import/url/bulk', {
+      method: 'POST',
+      body: { urls, job_id: parseInt(jobId), source, auto_outreach: true }
+    });
+    showImportResult(r);
+    const failed = r.urls_failed?.length || 0;
+    showToast(`${r.urls_extracted} of ${r.urls_attempted} extracted, ${r.auto_shortlisted} shortlisted${failed?' · '+failed+' failed':''}`, 'success');
+    result.innerHTML = failed ? `<div class="text-muted text-sm" style="margin-top:8px">Failed URLs: ${r.urls_failed.map(u=>`<div>${esc(u)}</div>`).join('')}</div>` : '';
+  } catch(e) {
+    result.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+  btn.disabled = false; btn.textContent = '🤖 Extract & Import All';
+}
+
+async function addManual() {
+  const jobId = document.getElementById('m-job').value;
+  const name = document.getElementById('m-name').value.trim();
+  if (!jobId || !name) { showToast('Name and Job are required', 'error'); return; }
+  const btn = document.getElementById('m-btn');
+  btn.disabled = true;
+  try {
+    const skillsRaw = document.getElementById('m-skills').value;
+    const skills = skillsRaw ? skillsRaw.split(',').map(s=>s.trim()).filter(Boolean) : [];
+    const r = await api('/api/v1/import/batch?job_id='+jobId+'&auto_outreach=true', {
+      method:'POST',
+      body: [{
+        name,
+        email: document.getElementById('m-email').value || null,
+        phone: document.getElementById('m-phone').value || null,
+        current_role: document.getElementById('m-role').value || null,
+        current_employer: document.getElementById('m-employer').value || null,
+        experience_years: parseFloat(document.getElementById('m-exp').value) || null,
+        location: document.getElementById('m-location').value || null,
+        expected_salary: parseFloat(document.getElementById('m-salary').value) || null,
+        notice_period_days: parseInt(document.getElementById('m-notice').value) || null,
+        skills,
+        source: 'MANUAL',
+      }]
+    });
+    const d = r.details[0];
+    const result = document.getElementById('m-result');
+    result.style.color = d.result==='AUTO_SHORTLISTED'?'#34d399':d.result==='REJECTED'?'#f87171':'#fbbf24';
+    result.textContent = `✓ ${d.result.replace(/_/g,' ')} — Score: ${d.score?.toFixed(0)||'?'}`;
+    showToast(name+' added — '+d.result, 'success');
+  } catch(e) { showToast(e.message, 'error'); }
+  btn.disabled = false;
+}
+
+// ── Apna Hire Live Search ─────────────────────────────────────────────────────
+const APNA_TOKEN_KEY = 'apna_token';
+
+// Build the "📌 Connect Apna" bookmarklet. It runs ON employer.apna.co, reads
+// the login token from that page, and sends it straight to our server — so Kirti
+// never has to open developer tools or copy-paste a long code. We bake in OUR
+// origin (captured here) because the bookmarklet later runs on Apna's domain.
+function apnaBuildBookmarklet() {
+  const api = location.origin + '/api/v1/import/apna-token';
+  const code =
+    "javascript:(function(){try{" +
+    "var t=localStorage.getItem('__token__');" +
+    // Fallback: Apna may rename the key — scan ALL local/session storage for a JWT.
+    "if(!t){var S=[localStorage,sessionStorage];for(var s=0;s<S.length&&!t;s++){for(var i=0;i<S[s].length;i++){var v=S[s].getItem(S[s].key(i));if(v&&/^\"?eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\./.test(v)){t=v;break;}}}}" +
+    "if(!t){alert('Could not find your Apna login. Make sure you are logged in at employer.apna.co (refresh the page), then click this again.');return;}" +
+    "t=t.replace(/^\"|\"$/g,'').trim();" +
+    // Copy to clipboard as a backup so it works even if the auto-send is blocked.
+    "try{navigator.clipboard.writeText(t);}catch(e){}" +
+    "fetch('" + api + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})})" +
+    ".then(function(r){return r.json();}).then(function(d){" +
+    "alert(d&&d.saved?(d.warning?('Note: '+d.warning):'Done! Your Apna login is connected. Go to your hiring system and click Search Apna.'):'Your Apna login was copied to the clipboard. Paste it into the Apna box on your hiring system and click Save token.');" +
+    "}).catch(function(e){alert('Your Apna login was copied to the clipboard. Go to your hiring system, paste it into the Apna box, and click Save token.');});" +
+    "}catch(e){alert('Error: '+e);}})();";
+  const a = document.getElementById('apna-bookmarklet');
+  if (a) { a.setAttribute('href', code); window._apnaBookmarkletCode = code; }
+}
+
+// Clicking the button ON THIS page can't read Apna's login (different website), so
+// instead of doing nothing, explain how to set it up and copy the code as a fallback.
+function apnaConnectHelp() {
+  const code = window._apnaBookmarkletCode || '';
+  try { navigator.clipboard.writeText(code); } catch (e) {}
+  alert(
+    "“Connect Apna” is a one-time BOOKMARK, not a normal button.\n\n" +
+    "Easiest: DRAG the green “📌 Connect Apna” button up onto your browser's bookmarks bar (the row of bookmarks under the address bar). Then open employer.apna.co and click that new bookmark.\n\n" +
+    "Can't drag it? I've just COPIED its code to your clipboard. Right-click your bookmarks bar → “Add page…”, put any name, and paste the copied code into the URL/Address box. Then use it on employer.apna.co.\n\n" +
+    "If your bookmarks bar is hidden, press Ctrl+Shift+B to show it."
+  );
+  return false;
+}
+
+// Show whether Apna is currently connected (and when the login expires).
+async function apnaLoadStatus() {
+  const el = document.getElementById('apna-status');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/v1/import/apna-token');
+    const d = await r.json();
+    if (!d.has_token) { el.style.color = 'var(--text-muted)'; el.textContent = '○ Apna not connected yet — use the button above.'; return; }
+    if (d.expired)    { el.style.color = '#f87171'; el.textContent = '⚠️ Apna login expired — click 📌 Connect Apna again to refresh it.'; return; }
+    const exp = d.expires_at ? new Date(d.expires_at).toLocaleDateString('en-IN', {day:'2-digit',month:'short'}) : '';
+    el.style.color = '#34d399';
+    el.textContent = '✅ Apna connected' + (exp ? ' — login valid until ' + exp : '') + '. You can search now.';
+  } catch (e) { el.textContent = ''; }
+}
+
+// Auto-save the token as it's typed/pasted (referenced by the input's oninput).
+// Strip stray quotes/whitespace so a quoted paste still works.
+function apnaAutoSave(v) {
+  const t = (v || '').trim().replace(/^['"]|['"]$/g, '').trim();
+  if (t) localStorage.setItem(APNA_TOKEN_KEY, t);
+}
+
+async function apnaSaveToken() {
+  const t = document.getElementById('apna-token').value.trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!t) { showToast('Paste your Apna JWT token first', 'error'); return; }
+  localStorage.setItem(APNA_TOKEN_KEY, t);
+  // Also save it on the server so the system can find Apna candidates on its own,
+  // even when this page isn't open.
+  try {
+    const orgId = (document.getElementById('apna-org-id')?.value || '').trim();
+    const r = await fetch('/api/v1/import/apna-token', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: t, org_id: orgId || undefined}),
+    });
+    if (r.ok) {
+      showToast('Token saved — the system can now find Apna candidates automatically', 'success');
+    } else {
+      showToast('Token saved on this page, but saving it on the server failed. Please try again.', 'error');
+    }
+  } catch (e) {
+    showToast('Token saved on this page, but could not reach the server to save it there.', 'error');
+  }
+}
+
+function apnaGetToken() {
+  const saved = localStorage.getItem(APNA_TOKEN_KEY);
+  if (saved) document.getElementById('apna-token').value = saved;
+  return saved || document.getElementById('apna-token').value.trim();
+}
+
+let _apnaLastPage = 1;
+
+async function apnaSearch(page = 1) {
+  // Token from the box if present; otherwise the server falls back to the one
+  // saved via the 📌 Connect Apna bookmarklet, so an empty box is fine.
+  const token = apnaGetToken();
+  const kwRaw = document.getElementById('apna-keywords').value.trim();
+  if (!kwRaw) { showToast('Enter at least one keyword', 'error'); return; }
+  const keywords = kwRaw.split(',').map(k => k.trim()).filter(Boolean);
+  const location  = document.getElementById('apna-location').value.trim() || null;
+  const expMin    = parseFloat(document.getElementById('apna-exp-min').value) || null;
+  const expMax    = parseFloat(document.getElementById('apna-exp-max').value) || null;
+  const size      = parseInt(document.getElementById('apna-size').value) || 20;
+  const btn = document.getElementById('apna-btn');
+  btn.disabled = true; btn.textContent = 'Searching…';
+  document.getElementById('apna-results').innerHTML = '<div class="text-muted text-sm">Searching Apna Hire database…</div>';
+  try {
+    const r = await api('/api/v1/import/apna-search', { method: 'POST',
+      body: { keywords, location, experience_min: expMin, experience_max: expMax, page, size, apna_token: token } });
+    _apnaLastPage = page;
+    apnaRenderResults(r, page, size);
+  } catch(e) {
+    document.getElementById('apna-results').innerHTML = `<div class="alert alert-error" style="white-space:pre-line;line-height:1.6">${esc(e.message)}</div>`;
+    apnaLoadStatus();
+  }
+  btn.disabled = false; btn.textContent = '🔍 Search Apna';
+}
+
+function apnaRenderResults(r, page, size) {
+  const cands = r.candidates || [];
+  const total = r.total || cands.length;
+  const totalPages = Math.ceil(total / size);
+  if (!cands.length) {
+    document.getElementById('apna-results').innerHTML = '<div class="text-muted text-sm" style="margin-top:8px">No candidates found. Try broader keywords.</div>';
+    return;
+  }
+  window._apnaCandidates = cands;
+  const rows = cands.map((c, i) => `<tr>
+    <td style="width:32px;text-align:center"><input type="checkbox" class="apna-chk" data-idx="${i}" style="width:auto"></td>
+    <td><div style="font-weight:600">${esc(c.name)}</div>${c.education?`<div style="font-size:11px;color:var(--text-muted)">${esc(c.education)}</div>`:''} ${c.active_label?`<div style="font-size:10px;color:#34d399">Active ${esc(c.active_label)}</div>`:''}</td>
+    <td><div>${esc(c.current_role||'—')}</div><div style="font-size:11px;color:var(--text-muted)">${esc(c.current_employer||'')}</div></td>
+    <td>${c.experience_years!=null?c.experience_years+' yrs':'—'}</td>
+    <td>${esc(c.location||'—')}</td>
+    <td>${c.salary_monthly!=null?'₹'+Math.round(c.salary_monthly).toLocaleString('en-IN')+'/mo':'—'}</td>
+    <td style="max-width:160px"><div style="font-size:11px;color:var(--text-muted)">${(c.skills||[]).slice(0,5).map(s=>`<span style="background:var(--bg-surface);border-radius:4px;padding:1px 5px;margin:1px;display:inline-block">${esc(s)}</span>`).join('')}</div></td>
+  </tr>`).join('');
+  const pagination = totalPages > 1 ? `<div style="display:flex;gap:8px;align-items:center;margin-top:12px">
+    <button class="btn btn-secondary btn-sm" onclick="apnaSearch(${page-1})" ${page<=1?'disabled':''}>← Prev</button>
+    <span style="font-size:13px;color:var(--text-muted)">Page ${page} / ${totalPages} (${total} total)</span>
+    <button class="btn btn-secondary btn-sm" onclick="apnaSearch(${page+1})" ${page>=totalPages?'disabled':''}>Next →</button>
+  </div>` : `<div style="font-size:12px;color:var(--text-muted);margin-top:8px">${total} candidate${total!==1?'s':''} found</div>`;
+  document.getElementById('apna-results').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-secondary btn-sm" onclick="apnaSelectAll(true)">Select All</button>
+        <button class="btn btn-secondary btn-sm" onclick="apnaSelectAll(false)">Deselect All</button>
+      </div>
+      <button class="btn btn-primary btn-sm" onclick="apnaImportSelected()" id="apna-import-btn">⬇ Import Selected</button>
+    </div>
+    <div class="table-wrap"><table>
+      <tr><th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th><th>Location</th><th>Salary</th><th>Skills</th></tr>
+      ${rows}
+    </table></div>${pagination}`;
+}
+
+function apnaSelectAll(checked) {
+  document.querySelectorAll('.apna-chk').forEach(cb => cb.checked = checked);
+}
+
+async function apnaImportSelected() {
+  const jobId = document.getElementById('apna-job').value;
+  if (!jobId) { showToast('Select a job to score against', 'error'); return; }
+  const checked = [...document.querySelectorAll('.apna-chk:checked')];
+  if (!checked.length) { showToast('Select at least one candidate', 'error'); return; }
+  const candidates = checked.map(cb => window._apnaCandidates[parseInt(cb.dataset.idx)].raw);
+  const autoOutreach = document.getElementById('apna-outreach').checked;
+  const btn = document.getElementById('apna-import-btn');
+  btn.disabled = true; btn.textContent = `Importing ${candidates.length}…`;
+  try {
+    const r = await api('/api/v1/import/apna-import', { method: 'POST',
+      body: { candidates, job_id: parseInt(jobId), auto_outreach: autoOutreach } });
+    showImportResult(r, parseInt(jobId));
+    showToast(`Imported ${r.inserted} — ${r.auto_shortlisted} shortlisted`, 'success');
+    document.getElementById('apna-results').innerHTML = '<div class="alert alert-success">Import complete — see Screening Results below.</div>';
+  } catch(e) { showToast('Import failed: '+e.message, 'error'); }
+  btn.disabled = false; btn.textContent = '⬇ Import Selected';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const saved = localStorage.getItem(APNA_TOKEN_KEY);
+  if (saved) document.getElementById('apna-token').value = saved;
+  apnaBuildBookmarklet();
+  apnaLoadStatus();
+});
+
+
+init();
+</script>
+{% endblock %}

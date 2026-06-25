@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Needs Fixing{% endblock %}
+{% block content %}
+
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Needs Fixing</h1>
+    <p class="text-muted text-sm">Candidate records with problems that only you can sort out</p>
+  </div>
+  <div class="topbar-right">
+    <button class="btn btn-secondary btn-sm" onclick="loadIssues()">↺ Re-scan</button>
+  </div>
+</div>
+
+<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:22px">
+  <div class="kpi"><div class="kpi-label">Scanned</div><div class="kpi-value" id="kpi-total">–</div></div>
+  <div class="kpi red"><div class="kpi-label">Urgent</div><div class="kpi-value" id="kpi-high">–</div><div class="kpi-sub">can't reach them</div></div>
+  <div class="kpi yellow"><div class="kpi-label">Worth Checking</div><div class="kpi-value" id="kpi-medium">–</div></div>
+  <div class="kpi"><div class="kpi-label">Minor</div><div class="kpi-value" id="kpi-low">–</div></div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Records that need attention</span>
+    <span class="text-muted text-sm" id="issues-count"></span>
+  </div>
+  <div id="issues-body">
+    <div style="padding:28px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+<!-- Quick edit modal -->
+<div id="fix-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <span class="modal-title" id="fix-title">Fix Candidate</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('fix-modal')">✕</button>
+    </div>
+    <div class="form-group"><label>Email</label><input type="email" id="fix-email" placeholder="name@example.com"></div>
+    <div class="form-group"><label>Phone</label><input type="text" id="fix-phone" placeholder="10-digit mobile"></div>
+    <div class="form-group"><label>Expected Salary (₹ / month)</label><input type="number" id="fix-salary" placeholder="e.g. 25000"></div>
+    <div class="form-group"><label>Current Role</label><input type="text" id="fix-role" placeholder="e.g. HR Executive"></div>
+    <div class="form-group"><label>Skills (comma-separated)</label><input type="text" id="fix-skills" placeholder="Payroll, Recruitment"></div>
+    <div style="display:flex;gap:10px;margin-top:4px">
+      <button class="btn btn-primary" onclick="saveFix()">Save changes</button>
+      <button class="btn btn-secondary" onclick="hideModal('fix-modal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+const SEV = {
+  high:   {badge:'badge-red',    label:'Urgent'},
+  medium: {badge:'badge-yellow', label:'Worth checking'},
+  low:    {badge:'badge-grey',   label:'Minor'},
+};
+let _fixId = null;
+
+document.addEventListener('DOMContentLoaded', loadIssues);
+
+async function loadIssues() {
+  try {
+    const d = await api('/api/v1/candidates/quality-issues');
+    document.getElementById('kpi-total').textContent  = d.summary.total_candidates;
+    document.getElementById('kpi-high').textContent   = d.summary.high;
+    document.getElementById('kpi-medium').textContent = d.summary.medium;
+    document.getElementById('kpi-low').textContent    = d.summary.low;
+    document.getElementById('issues-count').textContent =
+      d.summary.with_issues ? d.summary.with_issues + ' need attention' : '';
+    render(d.flagged || []);
+  } catch(e) {
+    showToast('Could not run the scan: ' + e.message, 'error');
+  }
+}
+
+function render(rows) {
+  const body = document.getElementById('issues-body');
+  if (!rows.length) {
+    body.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:24px">✓</div>
+      <p>Every candidate record looks good. Nothing to fix.</p></div>`;
+    return;
+  }
+  body.innerHTML = rows.map(c => {
+    const sev = SEV[c.severity] || SEV.low;
+    const sub = [c.current_role, c.current_employer].filter(Boolean).join(' · ');
+    const problems = c.issues.map(i => {
+      const locked = i.code === 'LOCKED_CONTACT';
+      return `
+      <div style="margin-top:8px${locked ? ';border-left:3px solid #f59e0b;padding-left:8px' : ''}">
+        <div style="font-size:12.5px;color:var(--text-primary);font-weight:600">${locked ? '🔒 ' : '• '}${esc(i.title)}</div>
+        <div style="font-size:11.5px;color:var(--text-muted);margin-left:12px">${esc(i.detail)}</div>
+        <div style="font-size:11.5px;color:#34d399;margin-left:12px">→ ${esc(i.fix)}</div>
+        ${i.action_url ? `<a href="${esc(i.action_url)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="margin:6px 0 2px 12px">${esc(i.action_label || 'Open ↗')}</a>` : ''}
+      </div>`;
+    }).join('');
+    return `<div style="padding:14px 18px;border-bottom:1px solid var(--border-subtle);display:flex;gap:16px;align-items:flex-start">
+      <div style="flex:1">
+        <div style="display:flex;align-items:center;gap:8px">
+          <a href="/ui/candidate/${c.id}" style="font-weight:600;font-size:13px;color:var(--text-primary)">${esc(c.name)}</a>
+          <span class="badge ${sev.badge}" style="font-size:9.5px">${sev.label}</span>
+          <span class="badge badge-grey" style="font-size:9.5px">${esc(c.source||'–')}</span>
+        </div>
+        ${sub ? `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${esc(sub)}</div>` : ''}
+        ${problems}
+      </div>
+      <button class="btn btn-primary btn-sm" onclick='openFix(${JSON.stringify(c).replace(/'/g,"&#39;")})'>Fix now</button>
+    </div>`;
+  }).join('');
+}
+
+function openFix(c) {
+  _fixId = c.id;
+  document.getElementById('fix-title').textContent = 'Fix — ' + c.name;
+  document.getElementById('fix-email').value = c.email || '';
+  document.getElementById('fix-phone').value = c.phone || '';
+  document.getElementById('fix-salary').value = '';
+  document.getElementById('fix-role').value = c.current_role || '';
+  document.getElementById('fix-skills').value = '';
+  showModal('fix-modal');
+}
+
+async function saveFix() {
+  if (!_fixId) return;
+  const body = {};
+  const email = document.getElementById('fix-email').value.trim();
+  const phone = document.getElementById('fix-phone').value.trim();
+  const salary = document.getElementById('fix-salary').value.trim();
+  const role = document.getElementById('fix-role').value.trim();
+  const skills = document.getElementById('fix-skills').value.trim();
+  if (email) body.email = email;
+  if (phone) { body.phone = phone; body.whatsapp = phone; }
+  if (salary) body.expected_salary = parseFloat(salary);
+  if (role) body.current_role = role;
+  if (skills) body.skills = skills.split(',').map(s=>s.trim()).filter(Boolean);
+  if (!Object.keys(body).length) { showToast('Nothing to save', 'error'); return; }
+  try {
+    await api('/api/v1/candidates/'+_fixId, {method:'PATCH', body});
+    showToast('Saved ✓', 'success');
+    hideModal('fix-modal');
+    loadIssues();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+</script>
+{% endblock %}

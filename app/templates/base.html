@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}AI Recruitment{% endblock %} — K. Girdharlal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg-base:#09090b;--bg-surface:#111113;--bg-elevated:#18181b;--bg-overlay:#1c1c1f;
+  --border-subtle:#1f1f23;--border-default:#27272a;--border-strong:#3f3f46;
+  --text-primary:#f4f4f5;--text-secondary:#a1a1aa;--text-muted:#52525b;--text-dim:#3f3f46;
+  --accent:#10b981;--accent-dim:rgba(16,185,129,.12);--accent-border:rgba(16,185,129,.25);
+  --blue:#60a5fa;--yellow:#fbbf24;--purple:#a78bfa;--red:#f87171;--orange:#fb923c;
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-xl:18px;
+  --shadow-sm:0 1px 3px rgba(0,0,0,.4);--shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 8px 40px rgba(0,0,0,.6);
+  --font:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;
+  --transition:.15s cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+html{scroll-behavior:smooth}
+body{background:var(--bg-base);color:var(--text-primary);font-family:var(--font);font-size:13.5px;line-height:1.5;min-height:100vh}
+a{color:inherit;text-decoration:none}
+
+/* ── SCROLLBAR ── */
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:99px}
+::-webkit-scrollbar-thumb:hover{background:#71717a}
+
+/* ── LAYOUT ── */
+.layout{display:flex;min-height:100vh}
+.main{margin-left:224px;flex:1;padding:32px 36px;min-width:0}
+
+/* ── SIDEBAR ── */
+.sidebar{
+  width:224px;background:var(--bg-surface);border-right:1px solid var(--border-subtle);
+  padding:16px 0 20px;flex-shrink:0;position:fixed;height:100vh;overflow-y:auto;z-index:200;
+  display:flex;flex-direction:column;
+}
+.sidebar-brand{padding:4px 16px 16px;border-bottom:1px solid var(--border-subtle);margin-bottom:8px}
+.sidebar-brand-name{font-size:11px;font-weight:700;letter-spacing:1.2px;color:var(--text-secondary);text-transform:uppercase}
+.sidebar-brand-sub{font-size:10.5px;color:var(--text-muted);margin-top:2px}
+.nav-label{font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;font-weight:700;padding:12px 16px 4px;margin-top:4px}
+.nav-item{
+  display:flex;align-items:center;gap:9px;padding:8px 16px;color:var(--text-secondary);font-size:12.5px;
+  font-weight:500;cursor:pointer;transition:all var(--transition);border-radius:0;margin:1px 8px;
+  border-radius:var(--radius-sm);position:relative;
+}
+.nav-item:hover{background:var(--bg-overlay);color:var(--text-primary)}
+.nav-item.active{background:var(--bg-overlay);color:var(--text-primary)}
+.nav-item.active::before{content:'';position:absolute;left:-8px;top:50%;transform:translateY(-50%);width:3px;height:16px;background:var(--accent);border-radius:0 3px 3px 0}
+.nav-icon{width:15px;height:15px;opacity:.6;flex-shrink:0;font-size:13px;line-height:1}
+.nav-item.active .nav-icon,.nav-item:hover .nav-icon{opacity:1}
+.nav-kbd{margin-left:auto;font-size:9.5px;color:var(--text-dim);background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:4px;padding:1px 5px;font-family:monospace}
+.sidebar-footer{margin-top:auto;padding:12px 16px 0;border-top:1px solid var(--border-subtle)}
+.wa-status-pill{display:flex;align-items:center;gap:7px;padding:7px 10px;background:var(--bg-overlay);border-radius:var(--radius-sm);font-size:11.5px;color:var(--text-secondary);cursor:pointer}
+.wa-status-pill:hover{background:var(--bg-elevated)}
+
+/* ── PROGRESS BAR (top) ── */
+#page-progress{position:fixed;top:0;left:224px;right:0;height:2px;background:linear-gradient(90deg,var(--accent),#34d399);z-index:999;transform:scaleX(0);transform-origin:left;transition:transform .4s ease;pointer-events:none}
+
+/* ── TOPBAR ── */
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;gap:16px}
+.topbar-left h1{font-size:19px;font-weight:700;color:var(--text-primary);letter-spacing:-.3px}
+.topbar-left p{font-size:11.5px;color:var(--text-muted);margin-top:2px}
+.topbar-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+
+/* ── KPIs ── */
+.kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:24px}
+.kpi{
+  background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);
+  padding:18px 20px;position:relative;overflow:hidden;transition:border-color var(--transition),transform var(--transition);
+}
+.kpi:hover{border-color:var(--border-default);transform:translateY(-1px)}
+.kpi::after{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,.02) 0%,transparent 60%);pointer-events:none}
+.kpi-label{font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.8px;font-weight:600}
+.kpi-value{font-size:28px;font-weight:700;margin:8px 0 3px;letter-spacing:-1px;line-height:1}
+.kpi-sub{font-size:11px;color:var(--text-muted)}
+.kpi-trend{position:absolute;top:14px;right:16px;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:99px}
+.kpi.blue .kpi-value{color:var(--blue)}
+.kpi.green .kpi-value{color:var(--accent)}
+.kpi.yellow .kpi-value{color:var(--yellow)}
+.kpi.purple .kpi-value{color:var(--purple)}
+.kpi.red .kpi-value{color:var(--red)}
+.kpi.orange .kpi-value{color:var(--orange)}
+
+/* ── CARDS ── */
+.card{background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);overflow:hidden;margin-bottom:20px}
+.card:hover{border-color:var(--border-default)}
+.card-header{padding:14px 18px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px;transition:border-color var(--transition)}
+.card-title{font-size:12.5px;font-weight:600;color:var(--text-primary);letter-spacing:-.1px}
+.card-body{padding:18px}
+
+/* ── BADGES ── */
+.badge{padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:600;white-space:nowrap;letter-spacing:.2px}
+.badge-green{background:rgba(16,185,129,.1);color:#34d399;border:1px solid rgba(16,185,129,.2)}
+.badge-yellow{background:rgba(251,191,36,.1);color:#fbbf24;border:1px solid rgba(251,191,36,.2)}
+.badge-red{background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.2)}
+.badge-blue{background:rgba(96,165,250,.1);color:#60a5fa;border:1px solid rgba(96,165,250,.2)}
+.badge-grey{background:rgba(113,113,122,.1);color:#a1a1aa;border:1px solid rgba(113,113,122,.15)}
+.badge-purple{background:rgba(167,139,250,.1);color:#a78bfa;border:1px solid rgba(167,139,250,.2)}
+.badge-orange{background:rgba(251,146,60,.1);color:#fb923c;border:1px solid rgba(251,146,60,.2)}
+
+/* ── LIVE BADGE ── */
+.live-badge{display:inline-flex;align-items:center;gap:6px;background:var(--accent-dim);border:1px solid var(--accent-border);color:var(--accent);padding:5px 12px;border-radius:99px;font-size:11px;font-weight:600;letter-spacing:.3px}
+.pulse{width:6px;height:6px;border-radius:50%;background:var(--accent);flex-shrink:0;position:relative}
+.pulse::before{content:'';position:absolute;inset:-3px;border-radius:50%;background:var(--accent);animation:ping 1.8s ease-in-out infinite;opacity:.5}
+@keyframes ping{0%,100%{transform:scale(1);opacity:.5}60%{transform:scale(2.2);opacity:0}}
+
+/* ── TABLES ── */
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+thead{position:sticky;top:0;z-index:1}
+th{text-align:left;font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.8px;padding:10px 14px;border-bottom:1px solid var(--border-subtle);white-space:nowrap;font-weight:600;background:var(--bg-elevated)}
+td{padding:10px 14px;border-bottom:1px solid var(--border-subtle);font-size:12.5px;color:#d4d4d8;vertical-align:middle;transition:background var(--transition)}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:rgba(255,255,255,.018)}
+.tr-action{opacity:0;transition:opacity var(--transition)}
+tr:hover .tr-action{opacity:1}
+
+/* ── SCORE BAR ── */
+.score-bar-wrap{display:flex;align-items:center;gap:8px;min-width:110px}
+.score-bar{flex:1;height:3px;background:var(--border-default);border-radius:99px;overflow:hidden}
+.score-fill{height:100%;border-radius:99px;background:var(--accent);transition:width .6s cubic-bezier(.4,0,.2,1)}
+.score-text{font-size:11.5px;font-weight:700;min-width:34px;text-align:right}
+
+/* ── FORMS ── */
+.form-group{margin-bottom:16px}
+label{display:block;font-size:11.5px;color:var(--text-secondary);margin-bottom:5px;font-weight:500}
+input[type=text],input[type=number],input[type=email],select,textarea{
+  width:100%;background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:var(--radius-sm);
+  padding:8px 12px;color:var(--text-primary);font-size:12.5px;outline:none;
+  transition:border-color var(--transition),box-shadow var(--transition);font-family:var(--font);
+}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(16,185,129,.1)}
+textarea{resize:vertical;min-height:100px}
+::placeholder{color:var(--text-dim)}
+
+/* ── BUTTONS ── */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--radius-sm);font-size:12.5px;font-weight:600;cursor:pointer;border:none;transition:all var(--transition);font-family:var(--font);letter-spacing:.1px;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn-primary{background:var(--accent);color:#fff;box-shadow:0 1px 4px rgba(16,185,129,.3)}
+.btn-primary:hover{background:#059669;box-shadow:0 2px 8px rgba(16,185,129,.4)}
+.btn-secondary{background:var(--bg-overlay);color:var(--text-primary);border:1px solid var(--border-default)}
+.btn-secondary:hover{background:var(--border-default);border-color:var(--border-strong)}
+.btn-danger{background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.2)}
+.btn-danger:hover{background:rgba(239,68,68,.2)}
+.btn-ghost{background:none;color:var(--text-secondary);padding:6px 10px}
+.btn-ghost:hover{background:var(--bg-overlay);color:var(--text-primary)}
+.btn-sm{padding:4px 10px;font-size:11.5px}
+.btn-lg{padding:10px 20px;font-size:14px}
+.btn:disabled{opacity:.4;cursor:not-allowed;pointer-events:none}
+
+/* ── ALERTS ── */
+.alert{padding:11px 15px;border-radius:var(--radius-md);margin-bottom:14px;font-size:12.5px;line-height:1.5}
+.alert-error{background:rgba(239,68,68,.07);border:1px solid rgba(239,68,68,.18);color:#f87171}
+.alert-success{background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.18);color:#34d399}
+.alert-info{background:rgba(96,165,250,.07);border:1px solid rgba(96,165,250,.18);color:#60a5fa}
+.alert-warn{background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.18);color:#fbbf24}
+
+/* ── EMPTY STATE ── */
+.empty-state{text-align:center;padding:44px 20px;color:var(--text-muted)}
+.empty-state-icon{font-size:28px;opacity:.3;margin-bottom:10px}
+.empty-state p{margin-top:6px;font-size:12.5px;line-height:1.6}
+.empty-state .btn{margin-top:14px}
+
+/* ── SKELETON ── */
+.skel{background:linear-gradient(90deg,var(--bg-overlay) 25%,var(--border-subtle) 50%,var(--bg-overlay) 75%);background-size:400% 100%;animation:shimmer 1.6s ease infinite;border-radius:var(--radius-sm)}
+@keyframes shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
+.skel-line{height:12px;margin-bottom:8px}
+.skel-line.w-3{width:30%}.skel-line.w-5{width:50%}.skel-line.w-7{width:70%}.skel-line.w-full{width:100%}
+
+/* ── SPINNER ── */
+.spinner{width:15px;height:15px;border:2px solid var(--border-default);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;flex-shrink:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── DIVIDER ── */
+.divider{border:none;border-top:1px solid var(--border-subtle);margin:16px 0}
+
+/* ── UTILS ── */
+.flex{display:flex}.items-center{align-items:center}.gap-2{gap:8px}.gap-3{gap:12px}.justify-between{justify-content:space-between}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.mt-1{margin-top:6px}.mt-2{margin-top:12px}.mt-3{margin-top:20px}
+.text-muted{color:var(--text-muted)}.text-dim{color:var(--text-dim)}.text-sm{font-size:11.5px}.text-xs{font-size:10.5px}
+.font-mono{font-family:'SF Mono','Fira Code',monospace}
+.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+code{background:var(--bg-overlay);border:1px solid var(--border-default);padding:1px 6px;border-radius:4px;font-size:11px;color:#a78bfa;font-family:monospace}
+
+/* ── TOAST ── */
+#toast-container{position:fixed;bottom:22px;right:22px;z-index:9999;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{
+  padding:11px 16px;border-radius:var(--radius-md);font-size:12.5px;font-weight:500;
+  min-width:260px;max-width:360px;pointer-events:all;
+  box-shadow:var(--shadow-lg);border:1px solid;
+  animation:toastIn .22s cubic-bezier(.34,1.56,.64,1);
+  display:flex;align-items:center;gap:10px;
+}
+@keyframes toastIn{from{transform:translateY(12px) scale(.95);opacity:0}to{transform:none;opacity:1}}
+.toast-success{background:var(--bg-elevated);border-color:rgba(52,211,153,.25);color:#34d399}
+.toast-error{background:var(--bg-elevated);border-color:rgba(239,68,68,.25);color:#f87171}
+.toast-info{background:var(--bg-elevated);border-color:rgba(96,165,250,.25);color:#60a5fa}
+.toast-icon{flex-shrink:0;font-size:14px}
+
+/* ── COMMAND PALETTE ── */
+#cmd-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9990;opacity:0;transition:opacity .18s;pointer-events:none;backdrop-filter:blur(4px)}
+#cmd-backdrop.open{opacity:1;pointer-events:all}
+#cmd-box{
+  position:fixed;top:18%;left:50%;transform:translateX(-50%) translateY(-10px);z-index:9991;
+  width:560px;max-width:calc(100vw - 32px);background:var(--bg-elevated);
+  border:1px solid var(--border-strong);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);
+  overflow:hidden;opacity:0;transition:opacity .18s,transform .18s cubic-bezier(.34,1.2,.64,1);pointer-events:none;
+}
+#cmd-box.open{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:all}
+#cmd-input-wrap{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--border-subtle)}
+#cmd-search-icon{color:var(--text-muted);font-size:15px;flex-shrink:0}
+#cmd-input{background:none;border:none;outline:none;font-size:14px;color:var(--text-primary);flex:1;font-family:var(--font)}
+#cmd-input::placeholder{color:var(--text-dim)}
+#cmd-hint{font-size:10px;color:var(--text-dim);white-space:nowrap;background:var(--bg-overlay);border:1px solid var(--border-default);padding:2px 6px;border-radius:4px}
+#cmd-results{max-height:360px;overflow-y:auto;padding:6px}
+.cmd-section{font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.8px;padding:8px 12px 4px;font-weight:700}
+.cmd-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:var(--radius-sm);cursor:pointer;transition:background var(--transition);color:var(--text-primary);font-size:13px}
+.cmd-item:hover,.cmd-item.selected{background:var(--bg-overlay)}
+.cmd-item-icon{width:28px;height:28px;background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:var(--radius-sm);display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0}
+.cmd-item.selected .cmd-item-icon{background:var(--accent-dim);border-color:var(--accent-border)}
+.cmd-item-label{flex:1;font-weight:500}
+.cmd-item-sub{font-size:11px;color:var(--text-muted)}
+.cmd-item-kbd{font-size:10px;color:var(--text-dim);background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:4px;padding:1px 6px;font-family:monospace}
+#cmd-footer{padding:9px 18px;border-top:1px solid var(--border-subtle);display:flex;gap:16px;font-size:10.5px;color:var(--text-dim)}
+#cmd-footer span{display:flex;align-items:center;gap:4px}
+#cmd-footer kbd{background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:3px;padding:1px 5px;font-family:monospace;font-size:9.5px;color:var(--text-muted)}
+
+/* ── MODAL ── */
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9500;overflow-y:auto;padding:40px 20px;backdrop-filter:blur(4px)}
+.modal-box{max-width:640px;margin:0 auto;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:var(--radius-xl);padding:28px;box-shadow:var(--shadow-lg)}
+.modal-box.modal-sm{max-width:460px}
+.modal-box.modal-lg{max-width:760px}
+.modal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+.modal-title{font-size:15px;font-weight:700;color:var(--text-primary);letter-spacing:-.2px}
+
+/* ── FILTER BAR ── */
+.filter-bar{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:14px 18px;border-bottom:1px solid var(--border-subtle)}
+.filter-group{display:flex;flex-direction:column;gap:4px}
+.filter-label{font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.8px;font-weight:700}
+.filter-select{background:var(--bg-overlay);border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:6px 10px;color:var(--text-primary);font-size:12.5px;outline:none;cursor:pointer;font-family:var(--font)}
+.filter-select:focus{border-color:var(--accent)}
+
+/* ── TABS ── */
+.tabs{display:flex;gap:2px;background:var(--bg-overlay);border-radius:var(--radius-sm);padding:3px}
+.tab{padding:6px 14px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text-muted);border:none;background:none;font-family:var(--font);transition:all var(--transition)}
+.tab.active{background:var(--bg-elevated);color:var(--text-primary);box-shadow:var(--shadow-sm)}
+
+/* ── PIPELINE BAR ── */
+.pipeline-funnel{display:flex;gap:3px;height:6px;border-radius:99px;overflow:hidden;margin-top:10px}
+.pipeline-funnel-seg{transition:flex var(--transition)}
+
+/* ── RESPONSIVE ── */
+@media(max-width:900px){
+  .kpi-grid{grid-template-columns:repeat(2,1fr)}
+  .grid-2,.grid-3{grid-template-columns:1fr}
+  .sidebar{width:200px}
+  .main{margin-left:200px;padding:20px}
+  #page-progress{left:200px}
+  #cmd-box{width:calc(100vw - 24px)}
+}
+</style>
+</head>
+<body>
+<div id="page-progress"></div>
+<div class="layout">
+  <div class="sidebar">
+    <div class="sidebar-brand">
+      <div class="sidebar-brand-name">K. Girdharlal</div>
+      <div class="sidebar-brand-sub">HR Intelligence</div>
+    </div>
+
+    <div class="nav-label">Main</div>
+    <a href="/ui/start" class="nav-item {% if active=='start' %}active{% endif %}">
+      <span class="nav-icon">✦</span> Start Here
+    </a>
+    <a href="/ui/morning" class="nav-item {% if active=='morning' %}active{% endif %}">
+      <span class="nav-icon">☀</span> Morning Briefing
+    </a>
+    <a href="/ui/" class="nav-item {% if active=='dashboard' %}active{% endif %}" data-key="d">
+      <span class="nav-icon">◈</span> Dashboard <span class="nav-kbd">G D</span>
+    </a>
+    <a href="/ui/jobs" class="nav-item {% if active=='jobs' %}active{% endif %}">
+      <span class="nav-icon">◫</span> Jobs <span class="nav-kbd">G J</span>
+    </a>
+    <a href="/ui/discover" class="nav-item {% if active=='discover' %}active{% endif %}">
+      <span class="nav-icon">◎</span> Find Candidates <span class="nav-kbd">G F</span>
+    </a>
+    <a href="/ui/candidates" class="nav-item {% if active=='candidates' %}active{% endif %}">
+      <span class="nav-icon">◎</span> Candidates <span class="nav-kbd">G C</span>
+    </a>
+    <a href="/ui/duplicates" class="nav-item {% if active=='duplicates' %}active{% endif %}">
+      <span class="nav-icon">⧉</span> Duplicate Check
+    </a>
+    <a href="/ui/needs-fixing" class="nav-item {% if active=='needs-fixing' %}active{% endif %}">
+      <span class="nav-icon">⚒</span> Needs Fixing
+    </a>
+
+    <div class="nav-label">Banks</div>
+    <a href="/ui/resumes" class="nav-item {% if active=='resumes' %}active{% endif %}">
+      <span class="nav-icon">▤</span> Resume Bank
+    </a>
+    <a href="/ui/jd-bank" class="nav-item {% if active=='jd-bank' %}active{% endif %}">
+      <span class="nav-icon">▦</span> JD Bank
+    </a>
+
+    <div class="nav-label">Pipeline</div>
+    <a href="/ui/pipeline" class="nav-item {% if active=='pipeline' %}active{% endif %}">
+      <span class="nav-icon">⬡</span> Kanban Board
+    </a>
+    <a href="/ui/triage" class="nav-item {% if active=='triage' %}active{% endif %}">
+      <span class="nav-icon">⚡</span> Quick Review
+    </a>
+    <a href="/ui/compare" class="nav-item {% if active=='compare' %}active{% endif %}">
+      <span class="nav-icon">⚖</span> Compare Top
+    </a>
+    <a href="/ui/shortlist" class="nav-item {% if active=='shortlist' %}active{% endif %}">
+      <span class="nav-icon">◈</span> Shortlist
+    </a>
+    <a href="/ui/outreach" class="nav-item {% if active=='outreach' %}active{% endif %}">
+      <span class="nav-icon">◌</span> Outreach
+    </a>
+    <a href="/ui/interviews" class="nav-item {% if active=='interviews' %}active{% endif %}">
+      <span class="nav-icon">◷</span> Interviews
+    </a>
+    <a href="/ui/whatsapp" class="nav-item {% if active=='whatsapp' %}active{% endif %}">
+      <span class="nav-icon">◉</span> WhatsApp
+    </a>
+    <a href="/ui/import" class="nav-item {% if active=='import' %}active{% endif %}">
+      <span class="nav-icon">🔍</span> Search Apna
+    </a>
+
+    <div class="nav-label">Insights</div>
+    <a href="/ui/analytics" class="nav-item {% if active=='analytics' %}active{% endif %}">
+      <span class="nav-icon">◎</span> Analytics
+    </a>
+
+    <div class="nav-label">System</div>
+    <a href="/ui/system" class="nav-item {% if active=='system' %}active{% endif %}">
+      <span class="nav-icon">◈</span> System Status
+      <span id="nav-err-badge" style="display:none;margin-left:auto;background:rgba(239,68,68,.18);color:#f87171;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:99px;border:1px solid rgba(239,68,68,.25)"></span>
+    </a>
+    <a href="/docs" target="_blank" class="nav-item">
+      <span class="nav-icon">↗</span> API Docs
+    </a>
+
+    <div class="sidebar-footer">
+      <div class="wa-status-pill" id="sidebar-wa-pill" onclick="location.href='/ui/whatsapp'">
+        <span id="sidebar-wa-dot" style="width:7px;height:7px;border-radius:50%;background:#52525b;flex-shrink:0"></span>
+        <span id="sidebar-wa-label" style="font-size:11px">WhatsApp</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    {% block content %}{% endblock %}
+  </div>
+</div>
+
+<!-- Command Palette -->
+<div id="cmd-backdrop" onclick="closeCmd()"></div>
+<div id="cmd-box">
+  <div id="cmd-input-wrap">
+    <span id="cmd-search-icon">⌕</span>
+    <input id="cmd-input" placeholder="Search pages, candidates, actions…" autocomplete="off">
+    <span id="cmd-hint">ESC to close</span>
+  </div>
+  <div id="cmd-results"></div>
+  <div id="cmd-footer">
+    <span><kbd>↑↓</kbd> navigate</span>
+    <span><kbd>↵</kbd> select</span>
+    <span><kbd>ESC</kbd> close</span>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="/static/app.js"></script>
+<script>
+// ── Design system helpers ─────────────────────────────────────────────────
+function esc(s){if(!s)return'';return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+// Server stores all times in UTC. If a timestamp has no timezone marker, treat it
+// as UTC, then always display in India time (Asia/Kolkata) — fixes the ~5.5h skew.
+function tIST(iso,opts){
+  if(!iso)return'';
+  let s=String(iso).trim();
+  if(!/([zZ]|[+\-]\d\d:?\d\d)$/.test(s))s+='Z';
+  const d=new Date(s);
+  if(isNaN(d.getTime()))return'';
+  return d.toLocaleString('en-IN',Object.assign({timeZone:'Asia/Kolkata',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'},opts||{}));
+}
+function tISTdate(iso){
+  if(!iso)return'—';
+  let s=String(iso).trim();
+  if(!/([zZ]|[+\-]\d\d:?\d\d)$/.test(s))s+='Z';
+  const d=new Date(s);
+  if(isNaN(d.getTime()))return'—';
+  return d.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'});
+}
+// Parse a server timestamp into a correct Date (naive strings treated as UTC).
+// Use for comparisons/sorting so "upcoming/today/overdue" maths is right.
+function toDateUTC(iso){
+  if(!iso)return new Date(NaN);
+  let s=String(iso).trim();
+  if(!/([zZ]|[+\-]\d\d:?\d\d)$/.test(s))s+='Z';
+  return new Date(s);
+}
+function showToast(msg,type='info',duration=3400){
+  const c=document.getElementById('toast-container');
+  const icons={success:'✓',error:'✕',info:'○'};
+  const el=document.createElement('div');
+  el.className=`toast toast-${type}`;
+  el.innerHTML=`<span class="toast-icon">${icons[type]||'○'}</span><span>${esc(msg)}</span>`;
+  c.appendChild(el);
+  setTimeout(()=>{el.style.opacity='0';el.style.transform='translateY(6px)';el.style.transition='.2s ease';setTimeout(()=>el.remove(),200)},duration);
+}
+async function api(url,opts={}){
+  const res=await fetch(url,{headers:{'Content-Type':'application/json'},...opts,body:opts.body?JSON.stringify(opts.body):undefined});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(data.detail||data.message||`HTTP ${res.status}`);
+  return data;
+}
+// Animated counter
+function animCount(el,target,duration=700){
+  const start=parseInt(el.textContent)||0;
+  const diff=target-start;
+  if(diff===0){el.textContent=target;return}
+  const startTime=performance.now();
+  function step(now){
+    const elapsed=now-startTime;
+    const progress=Math.min(elapsed/duration,1);
+    const ease=1-Math.pow(1-progress,3);
+    el.textContent=Math.round(start+diff*ease);
+    if(progress<1)requestAnimationFrame(step);
+    else el.textContent=target;
+  }
+  requestAnimationFrame(step);
+}
+
+// ── Sidebar WA status ─────────────────────────────────────────────────────
+async function updateSidebarWA(){
+  try{
+    const d=await fetch('/api/v1/wa/connection').then(r=>r.json());
+    const dot=document.getElementById('sidebar-wa-dot');
+    const label=document.getElementById('sidebar-wa-label');
+    if(d.status==='CONNECTED'){dot.style.background='#10b981';label.textContent='WA Connected'}
+    else if(d.status==='QR_READY'){dot.style.background='#fbbf24';label.textContent='WA: Scan QR'}
+    else{dot.style.background='#52525b';label.textContent='WA Offline'}
+    // Show/hide dashboard offline banner
+    const banner=document.getElementById('wa-offline-banner');
+    if(banner){banner.style.display=(d.status!=='CONNECTED')?'flex':'none';}
+  }catch(e){}
+}
+updateSidebarWA();
+setInterval(updateSidebarWA,8000);
+
+// ── Sidebar error badge ───────────────────────────────────────────────────
+async function updateErrBadge(){
+  try{
+    const s=await fetch('/api/v1/logs/errors/stats').then(r=>r.json());
+    const badge=document.getElementById('nav-err-badge');
+    if(!badge)return;
+    if(s.unresolved>0){badge.style.display='';badge.textContent=s.unresolved}
+    else{badge.style.display='none'}
+  }catch(e){}
+}
+updateErrBadge();
+setInterval(updateErrBadge,60000);
+
+// ── Page progress bar ─────────────────────────────────────────────────────
+(function(){
+  const bar=document.getElementById('page-progress');
+  bar.style.transform='scaleX(0.3)';
+  setTimeout(()=>{bar.style.transform='scaleX(0.7)'},100);
+  window.addEventListener('load',()=>{
+    bar.style.transform='scaleX(1)';
+    setTimeout(()=>{bar.style.opacity='0'},400);
+  });
+})();
+
+// ── Keyboard navigation ───────────────────────────────────────────────────
+let gBuffer='';
+document.addEventListener('keydown',e=>{
+  const tag=document.activeElement?.tagName;
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return;
+  // Cmd+K / Ctrl+K → command palette
+  if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();openCmd();return}
+  // G+? navigation
+  if(e.key==='g'||gBuffer==='g'){
+    if(e.key==='g'){gBuffer='g';setTimeout(()=>{gBuffer=''},1200);return}
+    if(gBuffer==='g'){
+      const map={d:'/ui/',j:'/ui/jobs',f:'/ui/discover',c:'/ui/candidates',s:'/ui/shortlist',o:'/ui/outreach',i:'/ui/interviews',w:'/ui/whatsapp'};
+      if(map[e.key]){location.href=map[e.key];e.preventDefault()}
+      gBuffer='';return;
+    }
+  }
+  if(e.key==='?'){openCmd();return}
+});
+
+// ── Command palette ───────────────────────────────────────────────────────
+const CMD_PAGES=[
+  {icon:'✦',label:'Start Here',sub:'How it works — in 3 simple steps',url:'/ui/start'},
+  {icon:'☀',label:'Morning Briefing',sub:'Overnight WhatsApp, calendar & to-dos',url:'/ui/morning'},
+  {icon:'🔍',label:'Search Apna',sub:'Live Apna candidate search',url:'/ui/import'},
+  {icon:'◈',label:'Dashboard',sub:'Overview & priorities',url:'/ui/',kbd:'G D'},
+  {icon:'◫',label:'Jobs',sub:'Open requisitions',url:'/ui/jobs',kbd:'G J'},
+  {icon:'◎',label:'Find Candidates',sub:'Best candidates for a job, right now',url:'/ui/discover',kbd:'G F'},
+  {icon:'◎',label:'Candidates',sub:'All sourced candidates',url:'/ui/candidates',kbd:'G C'},
+  {icon:'▤',label:'Resume Bank',sub:'All CVs we have on file',url:'/ui/resumes'},
+  {icon:'▦',label:'JD Bank',sub:'Saved job descriptions',url:'/ui/jd-bank'},
+  {icon:'◈',label:'Shortlist',sub:'Pipeline management',url:'/ui/shortlist',kbd:'G S'},
+  {icon:'◌',label:'Outreach',sub:'Email & WhatsApp logs',url:'/ui/outreach',kbd:'G O'},
+  {icon:'◷',label:'Interviews',sub:'Schedule & track',url:'/ui/interviews',kbd:'G I'},
+  {icon:'◉',label:'WhatsApp',sub:'QR scan & conversations',url:'/ui/whatsapp',kbd:'G W'},
+  {icon:'⚡',label:'Quick Review',sub:'One-by-one triage with keyboard shortcuts',url:'/ui/triage'},
+  {icon:'⧉',label:'Duplicate Check',sub:'Find repeat applicants & copy-pasted resumes',url:'/ui/duplicates'},
+  {icon:'⚒',label:'Needs Fixing',sub:'Candidate records with problems to fix',url:'/ui/needs-fixing'},
+  {icon:'⚖',label:'Compare Top',sub:'Best candidates for a role, side by side',url:'/ui/compare'},
+  {icon:'◎',label:'Analytics',sub:'Funnel, source quality, reply rates',url:'/ui/analytics'},
+  {icon:'◈',label:'System Health',sub:'Watchdog & cron status',url:'/ui/system'},
+];
+const CMD_ACTIONS=[
+  {icon:'▶',label:'Run Outreach',sub:'Send WhatsApp to all shortlisted',action:()=>{fetch('/api/v1/cron/outreach',{method:'POST'}).then(()=>showToast('Outreach triggered','success'));closeCmd()}},
+  {icon:'🐕',label:'Run Watchdog',sub:'Self-heal check now',action:()=>{fetch('/api/v1/cron/watchdog',{method:'POST'}).then(()=>showToast('Watchdog complete','success'));closeCmd()}},
+  {icon:'↻',label:'Run All Crons',sub:'Source → outreach → follow-up',action:()=>{['source','outreach','followup'].forEach(n=>fetch('/api/v1/cron/'+n,{method:'POST'}));showToast('All crons triggered','success');closeCmd()}},
+];
+
+let cmdSel=0,cmdItems=[];
+function openCmd(){
+  document.getElementById('cmd-backdrop').classList.add('open');
+  document.getElementById('cmd-box').classList.add('open');
+  const inp=document.getElementById('cmd-input');
+  inp.value='';inp.focus();
+  renderCmd('');
+}
+function closeCmd(){
+  document.getElementById('cmd-backdrop').classList.remove('open');
+  document.getElementById('cmd-box').classList.remove('open');
+}
+function renderCmd(q){
+  const lq=q.toLowerCase();
+  const pages=CMD_PAGES.filter(p=>!lq||p.label.toLowerCase().includes(lq)||p.sub.toLowerCase().includes(lq));
+  const actions=CMD_ACTIONS.filter(a=>!lq||a.label.toLowerCase().includes(lq)||a.sub.toLowerCase().includes(lq));
+  cmdItems=[...pages.map(p=>({...p,type:'page'})),...actions.map(a=>({...a,type:'action'}))];
+  cmdSel=0;
+  const r=document.getElementById('cmd-results');
+  let html='';
+  if(pages.length){
+    html+=`<div class="cmd-section">Pages</div>`;
+    pages.forEach((p,i)=>{
+      html+=`<div class="cmd-item${i===0?' selected':''}" onclick="cmdGo(${i})">
+        <div class="cmd-item-icon">${p.icon}</div>
+        <div style="flex:1"><div class="cmd-item-label">${esc(p.label)}</div><div class="cmd-item-sub">${esc(p.sub)}</div></div>
+        ${p.kbd?`<span class="cmd-item-kbd">${p.kbd}</span>`:''}
+      </div>`;
+    });
+  }
+  if(actions.length){
+    html+=`<div class="cmd-section">Actions</div>`;
+    actions.forEach((a,i)=>{
+      const idx=pages.length+i;
+      html+=`<div class="cmd-item${idx===0&&!pages.length?' selected':''}" onclick="cmdGo(${idx})">
+        <div class="cmd-item-icon">${a.icon}</div>
+        <div style="flex:1"><div class="cmd-item-label">${esc(a.label)}</div><div class="cmd-item-sub">${esc(a.sub)}</div></div>
+      </div>`;
+    });
+  }
+  if(!html)html='<div class="cmd-section" style="padding:20px;text-align:center;color:var(--text-dim)">No results</div>';
+  r.innerHTML=html;
+}
+function cmdGo(i){
+  const item=cmdItems[i];
+  if(!item)return;
+  if(item.url)location.href=item.url;
+  else if(item.action)item.action();
+  closeCmd();
+}
+document.getElementById('cmd-input').addEventListener('input',e=>renderCmd(e.target.value));
+document.addEventListener('keydown',e=>{
+  if(!document.getElementById('cmd-box').classList.contains('open'))return;
+  if(e.key==='Escape'){closeCmd();return}
+  if(e.key==='ArrowDown'){e.preventDefault();cmdSel=Math.min(cmdSel+1,cmdItems.length-1)}
+  if(e.key==='ArrowUp'){e.preventDefault();cmdSel=Math.max(cmdSel-1,0)}
+  if(e.key==='Enter'){e.preventDefault();cmdGo(cmdSel);return}
+  const items=document.querySelectorAll('.cmd-item');
+  items.forEach((el,i)=>el.classList.toggle('selected',i===cmdSel));
+  items[cmdSel]?.scrollIntoView({block:'nearest'});
+});
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

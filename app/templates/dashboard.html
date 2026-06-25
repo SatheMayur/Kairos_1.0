@@ -1,0 +1,554 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<!-- WhatsApp offline alert — shown when WhatsApp is not connected -->
+<div id="wa-offline-banner" class="alert alert-error" style="display:none;align-items:center;gap:12px;margin-bottom:20px">
+  <span style="font-size:20px;flex-shrink:0">📵</span>
+  <div style="flex:1">
+    <div style="font-weight:600;font-size:13px">WhatsApp is not connected</div>
+    <div class="text-sm" style="margin-top:3px">
+      Automatic messages are paused.
+      <a href="/ui/whatsapp" style="text-decoration:underline;color:#f87171">Go to WhatsApp page to reconnect →</a>
+    </div>
+  </div>
+  <button onclick="document.getElementById('wa-offline-banner').style.display='none'"
+          style="background:none;border:none;color:#f87171;cursor:pointer;font-size:16px;padding:4px;line-height:1">✕</button>
+</div>
+
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Dashboard</h1>
+    <p id="last-updated" class="text-muted text-sm">Syncing…</p>
+  </div>
+  <div class="flex gap-2 items-center">
+    <div class="live-badge"><div class="pulse"></div> Live</div>
+    <button class="btn btn-secondary btn-sm" onclick="loadDashboard()">↻ Refresh</button>
+  </div>
+</div>
+
+<div id="system-banner"></div>
+
+<!-- KPIs -->
+<div class="kpi-grid" id="kpi-grid">
+  <div class="kpi blue">
+    <div class="kpi-label">Active Jobs</div>
+    <div class="kpi-value" id="kpi-jobs">–</div>
+    <div class="kpi-sub" id="kpi-jobs-sub">open requisitions</div>
+  </div>
+  <div class="kpi green">
+    <div class="kpi-label">Total Candidates</div>
+    <div class="kpi-value" id="kpi-candidates">–</div>
+    <div class="kpi-sub">in database</div>
+  </div>
+  <div class="kpi yellow">
+    <div class="kpi-label">Shortlisted now</div>
+    <div class="kpi-value" id="kpi-shortlisted">–</div>
+    <div class="kpi-sub">currently ready for outreach</div>
+  </div>
+  <div class="kpi blue">
+    <div class="kpi-label">Contacted</div>
+    <div class="kpi-value" id="kpi-contacted">–</div>
+    <div class="kpi-sub">currently awaiting reply</div>
+  </div>
+  <div class="kpi purple">
+    <div class="kpi-label">Interviews upcoming</div>
+    <div class="kpi-value" id="kpi-interviews">–</div>
+    <div class="kpi-sub" id="kpi-interviews-sub">confirmed &amp; upcoming</div>
+  </div>
+</div>
+
+<!-- Today's plan (recruitment-manager agent) -->
+<div class="card" id="plan-card" style="border-color:rgba(96,165,250,.3)">
+  <div class="card-header">
+    <span class="card-title">🧭 Your Plan for Today</span>
+    <div class="flex gap-2 items-center">
+      <span class="text-muted text-sm" id="plan-meta"></span>
+      <button class="btn btn-secondary btn-sm" onclick="planMyDay()" id="plan-btn">↻ Plan my day</button>
+    </div>
+  </div>
+  <div class="card-body" id="plan-body">
+    <div class="text-muted text-sm">Loading today's plan…</div>
+  </div>
+</div>
+
+<!-- Pipeline Funnel -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header">
+    <span class="card-title">Hiring Pipeline <span class="text-muted text-xs" style="font-weight:400">· cumulative — how far candidates have progressed</span></span>
+    <span class="text-muted text-xs" id="funnel-meta"></span>
+  </div>
+  <div class="card-body" style="padding:16px 20px 20px">
+    <div style="display:flex;gap:0;border-radius:var(--radius-md);overflow:hidden;height:36px;margin-bottom:14px" id="funnel-bar">
+      <div style="flex:1;background:var(--bg-overlay);display:flex;align-items:center;justify-content:center;font-size:10.5px;color:var(--text-dim)">Loading…</div>
+    </div>
+    <div style="display:flex;gap:20px;flex-wrap:wrap" id="funnel-legend"></div>
+  </div>
+</div>
+
+<!-- Row: priorities + today's interviews -->
+<div class="grid-2" style="margin-bottom:20px">
+  <!-- Priority alerts -->
+  <div class="card" style="margin-bottom:0">
+    <div class="card-header">
+      <span class="card-title">⚡ Action Required</span>
+      <span class="badge badge-red" id="alert-count" style="display:none">0</span>
+    </div>
+    <div id="priorities-body" style="padding:4px 0">
+      <div style="padding:16px 18px"><div class="skel skel-line w-7"></div><div class="skel skel-line w-5"></div></div>
+    </div>
+  </div>
+
+  <!-- Today's schedule -->
+  <div class="card" style="margin-bottom:0">
+    <div class="card-header">
+      <span class="card-title">📅 Today's Schedule</span>
+      <a href="/ui/interviews" class="btn btn-secondary btn-sm">All Interviews</a>
+    </div>
+    <div id="upcoming-body" style="padding:4px 0">
+      <div style="padding:16px 18px"><div class="skel skel-line w-full"></div><div class="skel skel-line w-7"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- HR Executive Pipeline (Job 3) -->
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">HR Executive Pipeline <span class="badge badge-blue" style="margin-left:6px">Job #3</span></span>
+    <div class="flex gap-2">
+      <a href="/ui/shortlist?job=3" class="btn btn-secondary btn-sm">Full List</a>
+      <button class="btn btn-primary btn-sm" onclick="runOutreach(3)">▶ Send Outreach</button>
+    </div>
+  </div>
+  <div id="hr-pipeline-body">
+    <div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+<!-- Row: active jobs + pipeline breakdown -->
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">Active Jobs</span>
+      <a href="/ui/jobs" class="btn btn-secondary btn-sm">Manage</a>
+    </div>
+    <div id="recent-jobs-body">
+      <div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span class="card-title">Pipeline Breakdown</span>
+    </div>
+    <div class="card-body" id="pipeline-body">
+      <div style="padding:12px 0;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Recent outreach -->
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Recent Outreach</span>
+    <a href="/ui/outreach" class="btn btn-secondary btn-sm">View All</a>
+  </div>
+  <div id="recent-outreach-body">
+    <div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+const STATUSES={SHORTLISTED:'badge-green',PENDING:'badge-yellow',REJECTED:'badge-red',CONTACTED:'badge-blue',INTERESTED:'badge-green',NOT_INTERESTED:'badge-red',INTERVIEW_SCHEDULED:'badge-purple',HIRED:'badge-green',DROPPED:'badge-grey'};
+const STATUS_OPTIONS=['SHORTLISTED','PENDING','CONTACTED','INTERESTED','NOT_INTERESTED','INTERVIEW_SCHEDULED','HIRED','REJECTED','DROPPED'];
+
+// Funnel stages in order
+const FUNNEL_STAGES=[
+  {key:'ALL',      label:'Sourced',   color:'#3f3f46'},
+  {key:'SHORTLISTED',label:'Shortlisted',color:'#60a5fa'},
+  {key:'CONTACTED', label:'Contacted',  color:'#a78bfa'},
+  {key:'INTERESTED',label:'Interested', color:'#fbbf24'},
+  {key:'INTERVIEW_SCHEDULED',label:'Interview',color:'#10b981'},
+  {key:'HIRED',    label:'Hired',     color:'#34d399'},
+];
+
+let _prevKPIs={};
+
+function setKPI(id,val){
+  const el=document.getElementById(id);
+  if(!el)return;
+  const prev=_prevKPIs[id]??null;
+  if(prev!==null&&prev!==val){animCount(el,val,600)}
+  else{el.textContent=val}
+  _prevKPIs[id]=val;
+}
+
+function renderFunnel(shortlistAll, totalCandidates, interviews){
+  // A funnel must be CUMULATIVE ("ever reached this stage"), not current-status
+  // counts — otherwise a shortlisted→contacted person stops counting as
+  // shortlisted and later stages look bigger than earlier ones. We rank by the
+  // current status and recover stages lost to status overwrites/resets using
+  // interview evidence (an interview row means they reached the interview stage).
+  const RANK={PENDING:0,REJECTED:0,SHORTLISTED:1,CONTACTED:2,DROPPED:2,INTERESTED:3,INTERVIEW_SCHEDULED:4,HIRED:5};
+  const ivCand=new Set((interviews||[]).map(i=>i.candidate_id));
+  let n1=0,n2=0,n3=0,n4=0,n5=0;
+  shortlistAll.forEach(s=>{
+    let r=RANK[s.status]??0;
+    if(ivCand.has(s.candidate_id)) r=Math.max(r,4);
+    if(r>=1)n1++; if(r>=2)n2++; if(r>=3)n3++; if(r>=4)n4++; if(r>=5)n5++;
+  });
+  const stageN={ALL:totalCandidates,SHORTLISTED:n1,CONTACTED:n2,INTERESTED:n3,INTERVIEW_SCHEDULED:n4,HIRED:n5};
+
+  const bars=FUNNEL_STAGES.map(stage=>{
+    const n=stageN[stage.key]!==undefined?stageN[stage.key]:0;
+    return{...stage,n};
+  });
+
+  const max=bars[0].n||1;
+  const funnelBar=document.getElementById('funnel-bar');
+  const funnelLegend=document.getElementById('funnel-legend');
+
+  funnelBar.innerHTML=bars.map((b,i)=>{
+    const w=Math.max(3,Math.round((b.n/max)*100));
+    const opacity=1-(i*0.08);
+    return`<div style="flex:${w};background:${b.color};opacity:${opacity};position:relative;display:flex;align-items:center;justify-content:center;transition:flex .6s cubic-bezier(.4,0,.2,1)" title="${b.label}: ${b.n}">
+      ${b.n>0&&w>5?`<span style="font-size:10.5px;font-weight:700;color:rgba(0,0,0,.7);text-shadow:none">${b.n}</span>`:''}
+    </div>`;
+  }).join('');
+
+  funnelLegend.innerHTML=bars.map(b=>`
+    <div style="display:flex;align-items:center;gap:6px">
+      <div style="width:10px;height:10px;border-radius:2px;background:${b.color};flex-shrink:0"></div>
+      <span style="font-size:11px;color:var(--text-secondary)">${b.label}</span>
+      <span style="font-size:11px;font-weight:700;color:var(--text-primary)">${b.n}</span>
+    </div>`).join('');
+
+  const conv=bars[0].n>0?Math.round((bars[4].n/bars[0].n)*100):0;
+  document.getElementById('funnel-meta').textContent=`${conv}% reach interview stage`;
+}
+
+async function loadDashboard(){
+  try{
+    const[cronStatus,jobs,shortlistAll,interviews,candidates]=await Promise.all([
+      api('/api/v1/cron/status').catch(()=>null),
+      api('/api/v1/jobs?limit=10'),
+      api('/api/v1/shortlist?limit=500'),
+      api('/api/v1/interviews?limit=200'),
+      api('/api/v1/candidates?limit=1000'),
+    ]);
+
+    // Banner
+    const banner=document.getElementById('system-banner');
+    if(cronStatus&&!cronStatus.auto_outreach){
+      banner.innerHTML=`<div class="alert alert-info" style="margin-bottom:16px">⚠️ Auto-outreach disabled. Set <code>AUTO_OUTREACH_ENABLED=true</code> in Vercel.</div>`;
+    }else{banner.innerHTML=''}
+
+    // KPIs
+    const nowMs=Date.now();
+    const activeJobs=jobs.filter(j=>j.status==='ACTIVE').length;
+    const shortlisted=shortlistAll.filter(s=>s.status==='SHORTLISTED').length;
+    const contacted=shortlistAll.filter(s=>s.status==='CONTACTED').length;
+
+    // Interviews: count ONLY genuinely-booked, still-upcoming interviews. A
+    // PROPOSED slot the candidate hasn't accepted is NOT a scheduled interview;
+    // a CONFIRMED slot whose date has passed needs wrapping up, not counting as
+    // "upcoming". This is why the headline differs from the Interviews page total.
+    const ivUpcomingConfirmed=interviews.filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&toDateUTC(i.scheduled_at).getTime()>=nowMs).length;
+    const ivAwaitingConfirm=interviews.filter(i=>i.status==='PROPOSED').length;
+    const ivToWrapUp=interviews.filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&toDateUTC(i.scheduled_at).getTime()<nowMs).length;
+
+    setKPI('kpi-jobs',activeJobs);
+    setKPI('kpi-candidates',candidates.length);
+    setKPI('kpi-shortlisted',shortlisted);
+    setKPI('kpi-contacted',contacted);
+    setKPI('kpi-interviews',ivUpcomingConfirmed);
+
+    // Honest sub-labels so the numbers reconcile with the Jobs / Interviews pages.
+    const totalJobs=jobs.length, pausedJobs=jobs.filter(j=>j.status==='PAUSED').length;
+    const jsub=document.getElementById('kpi-jobs-sub');
+    if(jsub) jsub.textContent=`${activeJobs} active of ${totalJobs} total`+(pausedJobs?` · ${pausedJobs} paused`:'');
+    const isub=document.getElementById('kpi-interviews-sub');
+    if(isub){
+      const bits=[];
+      if(ivAwaitingConfirm) bits.push(`${ivAwaitingConfirm} awaiting reply`);
+      if(ivToWrapUp) bits.push(`${ivToWrapUp} to wrap up`);
+      isub.textContent=bits.length?('confirmed & upcoming · '+bits.join(' · ')):'confirmed & upcoming';
+    }
+    document.getElementById('last-updated').textContent='Updated '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+
+    // Funnel
+    renderFunnel(shortlistAll,candidates.length,interviews);
+
+    // ── Priorities ───────────────────────────────────────────
+    const now=Date.now();
+    const alerts=[];
+    const contacted3=shortlistAll.filter(s=>{
+      if(s.status!=='CONTACTED')return false;
+      const diff=(now-toDateUTC(s.created_at))/86400000;
+      return diff>=3;
+    });
+    if(contacted3.length) alerts.push({level:'yellow',icon:'⏳',text:`${contacted3.length} candidate${contacted3.length>1?'s':''} contacted 3+ days ago — follow-up due`,action:{label:'Run Follow-up',fn:()=>runCron('followup')}});
+    if(shortlisted>0) alerts.push({level:'blue',icon:'📬',text:`${shortlisted} candidate${shortlisted>1?'s':''} shortlisted, waiting for outreach`,action:{label:'Send Now',fn:()=>runCron('outreach')}});
+    const todayStr=new Date().toDateString();
+    const todayIvw=interviews.filter(i=>{
+      const d=i.scheduled_at?toDateUTC(i.scheduled_at):null;
+      return d&&d.toDateString()===todayStr&&i.status==='CONFIRMED';
+    });
+    if(todayIvw.length) alerts.push({level:'green',icon:'🗓',text:`${todayIvw.length} interview${todayIvw.length>1?'s':''} confirmed for today`});
+    const dropped=shortlistAll.filter(s=>s.status==='DROPPED').length;
+    if(dropped>0) alerts.push({level:'grey',icon:'✗',text:`${dropped} candidate${dropped>1?'s':''} dropped — no response after follow-ups`});
+
+    const alertCount=document.getElementById('alert-count');
+    const actionAlerts=alerts.filter(a=>a.level!=='grey');
+    if(actionAlerts.length){alertCount.style.display='';alertCount.textContent=actionAlerts.length}
+    else{alertCount.style.display='none'}
+
+    document.getElementById('priorities-body').innerHTML=alerts.length===0
+      ?`<div style="padding:16px 18px;color:var(--text-muted);font-size:12.5px">All clear — no actions needed.</div>`
+      :alerts.map(a=>`<div style="display:flex;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--border-subtle)">
+          <span style="font-size:16px">${a.icon}</span>
+          <span style="flex:1;font-size:12.5px;color:#d4d4d8">${esc(a.text)}</span>
+          ${a.action?`<button class="btn btn-secondary btn-sm" onclick="${a.action.fn.toString().replace(/"/g,"'")+';event.stopPropagation()'}">${a.action.label}</button>`:''}
+        </div>`).join('');
+
+    // ── Upcoming interviews (now → next 48h, sorted) ────────
+    // Must have a real date/time AND fall strictly inside the next 48 hours.
+    // PROPOSED interviews with no confirmed time (scheduled_at null) are excluded —
+    // an interview only shows here once it's actually booked for a moment in time.
+    const upcoming=interviews.filter(i=>{
+      const d=i.scheduled_at?toDateUTC(i.scheduled_at):null;
+      if(!d||isNaN(d))return false;
+      const diff=d-now;
+      return diff>=0&&diff<=172800000&&['PROPOSED','CONFIRMED'].includes(i.status);
+    }).sort((a,b)=>toDateUTC(a.scheduled_at)-toDateUTC(b.scheduled_at));
+
+    const jobMap=Object.fromEntries(jobs.map(j=>[j.id,j]));
+    const candMap={};
+    if(upcoming.length){
+      await Promise.all([...new Set(upcoming.map(i=>i.candidate_id))].map(async id=>{
+        try{candMap[id]=await api('/api/v1/candidates/'+id)}catch(e){}
+      }));
+    }
+    document.getElementById('upcoming-body').innerHTML=upcoming.length===0
+      ?`<div style="padding:16px 18px;color:var(--text-muted);font-size:12.5px">No interviews in the next 48 hours.</div>`
+      :upcoming.map(i=>{
+          const c=candMap[i.candidate_id];
+          const j=jobMap[i.job_id];
+          const dt=toDateUTC(i.scheduled_at);
+          const isToday=dt.toDateString()===todayStr;
+          const timeStr=tIST(i.scheduled_at,{weekday:'short'});
+          return`<div style="display:flex;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--border-subtle)">
+            <div style="width:36px;height:36px;border-radius:var(--radius-sm);background:${isToday?'var(--accent-dim)':'var(--bg-overlay)'};border:1px solid ${isToday?'var(--accent-border)':'var(--border-default)'};display:flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0">${isToday?'📍':'◷'}</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12.5px;font-weight:600;color:var(--text-primary)">${c?esc(c.name):'Candidate #'+i.candidate_id}</div>
+              <div style="font-size:11px;color:var(--text-muted)">${j?esc(j.title):'Job #'+i.job_id} · ${timeStr}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="badge ${i.status==='CONFIRMED'?'badge-green':'badge-yellow'}">${i.status}</span>
+              ${i.location?`<span class="badge badge-grey" title="${esc(i.location)}">📍 In person</span>`:''}
+            </div>
+          </div>`;
+        }).join('');
+
+    // ── HR Executive pipeline ────────────────────────────────
+    const hrEntries=shortlistAll.filter(s=>s.job_id===3);
+    if(!hrEntries.length){
+      document.getElementById('hr-pipeline-body').innerHTML=`<div class="empty-state"><p>No HR Executive candidates yet.</p><a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-top:12px">Go to Shortlist →</a></div>`;
+    }else{
+      const hrCandMap={};
+      await Promise.all([...new Set(hrEntries.map(e=>e.candidate_id))].map(async id=>{
+        try{hrCandMap[id]=await api('/api/v1/candidates/'+id)}catch(e){}
+      }));
+      const sorted=hrEntries.sort((a,b)=>b.score-a.score).slice(0,12);
+      document.getElementById('hr-pipeline-body').innerHTML=`<div class="table-wrap"><table>
+        <thead><tr><th>Candidate</th><th>Score</th><th>Stage</th><th>Status</th><th class="tr-action">Actions</th></tr></thead>
+        <tbody>${sorted.map(e=>{
+          const c=hrCandMap[e.candidate_id];
+          const sc=e.score||0;
+          const scColor=sc>=7?'#34d399':sc>=5?'#fbbf24':'#f87171';
+          return`<tr>
+            <td>
+              <div style="font-weight:600;font-size:12.5px">${c?esc(c.name):'#'+e.candidate_id}</div>
+              <div style="font-size:11px;color:var(--text-muted)">${c?esc(c.current_employer||c.location||'–'):'–'}</div>
+            </td>
+            <td>
+              <div class="score-bar-wrap">
+                <div class="score-bar"><div class="score-fill" style="width:${sc*10}%;background:${scColor}"></div></div>
+                <span class="score-text" style="color:${scColor}">${sc.toFixed(1)}</span>
+              </div>
+            </td>
+            <td>${c&&c.skills?(c.skills||[]).slice(0,2).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:10px">${esc(s)}</span>`).join(''):'–'}</td>
+            <td>
+              <select class="badge ${STATUSES[e.status]||'badge-grey'}" onchange="updateStatus(${e.id},this.value)"
+                style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
+                ${STATUS_OPTIONS.map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:#27272a;color:#e4e4e7">${s.replace(/_/g,' ')}</option>`).join('')}
+              </select>
+            </td>
+            <td class="tr-action">
+              <div class="flex gap-2">
+                ${c&&c.email?`<button class="btn btn-secondary btn-sm" onclick="sendOutreach(3,${e.candidate_id})" title="Email">✉</button>`:''}
+                ${c&&(c.phone||c.whatsapp)?`<button class="btn btn-secondary btn-sm" onclick="sendWhatsApp(3,${e.candidate_id})" title="WhatsApp">💬</button>`:''}
+              </div>
+            </td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>`;
+    }
+
+    // ── Active jobs ───────────────────────────────────────────
+    document.getElementById('recent-jobs-body').innerHTML=jobs.length===0
+      ?`<div class="empty-state"><p>No jobs yet.</p><a href="/ui/jobs" class="btn btn-secondary btn-sm" style="margin-top:12px">Create Job →</a></div>`
+      :`<div class="table-wrap"><table>
+          <thead><tr><th>Role</th><th>Status</th><th class="tr-action">Actions</th></tr></thead>
+          <tbody>${jobs.map(j=>`<tr>
+            <td>
+              <div style="font-weight:600;font-size:12.5px">${esc(j.title)}</div>
+              <div style="font-size:11px;color:var(--text-muted)">${esc(j.company||'')}${j.location?' · '+esc(j.location):''}</div>
+            </td>
+            <td><span class="badge ${j.status==='ACTIVE'?'badge-green':j.status==='PAUSED'?'badge-yellow':'badge-grey'}">${j.status}</span></td>
+            <td class="tr-action">
+              <div class="flex gap-2">
+                <button class="btn btn-secondary btn-sm" onclick="runSourceCron(${j.id})" title="Source">🔍</button>
+                <button class="btn btn-primary btn-sm" onclick="runOutreach(${j.id})" title="Outreach">▶</button>
+              </div>
+            </td>
+          </tr>`).join('')}</tbody>
+        </table></div>`;
+
+    // ── Pipeline breakdown ────────────────────────────────────
+    const statusCounts={};
+    shortlistAll.forEach(s=>{statusCounts[s.status]=(statusCounts[s.status]||0)+1});
+    const total=shortlistAll.length||1;
+    document.getElementById('pipeline-body').innerHTML=Object.keys(statusCounts).length===0
+      ?`<p class="text-muted text-sm">No pipeline data yet.</p>`
+      :Object.entries(statusCounts).sort((a,b)=>b[1]-a[1]).map(([st,n])=>{
+          const pct=Math.round((n/total)*100);
+          return`<div style="margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+              <span class="badge ${STATUSES[st]||'badge-grey'}">${st.replace(/_/g,' ')}</span>
+              <span style="font-size:12px;font-weight:700;color:var(--text-primary)">${n}</span>
+            </div>
+            <div style="height:3px;background:var(--border-default);border-radius:99px;overflow:hidden">
+              <div style="height:100%;width:${pct}%;background:var(--accent);border-radius:99px;transition:width .6s cubic-bezier(.4,0,.2,1)"></div>
+            </div>
+          </div>`;
+        }).join('');
+
+    // ── Recent outreach ───────────────────────────────────────
+    const outreach=await api('/api/v1/outreach?limit=8');
+    const chIcons={EMAIL:'✉',WHATSAPP:'💬',SMS:'📱',CALL:'📞'};
+    const stColors={SENT:'badge-green',PENDING:'badge-yellow',FAILED:'badge-red',REPLIED:'badge-blue',BOUNCED:'badge-grey'};
+    document.getElementById('recent-outreach-body').innerHTML=outreach.length===0
+      ?`<div class="empty-state"><p>No outreach sent yet.</p></div>`
+      :`<div class="table-wrap"><table>
+          <thead><tr><th>Ch</th><th>Candidate</th><th>Type</th><th>Status</th><th>Sent</th></tr></thead>
+          <tbody>${outreach.map(o=>`<tr>
+            <td style="font-size:14px">${chIcons[o.channel]||''}</td>
+            <td style="font-size:12px;color:var(--text-secondary)">#${o.candidate_id}</td>
+            <td style="font-size:11px;color:var(--text-muted)">${(o.outreach_type||'').replace(/_/g,' ')}</td>
+            <td><span class="badge ${stColors[o.status]||'badge-grey'}">${o.status}</span></td>
+            <td style="font-size:11.5px;color:var(--text-muted)">${o.sent_at?tIST(o.sent_at):'–'}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>`;
+
+  }catch(err){
+    console.error(err);
+    showToast('Dashboard load error: '+err.message,'error');
+  }
+}
+
+async function updateStatus(entryId,newStatus){
+  try{
+    await api('/api/v1/shortlist/'+entryId,{method:'PATCH',body:{status:newStatus}});
+    showToast('Status → '+newStatus.replace(/_/g,' '),'success');
+    loadDashboard();
+  }catch(e){showToast('Update failed','error')}
+}
+
+async function sendOutreach(jobId,candidateId){
+  try{
+    await api(`/api/v1/outreach/send?candidate_id=${candidateId}&job_id=${jobId}&channel=EMAIL&outreach_type=INITIAL_CONTACT`,{method:'POST'});
+    showToast('Email queued','success');
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+async function sendWhatsApp(jobId,candidateId){
+  try{
+    await api(`/api/v1/outreach/send?candidate_id=${candidateId}&job_id=${jobId}&channel=WHATSAPP&outreach_type=INITIAL_CONTACT`,{method:'POST'});
+    showToast('WhatsApp queued','success');
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+async function runOutreach(jobId){
+  showToast('Queuing outreach for job #'+jobId+'…','info');
+  try{
+    const r=await api(`/api/v1/outreach/bulk/${jobId}?channel=EMAIL`,{method:'POST'});
+    showToast(`Sent ${r.sent||0} / ${r.total||0}`,'success');
+    loadDashboard();
+  }catch(e){showToast('Outreach failed: '+e.message,'error')}
+}
+
+async function runSourceCron(jobId){
+  showToast('Sourcing for job #'+jobId+'…','info');
+  try{
+    const r=await api(`/api/v1/sourcing/${jobId}`,{method:'POST'});
+    showToast('Sourced '+( r.total_sourced||0)+' candidates','success');
+    loadDashboard();
+  }catch(e){showToast('Sourcing failed: '+e.message,'error')}
+}
+
+async function runCron(name){
+  showToast('Running '+name+'…','info');
+  try{
+    await api('/api/v1/cron/'+name,{method:'POST'});
+    showToast(name+' complete','success');
+    loadDashboard();
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+// ── Today's plan (recruitment-manager agent) ───────────────────────────────
+function renderPlan(plan){
+  const body=document.getElementById('plan-body');
+  const meta=document.getElementById('plan-meta');
+  if(!plan||(!plan.manager_note&&(!plan.priorities||!plan.priorities.length))){
+    body.innerHTML='<div class="text-muted text-sm">No plan yet today. Click “Plan my day”.</div>';
+    meta.textContent='';
+    return;
+  }
+  if(plan.created_at){
+    meta.textContent=(plan.source==='ai'?'AI':'Auto')+' · '+tIST(plan.created_at,{day:'2-digit'});
+  }
+  const items=(plan.priorities||[]).slice(0,5).map((p,i)=>`
+    <div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--border-subtle)">
+      <div style="width:24px;height:24px;border-radius:50%;background:var(--accent-dim);border:1px solid var(--accent-border);color:var(--accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0">${i+1}</div>
+      <div style="flex:1">
+        <div style="font-size:13px;font-weight:600;color:var(--text-primary)">${esc(p.title||'')}</div>
+        ${p.why?`<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${esc(p.why)}</div>`:''}
+        ${p.action?`<div style="font-size:11.5px;color:var(--accent);margin-top:2px">${esc(p.action)}</div>`:''}
+      </div>
+    </div>`).join('');
+  body.innerHTML=`${plan.manager_note?`<p style="font-size:13px;color:var(--text-secondary);line-height:1.6;margin-bottom:10px">${esc(plan.manager_note)}</p>`:''}${items}`;
+}
+
+async function loadPlan(){
+  try{ renderPlan(await api('/api/v1/orchestrator/today')); }
+  catch(e){ document.getElementById('plan-body').innerHTML='<div class="text-muted text-sm">Could not load the plan.</div>'; }
+}
+
+async function planMyDay(){
+  const btn=document.getElementById('plan-btn');
+  btn.disabled=true; btn.textContent='Thinking…';
+  try{
+    renderPlan(await api('/api/v1/orchestrator/plan',{method:'POST'}));
+    showToast('Plan updated','success');
+  }catch(e){ showToast('Failed: '+e.message,'error'); }
+  btn.disabled=false; btn.textContent='↻ Plan my day';
+}
+
+loadDashboard();
+loadPlan();
+setInterval(loadDashboard,30000);
+</script>
+{% endblock %}

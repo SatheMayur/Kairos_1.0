@@ -1,0 +1,583 @@
+{% extends "base.html" %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Jobs</h1>
+    <p class="text-muted text-sm">Manage active requisitions &amp; candidate pipeline</p>
+  </div>
+  <button class="btn btn-primary" onclick="showModal('create-modal')">＋ New Job</button>
+</div>
+
+<!-- KPI strip -->
+<div class="kpi-grid" id="kpi-strip" style="grid-template-columns:repeat(4,1fr)">
+  <div class="kpi blue"><div class="kpi-label">Total Jobs</div><div class="kpi-value" id="kpi-total">–</div></div>
+  <div class="kpi green"><div class="kpi-label">Active</div><div class="kpi-value" id="kpi-active">–</div></div>
+  <div class="kpi yellow"><div class="kpi-label">Total Candidates</div><div class="kpi-value" id="kpi-cands">–</div></div>
+  <div class="kpi purple"><div class="kpi-label">Reached shortlist</div><div class="kpi-value" id="kpi-shortlisted">–</div></div>
+</div>
+
+<div style="display:flex;gap:16px;align-items:flex-start">
+  <!-- Jobs list -->
+  <div style="flex:1;min-width:0">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">All Requisitions</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select id="status-filter" class="filter-select" onchange="loadJobs()">
+            <option value="">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="PAUSED">Paused</option>
+            <option value="CLOSED">Closed</option>
+          </select>
+        </div>
+      </div>
+      <div id="jobs-table-body">
+        <div style="padding:28px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Candidate detail panel (hidden until job selected) -->
+  <div id="detail-panel" style="width:480px;flex-shrink:0;display:none">
+    <div class="card" style="margin-bottom:0">
+      <div class="card-header">
+        <span class="card-title" id="panel-title">Candidates</span>
+        <button class="btn btn-ghost btn-sm" onclick="closePanel()" title="Close">✕</button>
+      </div>
+      <!-- Pipeline summary pills -->
+      <div id="panel-pipeline" style="padding:10px 16px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border-subtle)"></div>
+      <!-- Filter bar -->
+      <div style="padding:8px 16px;display:flex;gap:8px;border-bottom:1px solid var(--border-subtle)">
+        <select id="panel-status-filter" class="filter-select" onchange="renderPanelCandidates()" style="flex:1">
+          <option value="">All statuses</option>
+          <option value="PENDING">Pending</option>
+          <option value="SHORTLISTED">Shortlisted</option>
+          <option value="REJECTED">Rejected</option>
+          <option value="CONTACTED">Contacted</option>
+          <option value="INTERESTED">Interested</option>
+          <option value="NOT_INTERESTED">Not Interested</option>
+          <option value="INTERVIEW_SCHEDULED">Interview Scheduled</option>
+          <option value="HIRED">Hired</option>
+          <option value="DROPPED">Dropped</option>
+        </select>
+        <input type="text" id="panel-search" placeholder="Search name…" oninput="renderPanelCandidates()" style="flex:1;padding:5px 8px;font-size:12px">
+      </div>
+      <div id="panel-candidates" style="max-height:60vh;overflow-y:auto">
+        <div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+      </div>
+      <div style="padding:10px 16px;border-top:1px solid var(--border-subtle);display:flex;gap:8px">
+        <a id="panel-link-discover" href="#" class="btn btn-primary btn-sm" style="font-size:11px">◎ Find Candidates ↗</a>
+        <a id="panel-link-shortlist" href="#" class="btn btn-secondary btn-sm" style="font-size:11px">Shortlist ↗</a>
+        <a id="panel-link-triage" href="#" class="btn btn-secondary btn-sm" style="font-size:11px">Quick Review ↗</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Create Modal -->
+<div id="create-modal" class="modal-overlay">
+  <div class="modal-box modal-lg">
+    <div class="modal-header">
+      <span class="modal-title">Create Job</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('create-modal')">✕</button>
+    </div>
+
+    <div class="tabs" style="margin-bottom:20px">
+      <button class="tab active" id="tab-jd" onclick="switchTab('jd')">Paste JD (auto-extract)</button>
+      <button class="tab" id="tab-upload" onclick="switchTab('upload')">📎 Upload JD</button>
+      <button class="tab" id="tab-manual" onclick="switchTab('manual')">Manual Entry</button>
+    </div>
+
+    <!-- JD Pane -->
+    <div id="pane-jd">
+      <div class="form-group">
+        <label>Paste Job Description</label>
+        <textarea id="jd-text" placeholder="Paste the full JD here — title, skills, experience, salary, location will be extracted automatically by Claude…" style="min-height:160px"></textarea>
+      </div>
+      <button class="btn btn-primary" id="btn-analyze" onclick="analyzeAndCreate()">
+        <span id="analyze-spinner" class="spinner" style="display:none"></span>
+        ⚡ Analyze &amp; Create
+      </button>
+      <div id="analyze-result" style="margin-top:14px"></div>
+    </div>
+
+    <!-- Upload Pane -->
+    <div id="pane-upload" style="display:none">
+      <div class="form-group">
+        <label>Upload Job Description file</label>
+        <input type="file" id="jd-file" accept=".pdf,.doc,.docx,.txt" onchange="onJdFile(this)" style="width:100%">
+        <p class="text-muted text-sm" style="margin-top:6px">PDF, DOC, DOCX or TXT · up to 5 MB. We'll read it and fill in the job fields for you to review.</p>
+      </div>
+      <div id="jd-file-info" style="display:none;background:var(--bg-surface);border-radius:var(--radius-md);padding:10px 12px;margin-bottom:12px">
+        <span id="jd-file-name" style="font-weight:600;font-size:12.5px"></span>
+        <span id="jd-file-size" style="font-size:11.5px;color:var(--text-muted)"></span>
+        <button class="btn btn-ghost btn-sm" onclick="clearJdFile()" style="float:right">✕ Remove</button>
+      </div>
+      <button class="btn btn-primary" id="btn-upload-analyze" onclick="analyzeUploadedJD()" disabled>
+        <span id="upload-spinner" class="spinner" style="display:none"></span>
+        <span id="upload-btn-text">⚡ Analyze JD</span>
+      </button>
+      <div id="upload-result" style="margin-top:14px"></div>
+    </div>
+
+    <!-- Manual Pane -->
+    <div id="pane-manual" style="display:none">
+      <div id="review-banner" class="alert alert-info" style="display:none;margin-bottom:14px">
+        ✅ Read from your file. <strong>Review the fields below, edit anything that's off, then click Create Job.</strong>
+      </div>
+      <div class="grid-2">
+        <div class="form-group"><label>Job Title *</label><input type="text" id="m-title" placeholder="Sr. Graphic Designer"></div>
+        <div class="form-group"><label>Company</label><input type="text" id="m-company" placeholder="K. Girdharlal International"></div>
+        <div class="form-group"><label>Location</label><input type="text" id="m-location" placeholder="Surat, Gujarat"></div>
+        <div class="form-group"><label>Job Type</label>
+          <select id="m-jobtype">
+            <option value="">Select…</option>
+            <option value="full-time">Full-time</option>
+            <option value="part-time">Part-time</option>
+            <option value="contract">Contract</option>
+            <option value="internship">Internship</option>
+            <option value="remote">Remote</option>
+          </select>
+        </div>
+        <div class="form-group"><label>Min Experience (yrs)</label><input type="number" id="m-expmin" placeholder="2"></div>
+        <div class="form-group"><label>Max Experience (yrs)</label><input type="number" id="m-expmax" placeholder="5"></div>
+        <div class="form-group"><label>Salary Min (₹)</label><input type="number" id="m-salmin" placeholder="400000"></div>
+        <div class="form-group"><label>Salary Max (₹)</label><input type="number" id="m-salmax" placeholder="600000"></div>
+      </div>
+      <div class="form-group"><label>Required Skills (comma-separated)</label><input type="text" id="m-skills" placeholder="Fusion 360, SolidWorks, AutoCAD"></div>
+      <div class="form-group"><label>Education</label><input type="text" id="m-education" placeholder="B.E. Mechanical"></div>
+      <div style="display:flex;gap:10px;margin-top:4px">
+        <button class="btn btn-primary" onclick="createManual()">＋ Create Job</button>
+        <button class="btn btn-secondary" onclick="hideModal('create-modal')">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── state ──
+let _allJobs = [];
+let _panelJobId = null;
+let _panelEntries = [];   // raw shortlist entries for current panel job
+let _panelCands = {};     // candidate_id → candidate object (enriched)
+
+// ── status badge colours ──
+const STATUS_CLASS = {
+  PENDING:'badge-grey', SHORTLISTED:'badge-green', REJECTED:'badge-red',
+  CONTACTED:'badge-blue', INTERESTED:'badge-green', NOT_INTERESTED:'badge-red',
+  INTERVIEW_SCHEDULED:'badge-purple', HIRED:'badge-green', DROPPED:'badge-grey',
+};
+const STATUS_LABEL = {
+  PENDING:'Pending', SHORTLISTED:'Shortlisted', REJECTED:'Rejected',
+  CONTACTED:'Contacted', INTERESTED:'Interested', NOT_INTERESTED:'Not Interested',
+  INTERVIEW_SCHEDULED:'Interview', HIRED:'Hired', DROPPED:'Dropped',
+};
+
+function switchTab(tab){
+  for (const t of ['jd','upload','manual']){
+    const pane=document.getElementById('pane-'+t);
+    const btn=document.getElementById('tab-'+t);
+    if(pane) pane.style.display=(t===tab)?'block':'none';
+    if(btn) btn.className='tab'+((t===tab)?' active':'');
+  }
+  // The review banner only makes sense right after an upload-extract.
+  if(tab!=='manual'){ const rb=document.getElementById('review-banner'); if(rb) rb.style.display='none'; }
+}
+
+// ── Upload JD: validate → extract → analyze → review → create ──
+let _jdFile = null;
+const _JD_MAX = 5 * 1024 * 1024;
+const _JD_OK = ['pdf','doc','docx','txt'];
+
+function onJdFile(input){
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const ext = (f.name.split('.').pop()||'').toLowerCase();
+  if (!_JD_OK.includes(ext)) { showToast('Unsupported file. Please use PDF, DOC, DOCX or TXT.','error'); input.value=''; return; }
+  if (f.size === 0) { showToast('That file is empty — pick a file with the JD in it.','error'); input.value=''; return; }
+  if (f.size > _JD_MAX) { showToast('That file is too large (max 5 MB).','error'); input.value=''; return; }
+  if (_jdFile && !confirm('Replace "'+_jdFile.name+'" with "'+f.name+'"?')) { input.value=''; return; }
+  _jdFile = f;
+  document.getElementById('jd-file-name').textContent = f.name + '  ';
+  document.getElementById('jd-file-size').textContent = '(' + (f.size/1024).toFixed(0) + ' KB)';
+  document.getElementById('jd-file-info').style.display = 'block';
+  document.getElementById('btn-upload-analyze').disabled = false;
+  document.getElementById('upload-result').innerHTML = '';
+}
+
+function clearJdFile(){
+  _jdFile = null;
+  document.getElementById('jd-file').value = '';
+  document.getElementById('jd-file-info').style.display = 'none';
+  document.getElementById('btn-upload-analyze').disabled = true;
+  document.getElementById('upload-result').innerHTML = '';
+}
+
+async function analyzeUploadedJD(){
+  if (!_jdFile){ showToast('Choose a file first','error'); return; }
+  const btn=document.getElementById('btn-upload-analyze');
+  const sp=document.getElementById('upload-spinner');
+  const txt=document.getElementById('upload-btn-text');
+  const res=document.getElementById('upload-result');
+  btn.disabled=true; sp.style.display='inline-block'; res.innerHTML='';
+  const steps=['Uploading file…','Extracting text…','Analyzing JD…']; let si=0; txt.textContent=steps[0];
+  const tick=setInterval(()=>{ si=Math.min(si+1,steps.length-1); txt.textContent=steps[si]; }, 1200);
+  try{
+    const fd=new FormData(); fd.append('file', _jdFile);
+    const r=await fetch('/api/v1/jobs/analyze-jd-file',{method:'POST', body:fd});
+    clearInterval(tick);
+    if(!r.ok){ let m; try{ m=(await r.json()).detail; }catch(_){ m=await r.text(); } throw new Error(m||('HTTP '+r.status)); }
+    const a=await r.json();
+    // Show an EDITABLE review form right here in the Upload tab — no switching to Manual Entry.
+    const jt=(v)=>['','full-time','part-time','contract','internship','remote']
+      .map(o=>`<option value="${o}"${o===(a.job_type||'')?' selected':''}>${o?o.replace(/(^|-)\w/g,m=>m.toUpperCase()):'Select…'}</option>`).join('');
+    res.innerHTML=`
+      <div class="alert alert-success" style="margin-bottom:12px">✅ Read from your file. Review &amp; edit below, then click <strong>Create Job</strong>.</div>
+      <div class="grid-2">
+        <div class="form-group"><label>Job Title *</label><input id="u-title" value="${esc(a.title||'')}"></div>
+        <div class="form-group"><label>Company</label><input id="u-company" placeholder="K. Girdharlal International"></div>
+        <div class="form-group"><label>Location</label><input id="u-location" value="${esc(a.location||'')}"></div>
+        <div class="form-group"><label>Job Type</label><select id="u-jobtype">${jt()}</select></div>
+        <div class="form-group"><label>Min Experience (yrs)</label><input id="u-expmin" type="number" value="${a.experience_min??''}"></div>
+        <div class="form-group"><label>Max Experience (yrs)</label><input id="u-expmax" type="number" value="${a.experience_max??''}"></div>
+        <div class="form-group"><label>Salary Min (₹/mo)</label><input id="u-salmin" type="number" value="${a.salary_min??''}"></div>
+        <div class="form-group"><label>Salary Max (₹/mo)</label><input id="u-salmax" type="number" value="${a.salary_max??''}"></div>
+      </div>
+      <div class="form-group"><label>Required Skills (comma-separated)</label><input id="u-skills" value="${esc((a.skills||[]).join(', '))}"></div>
+      <div class="form-group"><label>Education</label><input id="u-education" value="${esc(a.education||'')}"></div>
+      <div style="display:flex;gap:10px;margin-top:4px">
+        <button class="btn btn-primary" onclick="createFromUpload()">＋ Create Job</button>
+        <button class="btn btn-secondary" onclick="clearJdFile()">Start over</button>
+      </div>`;
+    if(!(a.title||'').trim()) showToast('Read the file, but no clear job title found — please fill it in.','info');
+    else showToast('Read the file — review the fields and click Create Job.','success');
+  }catch(e){
+    clearInterval(tick);
+    res.innerHTML=`<div class="alert alert-error">Couldn't process the file: ${esc(e.message)}
+      <button class="btn btn-secondary btn-sm" onclick="analyzeUploadedJD()" style="margin-left:8px">↻ Retry</button></div>`;
+  }
+  btn.disabled=false; sp.style.display='none'; txt.textContent='⚡ Analyze JD';
+}
+
+// Create the job from the reviewed fields shown in the Upload tab.
+async function createFromUpload(){
+  const v=(id)=>{const e=document.getElementById(id);return e&&e.value.trim()?e.value.trim():undefined;};
+  const n=(id)=>{const x=parseFloat((document.getElementById(id)||{}).value);return isNaN(x)?undefined:x;};
+  const title=v('u-title');
+  if(!title){ showToast('Job title is required','error'); return; }
+  const body={
+    title, company:v('u-company'), location:v('u-location'), job_type:v('u-jobtype'),
+    experience_min:n('u-expmin'), experience_max:n('u-expmax'),
+    salary_min:n('u-salmin'), salary_max:n('u-salmax'), education:v('u-education'),
+    skills:(document.getElementById('u-skills').value||'').split(',').map(s=>s.trim()).filter(Boolean),
+  };
+  try{
+    await api('/api/v1/jobs',{method:'POST', body});
+    showToast('Job created ✓','success');
+    hideModal('create-modal'); clearJdFile(); loadJobs();
+  }catch(e){ showToast('Create failed: '+(e.message||e),'error'); }
+}
+
+// ── helpers to aggregate candidate counts from shortlist ──
+async function fetchJobCounts(jobIds) {
+  // Fetch shortlist entries for ALL active jobs (high limit so big imports don't undercount)
+  const allEntries = {};
+  jobIds.forEach(id => allEntries[id] = { total: 0, shortlisted: 0 });
+  try {
+    const data = await api('/api/v1/shortlist?limit=100000');
+    data.forEach(e => {
+      if (allEntries[e.job_id] !== undefined) {
+        allEntries[e.job_id].total++;
+        // "Shortlisted" = ever reached shortlist (cumulative), incl. dropped — matches the analytics funnel
+        if (['SHORTLISTED','CONTACTED','INTERESTED','INTERVIEW_SCHEDULED','HIRED','DROPPED'].includes(e.status)) {
+          allEntries[e.job_id].shortlisted++;
+        }
+      }
+    });
+  } catch(err) { /* silently fail */ }
+  return allEntries;
+}
+
+async function loadJobs(){
+  const status = document.getElementById('status-filter').value;
+  const url = '/api/v1/jobs?limit=100' + (status ? '&status=' + status : '');
+  const jobs = await api(url);
+  _allJobs = jobs;
+
+  // Update KPIs
+  const active = jobs.filter(j => j.status === 'ACTIVE').length;
+  document.getElementById('kpi-total').textContent = jobs.length;
+  document.getElementById('kpi-active').textContent = active;
+
+  const body = document.getElementById('jobs-table-body');
+  if (!jobs.length) {
+    body.innerHTML = '<div class="empty-state"><div class="empty-state-icon">◫</div><p>No jobs found.</p><button class="btn btn-primary btn-sm" onclick="showModal(\'create-modal\')" style="margin-top:12px">Create First Job</button></div>';
+    document.getElementById('kpi-cands').textContent = '0';
+    document.getElementById('kpi-shortlisted').textContent = '0';
+    return;
+  }
+
+  // Render table immediately, then backfill counts
+  renderJobTable(jobs, {});
+
+  // Fetch candidate counts
+  const counts = await fetchJobCounts(jobs.map(j => j.id));
+  const totalCands = Object.values(counts).reduce((s,c) => s + c.total, 0);
+  const totalSl = Object.values(counts).reduce((s,c) => s + c.shortlisted, 0);
+  document.getElementById('kpi-cands').textContent = totalCands;
+  document.getElementById('kpi-shortlisted').textContent = totalSl;
+
+  renderJobTable(jobs, counts);
+}
+
+function renderJobTable(jobs, counts) {
+  const body = document.getElementById('jobs-table-body');
+  body.innerHTML = `<div class="table-wrap"><table>
+    <thead><tr>
+      <th>Role</th><th>Skills</th><th>Exp</th><th>Salary</th>
+      <th>Candidates</th><th>Reached shortlist</th><th>Status</th><th class="tr-action">Actions</th>
+    </tr></thead>
+    <tbody>${jobs.map(j => {
+      const c = counts[j.id] || { total: '…', shortlisted: '…' };
+      const isSelected = _panelJobId === j.id;
+      return `<tr style="cursor:pointer${isSelected ? ';background:var(--bg-overlay)' : ''}" onclick="openPanel(${j.id})" data-job-id="${j.id}">
+        <td>
+          <div style="font-weight:600;font-size:12.5px">${esc(j.title)}</div>
+          <div style="font-size:11px;color:var(--text-muted)">${esc(j.company||'')}${j.location?' · '+esc(j.location):''}</div>
+        </td>
+        <td>${(j.skills||[]).slice(0,4).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:10px">${esc(s)}</span>`).join('')}${(j.skills||[]).length>4?`<span style="font-size:10.5px;color:var(--text-muted)"> +${j.skills.length-4}</span>`:''}</td>
+        <td style="font-size:12px;color:var(--text-secondary)">${j.experience_min||'?'}–${j.experience_max||'?'} yrs</td>
+        <td style="font-size:12px;color:var(--text-secondary)">${j.salary_min?'₹'+(j.salary_min/100000).toFixed(1)+'–'+(j.salary_max/100000).toFixed(1)+'L':'–'}</td>
+        <td style="font-size:13px;font-weight:600;color:var(--blue)">${c.total}</td>
+        <td style="font-size:13px;font-weight:600;color:var(--accent)">${c.shortlisted}</td>
+        <td><span class="badge ${j.status==='ACTIVE'?'badge-green':j.status==='PAUSED'?'badge-yellow':'badge-grey'}">${j.status}</span></td>
+        <td class="tr-action" onclick="event.stopPropagation()">
+          <div class="flex gap-2">
+            <button class="btn btn-secondary btn-sm" onclick="triggerSourcing(${j.id},this)" title="Find candidates">⚡ Source</button>
+            <button class="btn btn-secondary btn-sm" onclick="updateStatus(${j.id},'${j.status==='ACTIVE'?'PAUSED':'ACTIVE'}',this)" title="${j.status==='ACTIVE'?'Pause hiring':'Resume hiring'}">${j.status==='ACTIVE'?'⏸':'▶'}</button>
+            ${j.status==='CLOSED'
+              ? `<button class="btn btn-primary btn-sm" onclick="reopenJob(${j.id},this)" title="Reopen">↻</button>`
+              : `<button class="btn btn-secondary btn-sm" onclick="archiveJob(${j.id},this)" title="Archive (hide, keep history)">🗄</button>`}
+            <button class="btn btn-danger btn-sm" onclick="deleteJob(${j.id},this)" title="Delete">🗑</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+
+// ── Detail panel ──
+async function openPanel(jobId) {
+  _panelJobId = jobId;
+  const job = _allJobs.find(j => j.id === jobId) || { title: 'Job #' + jobId };
+
+  // Highlight selected row
+  document.querySelectorAll('[data-job-id]').forEach(r => {
+    r.style.background = r.dataset.jobId == jobId ? 'var(--bg-overlay)' : '';
+  });
+
+  const panel = document.getElementById('detail-panel');
+  panel.style.display = 'block';
+  document.getElementById('panel-title').textContent = esc(job.title);
+  document.getElementById('panel-link-discover').href = '/ui/discover?job_id=' + jobId;
+  document.getElementById('panel-link-shortlist').href = '/ui/shortlist?job_id=' + jobId;
+  document.getElementById('panel-link-triage').href = '/ui/triage?job_id=' + jobId;
+  document.getElementById('panel-pipeline').innerHTML = '';
+  document.getElementById('panel-candidates').innerHTML =
+    '<div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>';
+  document.getElementById('panel-status-filter').value = '';
+  document.getElementById('panel-search').value = '';
+
+  try {
+    // Fetch shortlist entries for this job
+    const entries = await api('/api/v1/shortlist?job_id=' + jobId + '&limit=200');
+    _panelEntries = entries;
+
+    // Collect unique candidate IDs
+    const candIds = [...new Set(entries.map(e => e.candidate_id))];
+
+    // Fetch candidate details in parallel (batches of 10 to avoid flooding)
+    _panelCands = {};
+    const BATCH = 20;
+    for (let i = 0; i < candIds.length; i += BATCH) {
+      const batch = candIds.slice(i, i + BATCH);
+      await Promise.all(batch.map(async id => {
+        try {
+          const c = await api('/api/v1/candidates/' + id);
+          _panelCands[id] = c;
+        } catch(e) { _panelCands[id] = { id, name: 'Candidate #' + id }; }
+      }));
+    }
+
+    renderPipelinePills(entries);
+    renderPanelCandidates();
+  } catch(err) {
+    document.getElementById('panel-candidates').innerHTML =
+      `<div class="empty-state"><p style="color:var(--red)">Failed to load candidates: ${esc(err.message)}</p></div>`;
+  }
+}
+
+function renderPipelinePills(entries) {
+  const counts = {};
+  entries.forEach(e => { counts[e.status] = (counts[e.status]||0) + 1; });
+  const order = ['PENDING','SHORTLISTED','CONTACTED','INTERESTED','INTERVIEW_SCHEDULED','HIRED','REJECTED','NOT_INTERESTED','DROPPED'];
+  const html = order.filter(s => counts[s]).map(s =>
+    `<span class="badge ${STATUS_CLASS[s]}" style="cursor:pointer" onclick="document.getElementById('panel-status-filter').value='${s}';renderPanelCandidates()">
+      ${STATUS_LABEL[s]} <strong>${counts[s]}</strong>
+    </span>`
+  ).join('');
+  document.getElementById('panel-pipeline').innerHTML = html || '<span style="font-size:11.5px;color:var(--text-muted)">No candidates yet</span>';
+}
+
+function renderPanelCandidates() {
+  const statusFilter = document.getElementById('panel-status-filter').value;
+  const search = (document.getElementById('panel-search').value || '').toLowerCase();
+
+  let filtered = _panelEntries;
+  if (statusFilter) filtered = filtered.filter(e => e.status === statusFilter);
+  if (search) {
+    filtered = filtered.filter(e => {
+      const c = _panelCands[e.candidate_id];
+      if (!c) return false;
+      return (c.name||'').toLowerCase().includes(search) ||
+             (c.current_role||'').toLowerCase().includes(search) ||
+             (c.location||'').toLowerCase().includes(search);
+    });
+  }
+
+  const container = document.getElementById('panel-candidates');
+  if (!filtered.length) {
+    container.innerHTML = '<div class="empty-state" style="padding:24px"><p>No candidates match.</p></div>';
+    return;
+  }
+
+  container.innerHTML = filtered.map(entry => {
+    const c = _panelCands[entry.candidate_id] || {};
+    const score = entry.score != null ? Math.round(entry.score) : '–';
+    const scoreColor = entry.score >= 70 ? 'var(--accent)' : entry.score >= 45 ? 'var(--yellow)' : 'var(--red)';
+    return `<div style="padding:10px 16px;border-bottom:1px solid var(--border-subtle);display:flex;gap:10px;align-items:flex-start;cursor:pointer;transition:background var(--transition)" onmouseover="this.style.background='var(--bg-overlay)'" onmouseout="this.style.background=''" onclick="window.open('/ui/candidate/${c.id||entry.candidate_id}','_blank')">
+      <div style="width:36px;height:36px;background:var(--bg-overlay);border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:13px;font-weight:700;color:var(--text-secondary)">
+        ${esc((c.name||'?').charAt(0).toUpperCase())}
+      </div>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.name||'Unknown')}</div>
+        <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
+        <div style="font-size:11px;color:var(--text-muted)">${c.location?esc(c.location):''}${c.experience_years?' · '+c.experience_years+'y exp':''}</div>
+        ${c.skills&&c.skills.length ? `<div style="margin-top:3px">${(c.skills||[]).slice(0,3).map(s=>`<span class="badge badge-grey" style="font-size:9.5px;margin:1px">${esc(s)}</span>`).join('')}</div>` : ''}
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+        <span class="badge ${STATUS_CLASS[entry.status]||'badge-grey'}" style="font-size:10px">${STATUS_LABEL[entry.status]||entry.status}</span>
+        ${entry.score != null ? `<span style="font-size:11px;font-weight:700;color:${scoreColor}">${score}</span>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function closePanel() {
+  _panelJobId = null;
+  document.getElementById('detail-panel').style.display = 'none';
+  document.querySelectorAll('[data-job-id]').forEach(r => r.style.background = '');
+}
+
+async function triggerSourcing(jobId, btn){
+  btn.disabled=true; btn.textContent='Sourcing…';
+  try {
+    const res = await api('/api/v1/jobs/' + jobId + '/source', {method:'POST'});
+    showToast(`Sourced ${res.sourced||0} candidates`, 'success');
+  } catch(e) { showToast('Sourcing failed: ' + e.message, 'error'); }
+  btn.disabled=false; btn.textContent='⚡ Source';
+  loadJobs();
+}
+
+async function updateStatus(jobId, newStatus, btn){
+  btn.disabled=true;
+  try {
+    await api('/api/v1/jobs/' + jobId, {method:'PATCH', body:{status:newStatus}});
+    showToast('Status → ' + newStatus, 'success');
+    loadJobs();
+  } catch(e) { showToast('Update failed', 'error'); btn.disabled=false; }
+}
+
+async function archiveJob(jobId, btn){
+  if(!confirm('Archive this job? It will be hidden from active lists but all candidates and history are kept. You can reopen it anytime.')) return;
+  btn.disabled=true;
+  try{ await api('/api/v1/jobs/'+jobId+'/archive',{method:'POST'}); showToast('Job archived','success'); loadJobs(); }
+  catch(e){ showToast('Failed: '+e.message,'error'); btn.disabled=false; }
+}
+
+async function reopenJob(jobId, btn){
+  btn.disabled=true;
+  try{ await api('/api/v1/jobs/'+jobId+'/reopen',{method:'POST'}); showToast('Job reopened','success'); loadJobs(); }
+  catch(e){ showToast('Failed: '+e.message,'error'); btn.disabled=false; }
+}
+
+async function deleteJob(jobId, btn){
+  // First attempt is always safe (no force): the server refuses if candidates exist.
+  try{
+    const res = await fetch('/api/v1/jobs/'+jobId,{method:'DELETE'});
+    if(res.status===204){ showToast('Job deleted','success'); loadJobs(); return; }
+    if(res.status===409){
+      const msg=(await res.json()).detail;
+      if(confirm(msg+'\n\nPermanently delete the job AND all its candidate records? This cannot be undone.\n(Tip: Archive keeps the history.)')){
+        const f=await fetch('/api/v1/jobs/'+jobId+'?force=true',{method:'DELETE'});
+        if(f.status===204){ showToast('Job and its candidates deleted','success'); loadJobs(); }
+        else { showToast('Delete failed','error'); }
+      }
+      return;
+    }
+    showToast('Delete failed (HTTP '+res.status+')','error');
+  }catch(e){ showToast('Delete failed: '+e.message,'error'); }
+}
+
+async function analyzeAndCreate(){
+  const jd = document.getElementById('jd-text').value.trim();
+  if (!jd) { showToast('Paste a JD first', 'error'); return; }
+  const btn = document.getElementById('btn-analyze');
+  const spinner = document.getElementById('analyze-spinner');
+  btn.disabled=true; spinner.style.display='inline-block';
+  document.getElementById('analyze-result').innerHTML = '';
+  try {
+    const res = await fetch('/api/v1/jobs/from-jd?' + new URLSearchParams({raw_jd:jd}), {method:'POST'});
+    if (!res.ok) throw new Error(await res.text());
+    const job = await res.json();
+    document.getElementById('analyze-result').innerHTML = `<div class="alert alert-success">
+      ✅ Created: <strong>${esc(job.title)}</strong> (ID #${job.id})<br>
+      <span style="font-size:11.5px">Skills: ${(job.skills||[]).join(', ')||'–'} &nbsp;·&nbsp; ${job.location||'–'} &nbsp;·&nbsp; ${job.experience_min||'?'}–${job.experience_max||'?'} yrs</span>
+    </div>`;
+    loadJobs();
+  } catch(e) {
+    document.getElementById('analyze-result').innerHTML = `<div class="alert alert-error">Error: ${esc(e.message)}</div>`;
+  }
+  btn.disabled=false; spinner.style.display='none';
+}
+
+async function createManual(){
+  const title = document.getElementById('m-title').value.trim();
+  if (!title) { showToast('Title is required', 'error'); return; }
+  const skills = document.getElementById('m-skills').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const body = {
+    title,
+    company: document.getElementById('m-company').value || undefined,
+    location: document.getElementById('m-location').value || undefined,
+    job_type: document.getElementById('m-jobtype').value || undefined,
+    experience_min: parseFloat(document.getElementById('m-expmin').value) || undefined,
+    experience_max: parseFloat(document.getElementById('m-expmax').value) || undefined,
+    salary_min: parseFloat(document.getElementById('m-salmin').value) || undefined,
+    salary_max: parseFloat(document.getElementById('m-salmax').value) || undefined,
+    education: document.getElementById('m-education').value || undefined,
+    skills,
+  };
+  try {
+    await api('/api/v1/jobs', {method:'POST', body});
+    showToast('Job created', 'success');
+    hideModal('create-modal');
+    loadJobs();
+  } catch(e) { showToast('Create failed: ' + e.message, 'error'); }
+}
+
+loadJobs();
+</script>
+{% endblock %}

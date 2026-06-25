@@ -1,0 +1,502 @@
+"""WhatsApp bridge API — used by the Baileys bridge process (polling architecture).
+
+The bridge (bridge.js) calls these endpoints every few seconds:
+  GET  /wa/poll          — fetch PENDING outgoing messages
+  POST /wa/ack           — mark messages as SENT or FAILED
+  POST /wa/inbound       — deliver inbound WhatsApp message to the pipeline
+
+This eliminates the need for any public URL on the bridge machine.
+"""
+from datetime import datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select, func, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.api.deps import get_db
+from app.config import get_settings
+from app.models.candidate import Candidate
+from app.models.job import Job
+from app.models.outreach import OutreachLog, OutreachChannel, OutreachStatus
+from app.models.shortlist import ShortlistEntry, ShortlistStatus
+from app.models.wa_queue import WAQueue, WAQueueStatus
+from app.utils.logging import get_logger
+from app.utils.phone import norm_phone
+
+router = APIRouter(prefix="/wa", tags=["whatsapp-bridge"])
+logger = get_logger(__name__)
+settings = get_settings()
+
+BRIDGE_SECRET = settings.bridge_api_secret
+
+
+def _auth(x_bridge_key: str = Header(default="")):
+    if not BRIDGE_SECRET or x_bridge_key != BRIDGE_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid bridge key")
+
+
+@router.get("/poll")
+async def poll_queue(
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Return up to 20 PENDING outgoing messages and CLAIM them, so the bridge's
+    next 3-second poll never re-fetches (and re-sends) the same message before the
+    ack lands. A claim that goes unacked for 3 min is retried (max 3 attempts),
+    so a crashed send isn't lost — but a slow ack can't cause duplicate sends."""
+    from app.models.wa_connection import WaConnection
+    conn_row = await db.get(WaConnection, 1)
+    if conn_row:
+        conn_row.last_poll_at = datetime.utcnow()
+
+    now = datetime.utcnow()
+    stale = now - timedelta(minutes=3)
+    res = await db.execute(
+        select(WAQueue)
+        .where(
+            WAQueue.status == WAQueueStatus.PENDING,
+            or_(WAQueue.last_retry_at.is_(None), WAQueue.last_retry_at < stale),  # unclaimed or stale
+            WAQueue.retry_count < 3,                                              # give up after 3 tries
+        )
+        .order_by(WAQueue.created_at)
+        .limit(20)
+    )
+    rows = res.scalars().all()
+    for r in rows:                       # claim: stops the next poll re-sending these
+        r.last_retry_at = now
+        r.retry_count = (r.retry_count or 0) + 1
+    await db.commit()                    # persist the claim before the bridge can re-poll
+    return [{"id": r.id, "phone": r.phone, "message": r.message} for r in rows]
+
+
+@router.get("/command")
+async def get_pending_command(
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge polls this for one-shot commands (e.g. RELINK). Consumed once."""
+    from app.models.wa_connection import WaConnection
+    row = await db.get(WaConnection, 1)
+    cmd = row.pending_command if row else None
+    if row and cmd:
+        row.pending_command = None  # consume — only act once
+    return {"command": cmd}
+
+
+@router.post("/ack")
+async def ack_messages(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge reports send results. payload: {results: [{id, status, error?}]}"""
+    results = payload.get("results", [])
+    for item in results:
+        row = await db.get(WAQueue, item["id"])
+        if row:
+            row.status = WAQueueStatus.SENT if item["status"] == "sent" else WAQueueStatus.FAILED
+            row.sent_at = datetime.utcnow()
+            row.error = item.get("error")
+    return {"acked": len(results)}
+
+
+@router.post("/inbound")
+async def inbound_message(
+    payload: dict,
+    _: None = Depends(_auth),
+):
+    """Bridge POSTs inbound WhatsApp messages here. Re-routes to webhook handler."""
+    from app.api.webhook import _handle_inbound
+    from_jid = payload.get("from", "")
+    body_text = payload.get("body", "").strip()
+    session = payload.get("session", "default")
+    raw_jid = payload.get("raw_jid")
+    push_name = payload.get("push_name")
+    message_id = payload.get("message_id")
+    if not from_jid or not body_text:
+        return {"status": "ignored"}
+    # Process inline — do NOT fire-and-forget. On serverless the function is frozen
+    # the moment it returns, so a detached asyncio task would never finish and the
+    # auto-reply would never be sent. The handler is fast (DB ops + queue insert).
+    try:
+        await _handle_inbound(from_jid, body_text, session, raw_jid=raw_jid,
+                              push_name=push_name, message_id=message_id)
+    except Exception as exc:
+        logger.error("Inbound handler failed for %s: %s", from_jid, exc)
+        return {"status": "error"}
+    return {"status": "processed"}
+
+
+@router.get("/inbound-trace")
+async def wa_inbound_trace(db: AsyncSession = Depends(get_db)):
+    """Recent inbound-handling steps — shows whether replies arrive and how they're handled."""
+    from app.models.watchdog import WatchdogLog
+    res = await db.execute(
+        select(WatchdogLog).where(WatchdogLog.check_name == "wa_inbound")
+        .order_by(WatchdogLog.ran_at.desc()).limit(25)
+    )
+    return [
+        {"at": r.ran_at.isoformat() if r.ran_at else None, "step": r.status, "detail": r.detail}
+        for r in res.scalars().all()
+    ]
+
+
+@router.get("/status")
+async def bridge_status(_: None = Depends(_auth)):
+    """Returns 200 if the bridge API is reachable (used by bridge health check)."""
+    return {"status": "ok"}
+
+
+# ── Dashboard endpoints (no auth — used by /ui/whatsapp) ──────────────────
+
+@router.get("/dashboard/stats")
+async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
+    """KPI counts for the WhatsApp dashboard."""
+    # Queue stats
+    q_res = await db.execute(select(WAQueue))
+    queue_rows = q_res.scalars().all()
+    q_pending = sum(1 for r in queue_rows if r.status == WAQueueStatus.PENDING)
+    q_sent    = sum(1 for r in queue_rows if r.status == WAQueueStatus.SENT)
+    q_failed  = sum(1 for r in queue_rows if r.status == WAQueueStatus.FAILED)
+
+    # Outreach log WA stats
+    ol_res = await db.execute(
+        select(OutreachLog).where(OutreachLog.channel == OutreachChannel.WHATSAPP)
+    )
+    wa_logs = ol_res.scalars().all()
+    interested = sum(1 for l in wa_logs if l.reply_text and any(
+        kw in (l.reply_text or "").lower() for kw in ["yes","haan","interested","ok","sure"]))
+
+    # "Candidates replied" = anyone who has sent us an inbound message. Count
+    # distinct candidates with an inbound in a conversation (covers people who
+    # messaged in first), plus outreach logs marked REPLIED.
+    from app.models.conversation import Conversation
+    convs = (await db.execute(select(Conversation))).scalars().all()
+    repliers = {cv.candidate_id for cv in convs
+                if any(h.get("dir") == "in" for h in (cv.history or []))}
+    repliers |= {l.candidate_id for l in wa_logs if l.status == OutreachStatus.REPLIED}
+    replied = len(repliers)
+
+    return {
+        "queue_pending": q_pending,
+        "queue_sent": q_sent,
+        "queue_failed": q_failed,
+        "outreach_sent": len(wa_logs),
+        "replied": replied,
+        "interested": interested,
+    }
+
+
+# Stage ordering for picking the "furthest reached" status within one thread.
+# NEEDS_HUMAN is handled separately (attention flag wins the badge), so it is
+# deliberately not ranked here.
+_STAGE_RANK = {
+    "PENDING": 1, "NEW": 1, "NOT_INTERESTED": 1, "CONTACTED": 2, "ACTIVE": 3,
+    "INTERESTED": 4, "SCHEDULING": 5, "INTERVIEW_SCHEDULED": 6, "HIRED": 7,
+}
+
+
+def _collapse_threads(rows: list[dict]) -> list[dict]:
+    """Collapse a flat list of outreach-message / conversation rows into ONE row
+    per WhatsApp contact — an inbox shows threads, not individual messages.
+
+    Grouping key is the normalized phone (collapses @lid + country-code variants);
+    falls back to candidate id when no phone is known. For each thread we keep the
+    newest activity as the preview, surface the furthest stage reached, and let a
+    'needs you' flag win the badge (so a SCHEDULING thread that also needs a human
+    shows as 'Needs you' instead of silently hiding the attention signal).
+    """
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        key = norm_phone(row.get("candidate_phone")) or f"cand-{row.get('candidate_id')}"
+        groups.setdefault(key, []).append(row)
+
+    collapsed: list[dict] = []
+    for thread in groups.values():
+        thread.sort(key=lambda r: r.get("created_at") or "")          # oldest → newest
+        rep = dict(thread[-1])                                          # newest = representative
+        best = max(thread, key=lambda r: _STAGE_RANK.get((r.get("pipeline_status") or "").upper(), 0))
+        rep["pipeline_status"] = best.get("pipeline_status") or rep.get("pipeline_status") or ""
+        if any((r.get("pipeline_status") or "").upper() == "NEEDS_HUMAN" for r in thread):
+            rep["pipeline_status"] = "NEEDS_HUMAN"                      # attention wins the badge
+        rep["reply"] = next((r.get("reply") for r in reversed(thread) if r.get("reply")), rep.get("reply"))
+        rep["message_count"] = len(thread)
+        collapsed.append(rep)
+
+    collapsed.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return collapsed
+
+
+@router.get("/dashboard/conversations")
+async def wa_conversations(db: AsyncSession = Depends(get_db)):
+    """Return all WhatsApp outreach logs enriched with candidate + job info."""
+    ol_res = await db.execute(
+        select(OutreachLog)
+        .where(OutreachLog.channel == OutreachChannel.WHATSAPP)
+        .order_by(OutreachLog.created_at.desc())
+        .limit(200)
+    )
+    logs = ol_res.scalars().all()
+
+    # Build candidate + job maps
+    cand_ids = list({l.candidate_id for l in logs})
+    job_ids  = list({l.job_id for l in logs})
+
+    cands = {}
+    if cand_ids:
+        cr = await db.execute(select(Candidate).where(Candidate.id.in_(cand_ids)))
+        cands = {c.id: c for c in cr.scalars().all()}
+
+    jobs = {}
+    if job_ids:
+        jr = await db.execute(select(Job).where(Job.id.in_(job_ids)))
+        jobs = {j.id: j for j in jr.scalars().all()}
+
+    # Shortlist statuses
+    sl_res = await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.candidate_id.in_(cand_ids))
+    )
+    sl_map = {}
+    for e in sl_res.scalars().all():
+        sl_map[(e.candidate_id, e.job_id)] = e.status.value
+
+    result = []
+    from app.utils.names import friendly_display_name, is_placeholder_name
+    for log in logs:
+        c = cands.get(log.candidate_id)
+        j = jobs.get(log.job_id)
+        _phone = (c.whatsapp or c.phone) if c else ""
+        result.append({
+            "id": log.id,
+            "candidate_id": log.candidate_id,
+            "candidate_name": friendly_display_name(c.name, _phone) if c else f"#{log.candidate_id}",
+            "name_unconfirmed": bool(c and is_placeholder_name(c.name, _phone)),
+            "candidate_phone": _phone,
+            "job_id": log.job_id,
+            "job_title": j.title if j else f"Job #{log.job_id}",
+            "type": log.outreach_type.value,
+            "status": log.status.value,
+            "message": log.message,
+            "reply": log.reply_text,
+            "pipeline_status": sl_map.get((log.candidate_id, log.job_id), ""),
+            "sent_at": log.sent_at.isoformat() if log.sent_at else None,
+            "replied_at": log.replied_at.isoformat() if log.replied_at else None,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        })
+
+    # Also include inbound-initiated conversations — candidates who messaged US
+    # first (most real candidates). They have no outreach log, so they were
+    # invisible in this table before.
+    from app.models.conversation import Conversation
+    conv_res = await db.execute(
+        select(Conversation).order_by(Conversation.updated_at.desc()).limit(200)
+    )
+    convs = conv_res.scalars().all()
+    if convs:
+        miss_c = [cv.candidate_id for cv in convs if cv.candidate_id not in cands]
+        if miss_c:
+            for c in (await db.execute(select(Candidate).where(Candidate.id.in_(miss_c)))).scalars().all():
+                cands[c.id] = c
+        miss_j = [cv.job_id for cv in convs if cv.job_id not in jobs]
+        if miss_j:
+            for j in (await db.execute(select(Job).where(Job.id.in_(miss_j)))).scalars().all():
+                jobs[j.id] = j
+        for cv in convs:
+            c = cands.get(cv.candidate_id)
+            j = jobs.get(cv.job_id)
+            hist = cv.history or []
+            last_in = next((h.get("text") for h in reversed(hist) if h.get("dir") == "in"), None)
+            last_out = next((h.get("text") for h in reversed(hist) if h.get("dir") == "out"), None)
+            _phone = (c.whatsapp or c.phone) if c else ""
+            result.append({
+                "id": f"conv-{cv.id}",
+                "candidate_id": cv.candidate_id,
+                "candidate_name": friendly_display_name(c.name, _phone) if c else f"#{cv.candidate_id}",
+                "name_unconfirmed": bool(c and is_placeholder_name(c.name, _phone)),
+                "candidate_phone": _phone,
+                "job_id": cv.job_id,
+                "job_title": j.title if j else f"Job #{cv.job_id}",
+                "type": "REPLY",
+                "status": "REPLIED" if last_in else "SENT",
+                "message": last_out or "",
+                "reply": last_in,
+                "pipeline_status": cv.status,
+                "sent_at": cv.updated_at.isoformat() if cv.updated_at else None,
+                "replied_at": cv.updated_at.isoformat() if cv.updated_at else None,
+                "created_at": cv.created_at.isoformat() if cv.created_at else None,
+            })
+
+    # Collapse to one row per contact so the inbox shows threads, not every
+    # individual outreach message + conversation record for the same person.
+    return _collapse_threads(result)
+
+
+@router.get("/dashboard/queue")
+async def wa_queue_list(db: AsyncSession = Depends(get_db)):
+    """Return recent wa_queue entries for the dashboard."""
+    res = await db.execute(
+        select(WAQueue).order_by(WAQueue.created_at.desc()).limit(100)
+    )
+    rows = res.scalars().all()
+    return [{
+        "id": r.id,
+        "phone": r.phone,
+        "message": r.message,
+        "status": r.status.value,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "sent_at": r.sent_at.isoformat() if r.sent_at else None,
+        "error": r.error,
+    } for r in rows]
+
+
+# ── QR / connection endpoints ─────────────────────────────────────────────
+
+@router.post("/qr")
+async def bridge_post_qr(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge POSTs QR string or connected status here.
+    payload: {qr: "<qr_string>"} or {status: "CONNECTED"}
+    """
+    from datetime import datetime
+    from app.models.wa_connection import WaConnection
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    status = payload.get("status")
+    qr_data = payload.get("qr")
+
+    # Upsert single row (id=1)
+    row = await db.get(WaConnection, 1)
+    if not row:
+        row = WaConnection(id=1, status="DISCONNECTED")
+        db.add(row)
+
+    if status == "CONNECTED":
+        row.status = "CONNECTED"
+        row.qr_data = None
+    elif qr_data:
+        row.status = "QR_READY"
+        row.qr_data = qr_data
+
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"ok": True}
+
+
+@router.get("/qr-image")
+async def wa_qr_image(db: AsyncSession = Depends(get_db)):
+    """Return the current QR code as a PNG. No auth — displayed by dashboard."""
+    from app.models.wa_connection import WaConnection
+    import io, qrcode as _qrcode
+    from fastapi.responses import StreamingResponse
+
+    row = await db.get(WaConnection, 1)
+    if not row or not row.qr_data or row.status != "QR_READY":
+        raise HTTPException(status_code=404, detail="No QR available")
+
+    img = _qrcode.make(row.qr_data, box_size=8, border=2)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="image/png",
+                             headers={"Cache-Control": "no-store"})
+
+
+@router.get("/connection")
+async def get_connection_status(db: AsyncSession = Depends(get_db)):
+    """Dashboard polls this for the *real* connection state. No auth required.
+
+    The stored status can say CONNECTED long after the bridge process died, so we
+    treat it as live only if it polled recently. Otherwise the bridge is actually
+    down (computer off / window closed) and nothing can send or receive — report
+    that honestly instead of a misleading green 'connected'.
+    """
+    from app.models.wa_connection import WaConnection
+    row = await db.get(WaConnection, 1)
+    if not row:
+        return {"status": "DISCONNECTED", "qr_data": None, "live": False, "last_poll_at": None}
+
+    STALE_MINUTES = 3  # bridge polls every 3s; no poll in 3 min ⇒ process is dead
+    minutes_since = None
+    if row.last_poll_at:
+        minutes_since = (datetime.utcnow() - row.last_poll_at).total_seconds() / 60.0
+    live = row.status == "CONNECTED" and minutes_since is not None and minutes_since <= STALE_MINUTES
+
+    effective = row.status
+    if row.status == "CONNECTED" and not live:
+        # Recorded as connected but not actually polling — the bridge is offline.
+        effective = "DISCONNECTED"
+
+    return {
+        "status": effective,
+        "qr_data": row.qr_data,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "last_poll_at": row.last_poll_at.isoformat() if row.last_poll_at else None,
+        "minutes_since_poll": round(minutes_since, 1) if minutes_since is not None else None,
+        "live": live,
+    }
+
+
+@router.post("/disconnect")
+async def bridge_disconnect(
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge notifies disconnect."""
+    from datetime import datetime
+    from app.models.wa_connection import WaConnection
+    row = await db.get(WaConnection, 1)
+    if row:
+        row.status = "DISCONNECTED"
+        row.qr_data = None
+        row.updated_at = datetime.utcnow()
+        await db.commit()
+    return {"ok": True}
+
+
+@router.post("/dashboard/retry")
+async def wa_retry_failed(db: AsyncSession = Depends(get_db)):
+    """Re-queue failed messages for immediate retry (called from dashboard)."""
+    res = await db.execute(
+        select(WAQueue).where(WAQueue.status == WAQueueStatus.FAILED)
+    )
+    failed = res.scalars().all()
+    retried = 0
+    for msg in failed:
+        msg.status = WAQueueStatus.PENDING
+        msg.error = None
+        retried += 1
+    await db.commit()
+    return {"retried": retried}
+
+
+@router.post("/dashboard/relink")
+async def wa_relink(db: AsyncSession = Depends(get_db)):
+    """Dashboard asks to switch WhatsApp number: log out the current device and
+    show a fresh QR. Leaves a one-shot RELINK command for the bridge to pick up."""
+    from datetime import datetime
+    from app.models.wa_connection import WaConnection
+    row = await db.get(WaConnection, 1)
+    if not row:
+        row = WaConnection(id=1, status="DISCONNECTED")
+        db.add(row)
+    row.pending_command = "RELINK"
+    row.status = "RELINKING"
+    row.qr_data = None
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/dashboard/send")
+async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db)):
+    """Queue a manual WhatsApp message from the dashboard."""
+    phone = (payload.get("phone") or "").strip()
+    message = (payload.get("message") or "").strip()
+    if not phone or not message:
+        raise HTTPException(status_code=422, detail="phone and message required")
+    from app.services.whatsapp_openclaw import send_whatsapp
+    result = await send_whatsapp(phone, message, db=db)
+    if result:
+        return {"queued": True, "id": result}
+    raise HTTPException(status_code=502, detail="Failed to queue message")

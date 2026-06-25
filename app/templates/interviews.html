@@ -1,0 +1,274 @@
+{% extends "base.html" %}
+{% block title %}Interviews{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Interviews</h1>
+    <p class="text-muted text-sm">Schedule and track all interview rounds</p>
+  </div>
+  <div class="flex gap-2">
+    <button class="btn btn-secondary" onclick="triggerReminders()">🔔 Send Reminders</button>
+    <button class="btn btn-primary" onclick="showModal('propose-modal')">＋ Propose Slots</button>
+  </div>
+</div>
+
+<!-- KPIs -->
+<div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:20px">
+  <div class="kpi yellow"><div class="kpi-label">Proposed</div><div class="kpi-value" id="kpi-proposed">–</div></div>
+  <div class="kpi green"><div class="kpi-label">Confirmed</div><div class="kpi-value" id="kpi-confirmed">–</div></div>
+  <div class="kpi blue"><div class="kpi-label">Completed</div><div class="kpi-value" id="kpi-completed">–</div></div>
+  <div class="kpi red"><div class="kpi-label">Cancelled</div><div class="kpi-value" id="kpi-cancelled">–</div></div>
+  <div class="kpi purple"><div class="kpi-label">Total</div><div class="kpi-value" id="kpi-total">–</div></div>
+</div>
+
+<div class="card">
+  <div class="filter-bar">
+    <div class="filter-group">
+      <span class="filter-label">Status</span>
+      <select id="istatus-filter" onchange="loadInterviews()" class="filter-select">
+        <option value="">All</option>
+        <option value="PROPOSED">Proposed</option>
+        <option value="CONFIRMED">Confirmed</option>
+        <option value="COMPLETED">Completed</option>
+        <option value="CANCELLED">Cancelled</option>
+        <option value="NO_SHOW">No Show</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Round</span>
+      <select id="iround-filter" onchange="loadInterviews()" class="filter-select">
+        <option value="">All rounds</option>
+        <option value="SCREENING">Screening</option>
+        <option value="TECHNICAL">Technical</option>
+        <option value="HR">HR</option>
+        <option value="FINAL">Final</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card-header" style="border-top:none">
+    <span class="card-title" id="iv-count">Interviews</span>
+  </div>
+  <div id="iv-table-body">
+    <div style="padding:28px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+<!-- Propose Modal -->
+<div id="propose-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <span class="modal-title">Propose Interview Slots</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('propose-modal')">✕</button>
+    </div>
+    <div class="form-group">
+      <label>Job *</label>
+      <select id="p-job" style="width:100%">
+        <option value="">Select job…</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Candidate ID *</label>
+      <input type="number" id="p-cand" placeholder="Candidate ID from Candidates page">
+    </div>
+    <div class="form-group">
+      <label>Round</label>
+      <select id="p-round" style="width:100%">
+        <option value="SCREENING">Screening Call</option>
+        <option value="TECHNICAL">Technical Round</option>
+        <option value="HR">HR Round</option>
+        <option value="FINAL">Final Round</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Interviewer</label>
+      <input type="text" id="p-interviewer" placeholder="e.g. Kirti">
+    </div>
+    <div style="display:flex;gap:10px;margin-top:4px">
+      <button class="btn btn-primary" onclick="proposeSlots()">📅 Propose &amp; Send Email</button>
+      <button class="btn btn-secondary" onclick="hideModal('propose-modal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Outcome Modal -->
+<div id="outcome-modal" class="modal-overlay">
+  <div class="modal-box modal-sm">
+    <div class="modal-header">
+      <span class="modal-title">Log Interview Outcome</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('outcome-modal')">✕</button>
+    </div>
+    <p id="outcome-subtitle" style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px"></p>
+    <p class="text-xs text-muted" style="margin-bottom:14px">The system will send the right message to the candidate automatically.</p>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+      <button class="btn" style="background:rgba(52,211,153,.1);color:#34d399;border:1px solid rgba(52,211,153,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('HIRED')">
+        <span style="font-size:16px">🎉</span>
+        <div style="text-align:left">
+          <div style="font-weight:700">Hired</div>
+          <div style="font-size:10.5px;opacity:.8;font-weight:400">Sends WhatsApp congratulations + drafts offer email</div>
+        </div>
+      </button>
+      <button class="btn" style="background:rgba(96,165,250,.1);color:#60a5fa;border:1px solid rgba(96,165,250,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NEXT_ROUND')">
+        <span style="font-size:16px">→</span>
+        <div style="text-align:left">
+          <div style="font-weight:700">Move to Next Round</div>
+          <div style="font-size:10.5px;opacity:.8;font-weight:400">Sends new interview slots via WhatsApp automatically</div>
+        </div>
+      </button>
+      <button class="btn" style="background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('REJECTED')">
+        <span style="font-size:16px">✗</span>
+        <div style="text-align:left">
+          <div style="font-weight:700">Rejected</div>
+          <div style="font-size:10.5px;opacity:.8;font-weight:400">Drafts a polite rejection email — you review before it sends</div>
+        </div>
+      </button>
+      <button class="btn" style="background:rgba(251,191,36,.1);color:#fbbf24;border:1px solid rgba(251,191,36,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NO_SHOW')">
+        <span style="font-size:16px">🚫</span>
+        <div style="text-align:left">
+          <div style="font-weight:700">Candidate Didn't Show</div>
+          <div style="font-size:10.5px;opacity:.8;font-weight:400">Sends "missed you" WhatsApp with reschedule offer</div>
+        </div>
+      </button>
+    </div>
+    <div class="form-group" style="margin-bottom:0">
+      <label>Notes (optional)</label>
+      <textarea id="outcome-notes" placeholder="e.g. Strong communication, good CAD skills…" style="min-height:60px"></textarea>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ISTAT_COLORS={PROPOSED:'badge-yellow',CONFIRMED:'badge-green',COMPLETED:'badge-blue',CANCELLED:'badge-red',RESCHEDULED:'badge-grey',NO_SHOW:'badge-red'};
+const ROUND_COLORS={SCREENING:'badge-blue',TECHNICAL:'badge-purple',HR:'badge-yellow',FINAL:'badge-green'};
+let _prevKPIs={};
+
+async function initSelects(){
+  const jobs=await api('/api/v1/jobs?limit=100');
+  const sel=document.getElementById('p-job');
+  jobs.forEach(j=>{const opt=document.createElement('option');opt.value=j.id;opt.textContent=j.title;sel.appendChild(opt)});
+}
+
+async function loadInterviews(){
+  const status=document.getElementById('istatus-filter').value;
+  const round=document.getElementById('iround-filter').value;
+  const all=await api('/api/v1/interviews?limit=200');
+  const[allCands,allJobs]=await Promise.all([api('/api/v1/candidates?limit=500'),api('/api/v1/jobs?limit=100')]);
+  const candMap=Object.fromEntries(allCands.map(c=>[c.id,c]));
+  const jobMap=Object.fromEntries(allJobs.map(j=>[j.id,j]));
+
+  // KPIs with animation
+  const kpis={proposed:all.filter(i=>i.status==='PROPOSED').length,confirmed:all.filter(i=>i.status==='CONFIRMED').length,completed:all.filter(i=>i.status==='COMPLETED').length,cancelled:all.filter(i=>i.status==='CANCELLED').length,total:all.length};
+  Object.entries(kpis).forEach(([k,v])=>{
+    const el=document.getElementById('kpi-'+k);
+    const prev=_prevKPIs[k]??null;
+    if(prev!==null&&prev!==v)animCount(el,v,500);
+    else el.textContent=v;
+    _prevKPIs[k]=v;
+  });
+
+  let filtered=all;
+  if(status)filtered=filtered.filter(i=>i.status===status);
+  if(round)filtered=filtered.filter(i=>i.round===round);
+  filtered.sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0));
+
+  document.getElementById('iv-count').textContent=`Interviews (${filtered.length})`;
+  const body=document.getElementById('iv-table-body');
+  if(!filtered.length){
+    body.innerHTML='<div class="empty-state"><div class="empty-state-icon">◷</div><p>No interviews found.</p></div>';return;
+  }
+
+  const now=Date.now();
+  body.innerHTML=`<div class="table-wrap"><table>
+    <thead><tr><th>Round</th><th>Candidate</th><th>Role</th><th>Scheduled</th><th>Status</th><th>Where</th><th class="tr-action">Actions</th></tr></thead>
+    <tbody>${filtered.map(i=>{
+      const c=candMap[i.candidate_id];
+      const j=jobMap[i.job_id];
+      const dt=i.scheduled_at?toDateUTC(i.scheduled_at):null;
+      const isUpcoming=dt&&(dt-now)>0&&(dt-now)<172800000;
+      return`<tr>
+        <td><span class="badge ${ROUND_COLORS[i.round]||'badge-grey'}" style="font-size:10px">${i.round||'–'}</span></td>
+        <td>
+          <div style="font-weight:600;font-size:12.5px">${c?esc(c.name):'#'+i.candidate_id}</div>
+          ${c&&c.phone?`<div style="font-size:10.5px;color:var(--text-muted)">${esc(c.phone)}</div>`:''}
+        </td>
+        <td style="font-size:12px;color:var(--text-secondary)">${j?esc(j.title):'#'+i.job_id}</td>
+        <td>
+          ${dt?`<div style="font-size:12px${isUpcoming?';color:var(--accent);font-weight:600':''}">${tIST(i.scheduled_at)}</div>`:'<span style="font-size:11px;color:var(--text-dim)">Awaiting confirm</span>'}
+        </td>
+        <td>
+          <select class="badge ${ISTAT_COLORS[i.status]||'badge-grey'}" onchange="updateInterview(${i.id},this.value)"
+            style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
+            ${['PROPOSED','CONFIRMED','COMPLETED','CANCELLED','RESCHEDULED','NO_SHOW'].map(s=>`<option value="${s}" ${s===i.status?'selected':''} style="background:#27272a;color:#e4e4e7">${s}</option>`).join('')}
+          </select>
+        </td>
+        <td>${i.location?`<span style="font-size:11px;color:var(--text-secondary)" title="${esc(i.location)}">📍 In person</span>`:'<span style="color:var(--text-dim);font-size:11px">In person</span>'}</td>
+        <td class="tr-action">
+          <div class="flex gap-2">
+            ${i.confirmation_token?`<button class="btn btn-secondary btn-sm" onclick="copyConfirmLink('${esc(i.confirmation_token)}')" title="Copy confirm link">📋</button>`:''}
+            ${['CONFIRMED','COMPLETED'].includes(i.status)?`<button class="btn btn-primary btn-sm" onclick="showOutcomeModal(${i.id},'${esc(c?c.name:'Candidate')}','${esc(j?j.title:'Role')}')">✓ Outcome</button>`:''}
+            ${i.reminder_sent?'<span class="badge badge-grey" style="font-size:10px">Reminded</span>':''}
+          </div>
+        </td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+
+async function updateInterview(id,status){
+  try{await api('/api/v1/interviews/'+id,{method:'PATCH',body:{status}});showToast('Status → '+status,'success')}
+  catch(e){showToast('Update failed','error');loadInterviews()}
+}
+
+async function proposeSlots(){
+  const jobId=parseInt(document.getElementById('p-job').value);
+  const candidateId=parseInt(document.getElementById('p-cand').value);
+  if(!jobId||!candidateId){showToast('Select job and enter candidate ID','error');return}
+  const body={job_id:jobId,candidate_id:candidateId,round:document.getElementById('p-round').value,interviewer_name:document.getElementById('p-interviewer').value||undefined};
+  try{
+    const iv=await api('/api/v1/interviews/propose',{method:'POST',body});
+    showToast(`Interview #${iv.id} proposed — slot email sent`,'success');
+    hideModal('propose-modal');loadInterviews();
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+async function triggerReminders(){
+  try{const r=await api('/api/v1/interviews/reminders',{method:'POST'});showToast(`${r.reminders_sent} reminder(s) sent`,'success')}
+  catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+let _outcomeId=null;
+function showOutcomeModal(id,name,role){
+  _outcomeId=id;
+  document.getElementById('outcome-subtitle').textContent=name+' — '+role;
+  document.getElementById('outcome-notes').value='';
+  showModal('outcome-modal');
+}
+const ACTION_LABELS={
+  'hired_whatsapp_sent':'Congratulations WhatsApp sent ✓',
+  'next_round_slots_sent':'New interview slots sent via WhatsApp ✓',
+  'rejection_email_drafted':'Rejection email drafted — review in Email Queue ✓',
+  'no_show_whatsapp_sent':'Reschedule offer sent via WhatsApp ✓',
+  'status_updated':'Status updated ✓',
+};
+async function submitOutcome(outcome){
+  if(!_outcomeId)return;
+  const notes=document.getElementById('outcome-notes').value;
+  try{
+    const r=await api('/api/v1/interviews/'+_outcomeId+'/outcome',{method:'POST',body:{outcome,notes:notes||undefined}});
+    const actionMsg=ACTION_LABELS[r.action]||('Outcome: '+outcome);
+    showToast(actionMsg,'success');
+    hideModal('outcome-modal');loadInterviews();
+  }catch(e){showToast('Failed: '+e.message,'error')}
+}
+
+function copyConfirmLink(token){
+  navigator.clipboard.writeText(window.location.origin+'/api/v1/interviews/confirm/'+token);
+  showToast('Confirmation link copied','info');
+}
+
+initSelects();
+loadInterviews();
+</script>
+{% endblock %}

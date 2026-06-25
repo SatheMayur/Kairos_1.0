@@ -1,0 +1,695 @@
+{% extends "base.html" %}
+{% block title %}System Health{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left"><h1>System Status</h1><p>Email · WhatsApp · Scheduled tasks · Problems log</p></div>
+  <div style="display:flex;gap:10px">
+    <button class="btn btn-secondary" onclick="runCron('watchdog')">🔍 Run Health Check</button>
+    <button class="btn btn-primary" onclick="runAllCrons()">▶ Run All Tasks Now</button>
+  </div>
+</div>
+
+<div id="alert-area"></div>
+
+<!-- Daily autopilot -->
+<div class="card" style="margin-bottom:20px;border-color:rgba(16,185,129,.3)">
+  <div class="card-header">
+    <span class="card-title">🌅 Daily Autopilot</span>
+    <span class="text-muted text-sm">Runs by itself every day at 10:00 AM — you don't need to do anything</span>
+  </div>
+  <div class="card-body">
+    <p style="font-size:13px;color:var(--text-secondary);line-height:1.6;margin-bottom:12px">
+      Every morning the system automatically finds new candidates, scores them, sends first messages and follow-ups,
+      sends interview reminders, wraps up finished interviews, and then emails you a short briefing — including the
+      few things that need <strong>your</strong> decision. You can also run the whole routine right now:
+    </p>
+    <button class="btn btn-primary" onclick="runDaily()" id="daily-btn">▶ Run today's routine now</button>
+    <div id="daily-result" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<!-- Watchdog status -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><span class="card-title">🔍 Last Health Check</span><span class="text-muted text-sm">Runs automatically — fixes common problems before you notice them</span></div>
+  <div class="card-body">
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px" id="watchdog-grid">
+      <div style="text-align:center;padding:14px;background:var(--bg-surface);border-radius:var(--radius-md);border:1px solid var(--border-default)">
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:.8px;font-weight:700">WhatsApp</div>
+        <div id="wd-bridge" style="font-size:20px">–</div>
+        <div id="wd-bridge-sub" style="font-size:11px;color:var(--text-muted);margin-top:4px">–</div>
+      </div>
+      <div style="text-align:center;padding:14px;background:var(--bg-surface);border-radius:var(--radius-md);border:1px solid var(--border-default)">
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:.8px;font-weight:700">Unsent Messages Fixed</div>
+        <div id="wd-stuck" style="font-size:20px">–</div>
+        <div id="wd-stuck-sub" style="font-size:11px;color:var(--text-muted);margin-top:4px">–</div>
+      </div>
+      <div style="text-align:center;padding:14px;background:var(--bg-surface);border-radius:var(--radius-md);border:1px solid var(--border-default)">
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:.8px;font-weight:700">Messages Retried</div>
+        <div id="wd-retry" style="font-size:20px">–</div>
+        <div id="wd-retry-sub" style="font-size:11px;color:var(--text-muted);margin-top:4px">–</div>
+      </div>
+      <div style="text-align:center;padding:14px;background:var(--bg-surface);border-radius:var(--radius-md);border:1px solid var(--border-default)">
+        <div style="font-size:10px;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:.8px;font-weight:700">Last Checked</div>
+        <div id="wd-last" style="font-size:13px;color:var(--text-secondary)">Not yet run</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Config status cards -->
+<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:24px">
+  <div class="kpi" id="email-kpi">
+    <div class="kpi-label">Email Delivery</div>
+    <div class="kpi-value" id="email-status" style="font-size:18px">Checking…</div>
+    <div class="kpi-sub" id="email-method">–</div>
+  </div>
+  <div class="kpi" id="wa-kpi">
+    <div class="kpi-label">WhatsApp Bridge</div>
+    <div class="kpi-value" id="wa-status" style="font-size:18px">Checking…</div>
+    <div class="kpi-sub" id="wa-method">–</div>
+  </div>
+  <div class="kpi" id="apify-kpi">
+    <div class="kpi-label">Claude AI Brain</div>
+    <div class="kpi-value" id="apify-status" style="font-size:18px">Checking…</div>
+    <div class="kpi-sub" id="apify-method">–</div>
+  </div>
+</div>
+
+<!-- Cron jobs -->
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Automatic Daily Tasks</span>
+    <span class="text-muted text-sm">All of these now run together every day at 10:00 AM as part of Daily Autopilot. You can still run any one manually.</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Task</th><th>Runs automatically at</th><th>What it does</th><th>Run now</th></tr></thead>
+      <tbody>
+      <tr>
+        <td style="font-weight:600">Find new candidates</td>
+        <td class="text-muted">6:30 AM IST</td>
+        <td class="text-muted text-sm">Searches job portals and adds new matching applicants</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="runCron('source')">▶ Run now</button></td>
+      </tr>
+      <tr>
+        <td style="font-weight:600">Send outreach messages</td>
+        <td class="text-muted">8:30 AM IST</td>
+        <td class="text-muted text-sm">Sends WhatsApp/email to all shortlisted candidates who haven't been contacted yet</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="runCron('outreach')">▶ Run now</button></td>
+      </tr>
+      <tr>
+        <td style="font-weight:600">Send interview reminders</td>
+        <td class="text-muted">7:30 AM IST</td>
+        <td class="text-muted text-sm">Reminds confirmed candidates about their upcoming interview (24 hours before)</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="runCron('reminders')">▶ Run now</button></td>
+      </tr>
+      <tr>
+        <td style="font-weight:600">Follow up with non-responders</td>
+        <td class="text-muted">9:00 AM IST</td>
+        <td class="text-muted text-sm">Sends a gentle follow-up after 3 days of no reply; marks as dropped after 9 days of silence</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="runCron('followup')">▶ Run now</button></td>
+      </tr>
+      <tr>
+        <td style="font-weight:600">Wrap up interviews</td>
+        <td class="text-muted">9:30 AM IST</td>
+        <td class="text-muted text-sm">Marks overdue interviews as completed; nudges candidates who haven't confirmed a time slot</td>
+        <td><button class="btn btn-secondary btn-sm" onclick="runCron('post-interview')">▶ Run now</button></td>
+      </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Cron results -->
+<div id="cron-result-area"></div>
+
+<!-- WhatsApp test panel (shown only when WAHA is configured) -->
+<div class="card" id="wa-test-panel" style="display:none">
+  <div class="card-header">
+    <span class="card-title">💬 WhatsApp (OpenClaw / WAHA)</span>
+    <span class="text-muted text-sm">Test send + session info</span>
+  </div>
+  <div class="card-body">
+    <div class="alert alert-info" style="margin-bottom:16px">
+      <strong>Webhook URL:</strong> <code>https://kgirdharlal-recruitment.vercel.app/api/v1/webhook/whatsapp</code><br>
+      Configure this in WAHA Dashboard → Webhooks → Events: <code>message</code>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div class="form-group"><label>Test Phone (10-digit Indian mobile)</label><input type="text" id="wa-phone" placeholder="9876543210"></div>
+      <div class="form-group"><label>Message</label><input type="text" id="wa-msg" value="Hi! This is a test from K. Girdharlal International HR System ✅"></div>
+    </div>
+    <button class="btn btn-primary" onclick="sendTestWA()">📤 Send Test WhatsApp</button>
+    <span id="wa-test-result" style="margin-left:16px;font-size:13px"></span>
+  </div>
+</div>
+
+<!-- WhatsApp bulk outreach -->
+<div class="card" id="wa-bulk-panel" style="display:none">
+  <div class="card-header">
+    <span class="card-title">📣 WhatsApp Bulk Outreach</span>
+    <span class="text-muted text-sm">Send to all SHORTLISTED candidates for a job</span>
+  </div>
+  <div class="card-body">
+    <div class="form-group">
+      <label>Job</label>
+      <select id="wa-bulk-job" style="width:100%">
+        <option value="">Loading…</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" onclick="runWABulk()">💬 Send WhatsApp Outreach</button>
+    <div id="wa-bulk-result" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<!-- Queue a one-off email -->
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Send Ad-hoc Email</span>
+    <span class="text-muted text-sm">Queue any email through the system</span>
+  </div>
+  <div class="card-body">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div class="form-group"><label>To (email)</label><input type="email" id="adhoc-to" placeholder="candidate@example.com"></div>
+      <div class="form-group"><label>Subject</label><input type="text" id="adhoc-subject" placeholder="Subject line"></div>
+    </div>
+    <div class="form-group"><label>Body</label><textarea id="adhoc-body" rows="6" placeholder="Email body…"></textarea></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+      <div class="form-group"><label>Candidate Name</label><input type="text" id="adhoc-name" placeholder="Optional"></div>
+      <div class="form-group"><label>Role</label><input type="text" id="adhoc-role" placeholder="Optional"></div>
+      <div class="form-group"><label>Priority</label>
+        <select id="adhoc-priority" style="width:100%">
+          <option value="NORMAL">Normal</option><option value="HIGH">High</option>
+        </select>
+      </div>
+    </div>
+    <button class="btn btn-primary" onclick="sendAdhocEmail()">📧 Queue Email</button>
+    <span id="adhoc-result" style="margin-left:16px;font-size:13px"></span>
+  </div>
+</div>
+
+<!-- Database info -->
+<div class="card">
+  <div class="card-header"><span class="card-title">Database</span></div>
+  <div class="card-body" id="db-body">
+    <div id="db-counts" class="text-muted text-sm"></div>
+  </div>
+</div>
+
+<!-- ── Error Log ─────────────────────────────────────────────────────────── -->
+<div class="card" id="error-log-card">
+  <div class="card-header">
+    <div style="display:flex;align-items:center;gap:10px">
+      <span class="card-title">Problems & Errors</span>
+      <span id="err-unresolved-badge" class="badge badge-red" style="display:none">needs attention</span>
+    </div>
+    <div class="flex gap-2">
+      <select id="err-filter-level" class="filter-select" onchange="loadErrorLog()">
+        <option value="">All problems</option>
+        <option value="CRITICAL">Urgent only</option>
+        <option value="ERROR">Errors only</option>
+        <option value="WARNING">Warnings only</option>
+      </select>
+      <select id="err-filter-resolved" class="filter-select" onchange="loadErrorLog()">
+        <option value="">All</option>
+        <option value="false">Needs attention</option>
+        <option value="true">Already handled</option>
+      </select>
+      <button class="btn btn-secondary btn-sm" onclick="resolveAll()">✓ Mark all as handled</button>
+      <button class="btn btn-danger btn-sm" onclick="clearOldLogs()">🗑 Delete entries older than 7 days</button>
+      <button class="btn btn-secondary btn-sm" onclick="loadErrorLog()">↻ Refresh</button>
+    </div>
+  </div>
+  <div id="error-log-body">
+    <div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
+  </div>
+</div>
+
+<!-- Error detail modal -->
+<div id="tb-modal" class="modal-overlay">
+  <div class="modal-box modal-lg" style="max-width:820px">
+    <div class="modal-header">
+      <div>
+        <span class="modal-title" id="tb-title">What went wrong</span>
+        <div id="tb-meta" style="font-size:11px;color:var(--text-muted);margin-top:3px"></div>
+      </div>
+      <div class="flex gap-2">
+        <button class="btn btn-primary btn-sm" id="tb-resolve-btn" onclick="resolveFromModal()">✓ Mark as handled</button>
+        <button class="btn btn-ghost btn-sm" onclick="hideModal('tb-modal')">✕</button>
+      </div>
+    </div>
+    <div style="margin-bottom:14px">
+      <div id="tb-message" style="font-size:13px;color:var(--text-primary);padding:10px 14px;background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.15);border-radius:var(--radius-sm);word-break:break-word"></div>
+    </div>
+    <div id="tb-body-section" style="display:none;margin-bottom:14px">
+      <div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.8px">What the system was doing when it failed</div>
+      <pre id="tb-req-body" style="font-size:11px;color:var(--text-secondary);background:var(--bg-surface);border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:140px;overflow-y:auto"></pre>
+    </div>
+    <div id="tb-traceback-section" style="display:none">
+      <div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.8px">Technical details (share this with support if needed)</div>
+      <pre id="tb-traceback" style="font-size:11px;color:#a78bfa;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow-y:auto"></pre>
+    </div>
+    <div id="tb-note-section" style="margin-top:14px">
+      <div class="form-group">
+        <label>Your note about how you handled this (optional)</label>
+        <input type="text" id="tb-note" placeholder="e.g. WhatsApp was disconnected, reconnected it. / Ignored, happened only once.">
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadSystemHealth() {
+  // Check cron/status for auto_outreach flag
+  const status = await api('/api/v1/cron/status').catch(()=>null);
+
+  // Email config — infer from cron status and try queue-direct
+  const emailKpi = document.getElementById('email-kpi');
+  const emailStatus = document.getElementById('email-status');
+  const emailMethod = document.getElementById('email-method');
+
+  try {
+    const testResp = await fetch('/api/v1/outreach/queue-direct', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({to:'__healthcheck__@test.invalid',subject:'__healthcheck__',body:'test'})
+    });
+    // If 503 = email not configured; 422 = validation (means endpoint works but email rejected); 200 = works
+    if (testResp.status === 200 || testResp.status === 422) {
+      emailStatus.textContent = '✅ Ready';
+      emailStatus.style.color = '#34d399';
+      emailMethod.textContent = 'Email queue or SMTP configured';
+      emailKpi.style.borderColor = 'rgba(52,211,153,.3)';
+    } else if (testResp.status === 503) {
+      emailStatus.textContent = '❌ Not configured';
+      emailStatus.style.color = '#f87171';
+      emailMethod.textContent = 'Need SMTP_PASSWORD or APPS_SCRIPT_WEB_APP_URL';
+      emailKpi.style.borderColor = 'rgba(239,68,68,.3)';
+      document.getElementById('alert-area').innerHTML = `
+        <div class="alert alert-error">
+          <strong>Email delivery is not configured.</strong> Emails are being saved as drafts only.
+          Fix: Run <code>vercel env add APPS_SCRIPT_WEB_APP_URL production</code> with the Apps Script web app URL,
+          or add <code>SMTP_PASSWORD</code> (Gmail App Password) to Vercel env vars.
+        </div>`;
+    }
+  } catch(e) {
+    emailStatus.textContent = '?'; emailMethod.textContent = 'Could not check';
+  }
+
+  // WhatsApp — use Baileys connection status
+  const waStatus = document.getElementById('wa-status');
+  const waMethod = document.getElementById('wa-method');
+  const waKpi = document.getElementById('wa-kpi');
+  try {
+    const wa = await api('/api/v1/wa/connection').catch(()=>null);
+    if (wa?.status === 'CONNECTED') {
+      waStatus.textContent = '✅ Connected';
+      waStatus.style.color = '#34d399';
+      waMethod.textContent = 'Baileys bridge active — messages sending';
+      waKpi.style.borderColor = 'rgba(52,211,153,.3)';
+      document.getElementById('wa-test-panel').style.display = 'block';
+      document.getElementById('wa-bulk-panel').style.display = 'block';
+    } else if (wa?.status === 'QR_READY') {
+      waStatus.textContent = '📱 QR Ready';
+      waStatus.style.color = '#fbbf24';
+      waMethod.textContent = 'Scan QR on WhatsApp dashboard';
+      waKpi.style.borderColor = 'rgba(251,191,36,.3)';
+    } else {
+      waStatus.textContent = '⚠️ Offline';
+      waStatus.style.color = '#f87171';
+      waMethod.textContent = 'Run: node bridge.js on your computer';
+      waKpi.style.borderColor = 'rgba(239,68,68,.3)';
+    }
+  } catch(e) {
+    waStatus.textContent = '?'; waMethod.textContent = 'Could not check';
+  }
+
+  // Claude AI — real check based on whether the API key is configured
+  const apifyKpi = document.getElementById('apify-kpi');
+  const aiStatus = document.getElementById('apify-status');
+  const aiMethod = document.getElementById('apify-method');
+  if (status && status.ai_enabled) {
+    aiStatus.textContent = '✅ Active';
+    aiStatus.style.color = '#34d399';
+    aiMethod.textContent = (status.ai_model || 'Claude') + ' — smart plans & replies on';
+    apifyKpi.style.borderColor = 'rgba(52,211,153,.3)';
+  } else {
+    aiStatus.textContent = '⚠️ Not switched on';
+    aiStatus.style.color = '#fbbf24';
+    aiMethod.textContent = 'Running on rule-based logic — add ANTHROPIC_API_KEY to enable Claude';
+    apifyKpi.style.borderColor = 'rgba(251,191,36,.3)';
+  }
+
+  // DB counts
+  const [cands, jobs, sl, ints] = await Promise.all([
+    api('/api/v1/candidates?limit=1000').catch(()=>[]),
+    api('/api/v1/jobs?limit=100').catch(()=>[]),
+    api('/api/v1/shortlist?limit=500').catch(()=>[]),
+    api('/api/v1/interviews?limit=500').catch(()=>[]),
+  ]);
+  document.getElementById('db-counts').innerHTML = `
+    Candidates: <strong>${cands.length}</strong> &nbsp;|&nbsp;
+    Jobs: <strong>${jobs.length}</strong> &nbsp;|&nbsp;
+    Shortlist entries: <strong>${sl.length}</strong> &nbsp;|&nbsp;
+    Interviews: <strong>${ints.length}</strong>
+  `;
+}
+
+async function loadWatchdogStatus() {
+  try {
+    const r = await api('/api/v1/cron/watchdog', {method:'POST'});
+    const bridge = r.bridge || {};
+    const stuck  = r.stuck  || {};
+    const retry  = r.retry  || {};
+
+    const wdBridge = document.getElementById('wd-bridge');
+    const wdBridgeSub = document.getElementById('wd-bridge-sub');
+    if (bridge.ok === false) {
+      wdBridge.textContent = '⚠️ Dead';
+      wdBridge.style.color = '#f87171';
+      wdBridgeSub.textContent = bridge.reason === 'bridge_dead'
+        ? `${Math.round(bridge.minutes_since)}m since last poll` : 'No poll recorded';
+    } else {
+      wdBridge.textContent = '✅ Live';
+      wdBridge.style.color = '#34d399';
+      wdBridgeSub.textContent = bridge.minutes_since != null
+        ? `Last poll ${Math.round(bridge.minutes_since)}m ago` : 'Active';
+    }
+
+    const wdStuck = document.getElementById('wd-stuck');
+    wdStuck.textContent = stuck.marked_failed > 0 ? `🔧 Fixed ${stuck.marked_failed}` : '✅ Clear';
+    wdStuck.style.color = stuck.marked_failed > 0 ? '#fbbf24' : '#34d399';
+    document.getElementById('wd-stuck-sub').textContent = `${stuck.marked_failed || 0} resolved`;
+
+    const wdRetry = document.getElementById('wd-retry');
+    wdRetry.textContent = retry.retried > 0 ? `🔄 ${retry.retried}` : '✅ None';
+    wdRetry.style.color = retry.retried > 0 ? '#fbbf24' : '#34d399';
+    document.getElementById('wd-retry-sub').textContent = `${retry.total_failed || 0} total failed`;
+
+    document.getElementById('wd-last').textContent = new Date().toLocaleTimeString('en-IN');
+  } catch(e) {
+    document.getElementById('wd-bridge').textContent = '?';
+  }
+}
+
+async function runCron(name) {
+  const area = document.getElementById('cron-result-area');
+  area.innerHTML = `<div class="alert alert-info">Running /cron/${name}…</div>`;
+  try {
+    const r = await api('/api/v1/cron/'+name, {method:'POST'});
+    area.innerHTML = `<div class="alert alert-success"><strong>/cron/${name} complete.</strong><br><pre style="margin-top:8px;font-size:11px;overflow-x:auto">${esc(JSON.stringify(r,null,2))}</pre></div>`;
+    if (name === 'watchdog') loadWatchdogStatus();
+  } catch(e) {
+    area.innerHTML = `<div class="alert alert-error"><strong>/cron/${name} failed:</strong> ${esc(e.message)}</div>`;
+  }
+}
+
+async function runDaily() {
+  const btn = document.getElementById('daily-btn');
+  const out = document.getElementById('daily-result');
+  btn.disabled = true; btn.textContent = 'Running… this can take a minute';
+  out.innerHTML = `<div class="alert alert-info">Running the full daily routine…</div>`;
+  try {
+    const r = await api('/api/v1/cron/daily', {method:'POST'});
+    const src = r.source && r.source.jobs ? Object.values(r.source.jobs).reduce((a,j)=>a+((j&&j.new_entries)||0),0) : 0;
+    const contacted = (r.outreach && r.outreach.sent_total) || 0;
+    const fu = r.followup ? ((r.followup.followup1_sent||0)+(r.followup.followup2_sent||0)) : 0;
+    out.innerHTML = `<div class="alert alert-success">
+      <strong>Done.</strong> Found ${src} new candidate(s), contacted ${contacted}, sent ${fu} follow-up(s).
+      ${r.digest_sent ? 'Your briefing email is on its way.' : 'Briefing email was not sent (check email setup).'}
+    </div>`;
+    showToast('Daily routine finished', 'success');
+  } catch(e) {
+    out.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+  btn.disabled = false; btn.textContent = '▶ Run today\'s routine now';
+}
+
+async function runAllCrons() {
+  for (const name of ['source','outreach','followup','post-interview','reminders']) {
+    await runCron(name);
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+
+async function sendAdhocEmail() {
+  const to = document.getElementById('adhoc-to').value.trim();
+  const subject = document.getElementById('adhoc-subject').value.trim();
+  const body = document.getElementById('adhoc-body').value.trim();
+  const result = document.getElementById('adhoc-result');
+  if (!to || !subject || !body) { showToast('To, Subject, and Body are required', 'error'); return; }
+  try {
+    const r = await api('/api/v1/outreach/queue-direct', {method:'POST', body:{
+      to, subject, body,
+      candidate_name: document.getElementById('adhoc-name').value,
+      role: document.getElementById('adhoc-role').value,
+      priority: document.getElementById('adhoc-priority').value,
+    }});
+    result.style.color = '#34d399';
+    result.textContent = '✅ Queued for ' + to;
+    showToast('Email queued', 'success');
+  } catch(e) {
+    result.style.color = '#f87171';
+    result.textContent = '❌ ' + e.message;
+    showToast('Failed: '+e.message, 'error');
+  }
+}
+
+async function sendTestWA() {
+  const phone = document.getElementById('wa-phone').value.trim();
+  const message = document.getElementById('wa-msg').value.trim();
+  const result = document.getElementById('wa-test-result');
+  if (!phone) { showToast('Enter a phone number', 'error'); return; }
+  result.style.color = '#fbbf24'; result.textContent = 'Sending…';
+  try {
+    const r = await api('/api/v1/webhook/whatsapp/test', {method:'POST', body:{phone, message}});
+    result.style.color = '#34d399';
+    result.textContent = `✅ Sent! ID: ${r.msg_id}`;
+    showToast('WhatsApp sent', 'success');
+  } catch(e) {
+    result.style.color = '#f87171';
+    result.textContent = '❌ ' + e.message;
+    showToast('Failed: ' + e.message, 'error');
+  }
+}
+
+async function runWABulk() {
+  const jobId = document.getElementById('wa-bulk-job').value;
+  if (!jobId) { showToast('Select a job', 'error'); return; }
+  const resultEl = document.getElementById('wa-bulk-result');
+  resultEl.innerHTML = '<div class="alert alert-info">Sending WhatsApp outreach…</div>';
+  try {
+    const r = await api(`/api/v1/outreach/bulk/${jobId}?channel=WHATSAPP`, {method:'POST'});
+    resultEl.innerHTML = `<div class="alert alert-success">Sent to <strong>${r.sent}</strong> candidates via WhatsApp. ${r.skipped||0} skipped.</div>`;
+    showToast(`WhatsApp sent to ${r.sent} candidates`, 'success');
+  } catch(e) {
+    resultEl.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+async function initWABulk() {
+  const jobs = await api('/api/v1/jobs?limit=100').catch(()=>[]);
+  const sel = document.getElementById('wa-bulk-job');
+  if (sel) sel.innerHTML = '<option value="">Select job…</option>' +
+    jobs.filter(j=>j.status==='ACTIVE').map(j=>`<option value="${j.id}">${esc(j.title)}</option>`).join('');
+}
+
+loadSystemHealth();
+initWABulk();
+loadErrorLog();
+
+// ── Error Log ──────────────────────────────────────────────────────────────
+const LEVEL_COLORS = {ERROR:'badge-red', WARNING:'badge-yellow', CRITICAL:'badge-red'};
+const LEVEL_LABELS = {ERROR:'Problem', WARNING:'Warning', CRITICAL:'Urgent Problem'};
+
+// Translate technical source names into plain English
+function friendlySource(src) {
+  const map = {
+    'cron:source':        'Sourcing job (finding candidates)',
+    'cron:outreach':      'Sending outreach messages',
+    'cron:reminders':     'Sending interview reminders',
+    'cron:followup':      'Sending follow-up messages',
+    'cron:post-interview':'After-interview processing',
+    'cron:digest':        'Morning summary email',
+    'cron:watchdog':      'Self-healing check',
+    'http':               'Website request',
+  };
+  if (map[src]) return map[src];
+  if (src.startsWith('http:')) return 'Website: ' + src.replace('http:','');
+  if (src.startsWith('cron:')) return 'Automated task: ' + src.replace('cron:','');
+  return src;
+}
+
+// Translate the plain error message into something actionable
+function friendlyMessage(msg, src) {
+  if (!msg) return 'An unknown error occurred.';
+  const m = msg.toLowerCase();
+  if (m.includes('connection') && m.includes('whatsapp'))
+    return '⚠️ WhatsApp disconnected. Open CMD on your computer and run: pm2 restart whatsapp-bridge';
+  if (m.includes('smtp') || m.includes('email') || m.includes('mail'))
+    return '✉️ Email sending failed. Check that your Gmail App Password is still valid in Vercel settings.';
+  if (m.includes('timeout') || m.includes('timed out'))
+    return '⏱ The system took too long and gave up. It will automatically try again next time.';
+  if (m.includes('connection refused') || m.includes('connect call failed'))
+    return '🔌 Could not connect to a service. It may be temporarily down — will retry automatically.';
+  if (m.includes('rate limit') || m.includes('429'))
+    return '⏳ Too many requests sent too quickly. The system will slow down automatically.';
+  if (m.includes('not found') || m.includes('404'))
+    return '🔍 Something the system was looking for could not be found. May be a data issue.';
+  if (m.includes('api key') || m.includes('unauthorized') || m.includes('403'))
+    return '🔑 A service rejected the system\'s login. An API key or password may need to be updated.';
+  return msg;
+}
+
+let _currentErrId = null;
+
+async function loadErrorLog() {
+  const level = document.getElementById('err-filter-level').value;
+  const resolvedVal = document.getElementById('err-filter-resolved').value;
+  let url = '/api/v1/logs/errors?limit=100';
+  if (level) url += '&level=' + level;
+  if (resolvedVal !== '') url += '&resolved=' + resolvedVal;
+
+  try {
+    const [errors, stats] = await Promise.all([
+      api(url),
+      api('/api/v1/logs/errors/stats'),
+    ]);
+
+    // Update unresolved badge
+    const badge = document.getElementById('err-unresolved-badge');
+    if (stats.unresolved > 0) {
+      badge.style.display = '';
+      badge.textContent = stats.unresolved + ' unresolved';
+      badge.className = stats.critical_unresolved > 0 ? 'badge badge-red' : 'badge badge-yellow';
+    } else {
+      badge.style.display = 'none';
+    }
+
+    const body = document.getElementById('error-log-body');
+    if (!errors.length) {
+      body.innerHTML = `<div class="empty-state"><div class="empty-state-icon" style="font-size:24px">✓</div><p>No errors logged.</p></div>`;
+      return;
+    }
+
+    body.innerHTML = `<div class="table-wrap"><table>
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Severity</th>
+          <th>Where it happened</th>
+          <th>What went wrong</th>
+          <th>Status</th>
+          <th class="tr-action">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${errors.map(e => {
+          const dt = new Date(/([zZ]|[+\-]\d\d:?\d\d)$/.test(e.logged_at)?e.logged_at:e.logged_at+'Z');
+          const ago = timeAgo(dt);
+          const friendly = friendlyMessage(e.message, e.source);
+          const msgShort = friendly.length > 90 ? friendly.slice(0, 90) + '…' : friendly;
+          return `<tr style="${e.resolved?'opacity:.45':''}">
+            <td>
+              <div style="font-size:12px;color:var(--text-primary)">${ago}</div>
+              <div style="font-size:10px;color:var(--text-dim)">${tIST(e.logged_at)}</div>
+            </td>
+            <td><span class="badge ${LEVEL_COLORS[e.level]||'badge-grey'}" style="font-size:10px">${LEVEL_LABELS[e.level]||e.level}</span></td>
+            <td style="font-size:12px;color:var(--text-secondary);max-width:160px" class="truncate" title="${esc(friendlySource(e.source))}">${esc(friendlySource(e.source))}</td>
+            <td style="font-size:12px;max-width:300px;color:var(--text-primary)" class="truncate" title="${esc(friendly)}">${esc(msgShort)}</td>
+            <td>
+              ${e.resolved
+                ? `<span class="badge badge-green" style="font-size:10px">Handled ✓</span>${e.resolved_note?`<div style="font-size:10px;color:var(--text-muted);margin-top:2px">${esc(e.resolved_note)}</div>`:''}`
+                : `<span class="badge badge-yellow" style="font-size:10px">Needs attention</span>`
+              }
+            </td>
+            <td class="tr-action">
+              <div class="flex gap-2">
+                <button class="btn btn-secondary btn-sm" onclick="showErrorDetail(${JSON.stringify(e).replace(/"/g,'&quot;')})">View details</button>
+                ${!e.resolved ? `<button class="btn btn-ghost btn-sm" onclick="resolveError(${e.id})" title="Mark as handled">✓</button>` : ''}
+              </div>
+            </td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table></div>`;
+  } catch(err) {
+    document.getElementById('error-log-body').innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
+  }
+}
+
+function showErrorDetail(e) {
+  _currentErrId = e.id;
+  document.getElementById('tb-title').textContent = friendlySource(e.source);
+  document.getElementById('tb-meta').textContent = `Happened at ${tIST(e.logged_at)} IST`;
+  document.getElementById('tb-message').textContent = friendlyMessage(e.message, e.source);
+
+  const reqBodyEl = document.getElementById('tb-body-section');
+  if (e.request_body) {
+    reqBodyEl.style.display = '';
+    document.getElementById('tb-req-body').textContent = e.request_body;
+  } else {
+    reqBodyEl.style.display = 'none';
+  }
+
+  const tbSection = document.getElementById('tb-traceback-section');
+  if (e.traceback) {
+    tbSection.style.display = '';
+    document.getElementById('tb-traceback').textContent = e.traceback;
+  } else {
+    tbSection.style.display = 'none';
+  }
+
+  const resolveBtn = document.getElementById('tb-resolve-btn');
+  resolveBtn.style.display = e.resolved ? 'none' : '';
+  document.getElementById('tb-note').value = e.resolved_note || '';
+  showModal('tb-modal');
+}
+
+async function resolveError(id) {
+  try {
+    await api(`/api/v1/logs/errors/${id}/resolve`, {method:'PATCH'});
+    showToast('Marked as resolved', 'success');
+    loadErrorLog();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
+async function resolveFromModal() {
+  if (!_currentErrId) return;
+  const note = document.getElementById('tb-note').value;
+  try {
+    await api(`/api/v1/logs/errors/${_currentErrId}/resolve?note=${encodeURIComponent(note)}`, {method:'PATCH'});
+    showToast('Resolved', 'success');
+    hideModal('tb-modal');
+    loadErrorLog();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
+async function resolveAll() {
+  try {
+    const r = await api('/api/v1/logs/errors/resolve-all', {method:'PATCH'});
+    showToast(`Resolved ${r.resolved} errors`, 'success');
+    loadErrorLog();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
+async function clearOldLogs() {
+  try {
+    const r = await api('/api/v1/logs/errors?older_than_days=7', {method:'DELETE'});
+    showToast(`Deleted ${r.deleted} old entries`, 'success');
+    loadErrorLog();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
+function timeAgo(date) {
+  const diff = Math.floor((Date.now() - date) / 1000);
+  if (diff < 60) return diff + 's ago';
+  if (diff < 3600) return Math.floor(diff/60) + 'm ago';
+  if (diff < 86400) return Math.floor(diff/3600) + 'h ago';
+  return Math.floor(diff/86400) + 'd ago';
+}
+
+setInterval(loadErrorLog, 30000);
+</script>
+{% endblock %}
