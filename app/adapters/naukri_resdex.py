@@ -18,6 +18,8 @@ import logging
 import uuid
 from typing import Optional
 
+import asyncio
+
 from curl_cffi.requests import AsyncSession as CurlSession
 
 from app.adapters.base import BasePortalAdapter, RawCandidate
@@ -42,18 +44,22 @@ _QUOTA_URL = "https://resdex.naukri.com/v2/ajax/ubr/quota"
 
 _BASE_HEADERS = {
     "accept": "application/json",
-    "accept-language": "en-US,en;q=0.9",
-    "appid": "112",
-    "systemid": "naukriIndia",
+    "accept-language": "en-US,en;q=0.9,hi;q=0.8",
+    "appid": "109",
+    "clientid": "d3skt0p",
+    "systemid": "employer",
     "origin": "https://resdex.naukri.com",
     "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
+    "sec-ch-ua": '"Chromium";v="120", "Google Chrome";v="120", "Not-A.Brand";v="99"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
     "sec-fetch-dest": "empty",
     "sec-fetch-mode": "cors",
     "sec-fetch-site": "same-origin",
     "user-agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/149.0.0.0 Safari/537.36"
+        "Chrome/120.0.0.0 Safari/537.36"
     ),
 }
 
@@ -284,28 +290,42 @@ class NaukriResdexAdapter(BasePortalAdapter):
             },
         }
 
-        try:
+        async def _do_search() -> "CurlSession":
             async with CurlSession(impersonate="chrome120", timeout=30) as s:
-                r = await s.post(
+                return await s.post(
                     _SEARCH_URL,
                     headers=self._headers({"content-type": "application/json"}),
                     cookies=self._cookie_dict,
                     json=body,
                 )
-        except Exception as exc:
-            logger.error("NaukriResdex search connection error: %s", exc)
-            return []
 
-        if r.status_code in (401, 403):
+        # One automatic retry after a brief pause — handles transient rate-limit windows.
+        for attempt in range(2):
+            try:
+                r = await _do_search()
+            except Exception as exc:
+                logger.error("NaukriResdex search connection error: %s", exc)
+                return []
+
+            if r.status_code not in (401, 403):
+                break
+
             try:
                 msg = r.json().get("message", "")
             except Exception:
                 msg = ""
-            if "captcha" in msg.lower():
-                logger.error("NaukriResdex: CAPTCHA required — bot detection triggered.")
+
+            if "captcha" not in msg.lower():
+                logger.error("NaukriResdex: session expired — refresh cookies in .env")
+                return []
+
+            if attempt == 0:
+                logger.warning("NaukriResdex: CAPTCHA hit — waiting 4s and retrying once...")
+                await asyncio.sleep(4)
+            else:
+                logger.error("NaukriResdex: CAPTCHA persists after retry — raising for relay fallback.")
                 raise RuntimeError("naukri_captcha_required")
-            logger.error("NaukriResdex: session expired — refresh cookies in .env")
-            return []
+
         if r.status_code >= 400:
             logger.error("NaukriResdex search HTTP error: %d %s", r.status_code, r.text[:200])
             return []
