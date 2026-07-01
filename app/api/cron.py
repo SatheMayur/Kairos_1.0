@@ -122,7 +122,7 @@ async def cron_outreach():
         # been contacted yet. PENDING (AI-suggested, not yet reviewed) are NOT
         # auto-messaged — a recruiter must shortlist them first. contact_job_entries
         # additionally skips PAUSED/CLOSED jobs and unreachable candidates (the
-        # latter surfaced in Needs Fixing).
+        # latter surfaced in candidate data-quality checks).
         result = await db.execute(
             select(ShortlistEntry).where(
                 ShortlistEntry.status == ShortlistStatus.SHORTLISTED
@@ -140,7 +140,8 @@ async def cron_outreach():
             if not job:
                 continue
             try:
-                res = await contact_job_entries(db, job, job_entries, channel=primary_channel)
+                res = await contact_job_entries(db, job, job_entries, channel=primary_channel,
+                                               limit=settings.max_outreach_per_run)
                 await db.commit()
                 sent_total += res["sent"]
                 skipped_platform += res["platform"]

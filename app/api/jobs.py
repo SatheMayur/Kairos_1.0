@@ -655,10 +655,12 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
     if entries:
         try:
             channel, _ = await decide_primary_channel(db)
+            from app.config import get_settings as _gs
             approach_result = await contact_job_entries(
                 db, job, entries, channel=channel,
                 require_active_job=False,
                 require_phone=True,         # never message without a phone number
+                limit=_gs().max_outreach_per_run,
             )
         except Exception as exc:
             logger.error("Mixed source approach failed for job %d: %s", job_id, exc)
