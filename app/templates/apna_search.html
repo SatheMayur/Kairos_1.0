@@ -1,0 +1,362 @@
+{% extends "base.html" %}
+{% block title %}Search Apna{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Search Apna Hire</h1>
+    <p>Live candidate search — session managed automatically by the Kairos Chrome extension</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <span id="session-badge" style="font-size:12px;font-weight:600;padding:4px 12px;border-radius:12px;background:#f4f4f5;color:var(--text-muted)">Checking…</span>
+    <span id="session-detail" style="font-size:12px;color:var(--text-muted)"></span>
+  </div>
+</div>
+
+<div id="alert-area"></div>
+
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Search Candidates</span>
+  </div>
+  <div class="card-body">
+
+    <div style="display:grid;grid-template-columns:2fr 1fr 100px 100px 80px 80px;gap:10px;align-items:flex-end;margin-bottom:14px;flex-wrap:wrap">
+      <div class="form-group" style="margin:0">
+        <label>Keywords</label>
+        <input type="text" id="ap-keywords" placeholder="Sales Executive, BDM, Inside Sales" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Location</label>
+        <input type="text" id="ap-location" placeholder="Surat" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp min</label>
+        <input type="number" id="ap-exp-min" placeholder="0" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp max</label>
+        <input type="number" id="ap-exp-max" placeholder="10" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Page</label>
+        <input type="number" id="ap-page" value="1" min="1" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Limit</label>
+        <input type="number" id="ap-size" value="20" min="1" max="50" style="width:100%">
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <div class="form-group" style="margin:0;flex:1;min-width:200px">
+        <label>Job to score &amp; save against (optional)</label>
+        <select id="ap-job" style="width:100%"><option value="">Loading jobs…</option></select>
+      </div>
+      <button class="btn btn-primary" onclick="apnaSearch()" id="ap-search-btn" style="align-self:flex-end">Search Apna</button>
+    </div>
+
+    <div id="ap-results" style="margin-top:16px"></div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── State ─────────────────────────────────────────────────────────────────────
+let _searchMeta = {};   // {search_id, base_query_id, sub_query_id}
+
+// ── Session badge ─────────────────────────────────────────────────────────────
+function setBadge(state, detail) {
+  const badge = document.getElementById('session-badge');
+  const det   = document.getElementById('session-detail');
+  if (state === 'live') {
+    badge.style.background = '#dcfce7'; badge.style.color = 'var(--accent,#16a34a)';
+    badge.textContent = 'LIVE';
+  } else if (state === 'expired') {
+    badge.style.background = '#fee2e2'; badge.style.color = 'var(--red,#dc2626)';
+    badge.textContent = 'TOKEN EXPIRED';
+  } else {
+    badge.style.background = '#f4f4f5'; badge.style.color = 'var(--text-muted)';
+    badge.textContent = state || 'NOT SET';
+  }
+  if (det) det.textContent = detail || '';
+}
+
+// ── Search ────────────────────────────────────────────────────────────────────
+async function apnaSearch() {
+  const kwRaw = document.getElementById('ap-keywords').value.trim();
+  if (!kwRaw) { showToast('Enter at least one keyword', 'error'); return; }
+
+  const keywords = kwRaw.split(',').map(k => k.trim()).filter(Boolean);
+  const location = document.getElementById('ap-location').value.trim() || null;
+  const expMin   = parseFloat(document.getElementById('ap-exp-min').value) || null;
+  const expMax   = parseFloat(document.getElementById('ap-exp-max').value) || null;
+  const page     = parseInt(document.getElementById('ap-page').value) || 1;
+  const size     = parseInt(document.getElementById('ap-size').value) || 20;
+
+  const btn = document.getElementById('ap-search-btn');
+  btn.disabled = true; btn.textContent = 'Searching…';
+  document.getElementById('ap-results').innerHTML =
+    '<div class="text-muted text-sm" style="padding:12px 0">Searching Apna Hire database…</div>';
+
+  try {
+    const r = await fetch('/api/v1/import/apna-search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keywords, location, experience_min: expMin, experience_max: expMax, page, size }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      if (r.status === 401) {
+        setBadge('expired', 'Open employer.apna.co in Chrome — extension will auto-push your session');
+      }
+      throw new Error(data.detail || 'Search failed');
+    }
+    _searchMeta = { search_id: data.search_id || '', base_query_id: data.base_query_id || '', sub_query_id: data.sub_query_id || '' };
+    window._apnaResults = data.candidates || [];
+    renderResults(data);
+    document.getElementById('ap-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    document.getElementById('ap-results').innerHTML =
+      `<div class="alert alert-error" style="white-space:pre-line">${esc(e.message)}</div>`;
+    document.getElementById('ap-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(e.message, 'error');
+  }
+
+  btn.disabled = false; btn.textContent = 'Search Apna';
+}
+
+// ── Render results ────────────────────────────────────────────────────────────
+function renderResults(data) {
+  const cands = data.candidates || [];
+  const total = data.total || cands.length;
+
+  if (!cands.length) {
+    document.getElementById('ap-results').innerHTML =
+      '<div class="text-muted text-sm" style="padding:8px 0">No candidates found. Try broader keywords or a different location.</div>';
+    return;
+  }
+
+  const rows = cands.map((c, i) => {
+    const skills = (c.skills || []).slice(0, 4);
+    const skillHtml = skills.map(s =>
+      `<span style="background:var(--bg-surface);border-radius:4px;padding:1px 5px;margin:1px;display:inline-block;font-size:11px">${esc(s)}</span>`
+    ).join('');
+    const sal = c.salary_monthly
+      ? '&#8377;' + Math.round(c.salary_monthly).toLocaleString('en-IN') + '/mo'
+      : '—';
+    const exp = c.experience_years != null ? c.experience_years + ' yrs' : '—';
+    const apnaId = c.apna_id || '';
+    const unlocked = c.unlocked;
+    const contactCell = unlocked
+      ? `<span style="font-size:11px;color:var(--text-muted)">Visible on Apna</span>`
+      : apnaId
+        ? `<button class="btn btn-secondary btn-sm" onclick="unlockContact(${i},'${esc(apnaId)}')" id="ap-contact-btn-${i}" style="font-size:11px;padding:3px 8px" title="Costs 1 Apna credit">📞 Unlock</button>`
+        : `<span style="color:var(--text-muted);font-size:11px">—</span>`;
+
+    return `<tr id="ap-row-${i}">
+      <td style="width:32px;text-align:center"><input type="checkbox" class="ap-chk" data-idx="${i}" style="width:auto"></td>
+      <td>
+        <div style="font-weight:600">${esc(c.name || '—')}</div>
+        ${c.education ? `<div style="font-size:11px;color:var(--text-muted)">${esc(c.education)}</div>` : ''}
+        ${c.active_label ? `<div style="font-size:10px;color:var(--accent)">${esc(c.active_label)}</div>` : ''}
+      </td>
+      <td>
+        <div>${esc(c.current_role || '—')}</div>
+        <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_employer || '')}</div>
+      </td>
+      <td>${exp}</td>
+      <td>${esc(c.location || '—')}</td>
+      <td style="max-width:150px">${skillHtml || '<span class="text-muted">—</span>'}</td>
+      <td>${sal}</td>
+      <td id="ap-contact-cell-${i}" style="min-width:130px;white-space:nowrap">${contactCell}</td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('ap-results').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <div style="font-size:13px;color:var(--text-muted)">${cands.length} shown of ${total} total</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-sm" onclick="apSelectAll(true)">Select All</button>
+        <button class="btn btn-secondary btn-sm" onclick="apSelectAll(false)">Deselect All</button>
+        <button class="btn btn-secondary btn-sm" onclick="unlockSelected()" id="ap-unlock-btn">📞 Unlock Selected</button>
+        <button class="btn btn-primary btn-sm" onclick="saveSelected()" id="ap-save-btn">Save Selected to Kairos</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tr>
+          <th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th>
+          <th>Location</th><th>Skills</th><th>Salary</th><th>Contact</th>
+        </tr>
+        ${rows}
+      </table>
+    </div>
+    <div id="ap-save-result" style="margin-top:12px"></div>`;
+}
+
+function apSelectAll(checked) {
+  document.querySelectorAll('.ap-chk').forEach(cb => cb.checked = checked);
+}
+
+// ── Unlock single candidate ───────────────────────────────────────────────────
+async function unlockContact(idx, apnaId) {
+  const btn  = document.getElementById(`ap-contact-btn-${idx}`);
+  const cell = document.getElementById(`ap-contact-cell-${idx}`);
+  if (!btn) return;
+  btn.disabled = true; btn.textContent = '⏳ Unlocking…';
+
+  try {
+    const r = await fetch('/api/v1/import/apna-unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_ids: [apnaId], ..._searchMeta }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Unlock failed');
+
+    const result = (d.results || [])[0];
+    if (!result || !result.ok) {
+      cell.innerHTML = `<span style="color:var(--red,#dc2626);font-size:11px">⚠ ${esc((result && result.error) || 'Failed')}</span>`;
+      return;
+    }
+    const phone = result.phone;
+    const email = result.email;
+    if (window._apnaResults && window._apnaResults[idx]) {
+      window._apnaResults[idx].phone = phone;
+      window._apnaResults[idx].email = email;
+      window._apnaResults[idx].unlocked = true;
+    }
+    cell.innerHTML = [
+      phone ? `<div style="font-size:12px;font-weight:600">📞 <a href="tel:${esc(phone)}" style="color:var(--accent)">${esc(phone)}</a></div>` : '',
+      email ? `<div style="font-size:11px;color:var(--text-secondary)">✉ <a href="mailto:${esc(email)}" style="color:var(--accent)">${esc(email)}</a></div>` : '',
+      (!phone && !email) ? `<span style="font-size:11px;color:var(--text-muted)">No contact info</span>` : '',
+    ].join('');
+    showToast(`Unlocked: ${phone || email || 'no contact'}`, 'success');
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '📞 Unlock'; }
+    showToast('Unlock failed: ' + e.message, 'error');
+  }
+}
+
+// ── Unlock selected batch ─────────────────────────────────────────────────────
+async function unlockSelected() {
+  const checked = [...document.querySelectorAll('.ap-chk:checked')];
+  if (!checked.length) { showToast('Select at least one candidate', 'error'); return; }
+
+  const allCands = window._apnaResults || [];
+  const ids = checked
+    .map(cb => allCands[parseInt(cb.dataset.idx)]?.apna_id)
+    .filter(Boolean);
+
+  if (!ids.length) { showToast('No unlockable candidates selected', 'error'); return; }
+
+  const btn = document.getElementById('ap-unlock-btn');
+  btn.disabled = true; btn.textContent = `Unlocking ${ids.length}…`;
+
+  try {
+    const r = await fetch('/api/v1/import/apna-unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_ids: ids, ..._searchMeta }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Unlock failed');
+
+    let unlocked = 0;
+    for (const result of d.results || []) {
+      if (!result.ok) continue;
+      unlocked++;
+      const idx = allCands.findIndex(c => c.apna_id === result.user_id);
+      if (idx < 0) continue;
+      allCands[idx].phone = result.phone;
+      allCands[idx].email = result.email;
+      allCands[idx].unlocked = true;
+      const cell = document.getElementById(`ap-contact-cell-${idx}`);
+      if (cell) cell.innerHTML = [
+        result.phone ? `<div style="font-size:12px;font-weight:600">📞 <a href="tel:${esc(result.phone)}" style="color:var(--accent)">${esc(result.phone)}</a></div>` : '',
+        result.email ? `<div style="font-size:11px;color:var(--text-secondary)">✉ <a href="mailto:${esc(result.email)}" style="color:var(--accent)">${esc(result.email)}</a></div>` : '',
+      ].filter(Boolean).join('') || `<span style="font-size:11px;color:var(--text-muted)">No contact</span>`;
+    }
+    showToast(`Unlocked ${unlocked} of ${ids.length} candidates`, 'success');
+  } catch (e) {
+    showToast('Batch unlock failed: ' + e.message, 'error');
+  }
+
+  btn.disabled = false; btn.textContent = '📞 Unlock Selected';
+}
+
+// ── Save selected to Kairos ───────────────────────────────────────────────────
+async function saveSelected() {
+  const jobId   = document.getElementById('ap-job').value;
+  const checked = [...document.querySelectorAll('.ap-chk:checked')];
+  if (!checked.length) { showToast('Select at least one candidate', 'error'); return; }
+  if (!jobId) { showToast('Select a job to score against', 'error'); return; }
+
+  const allCands = window._apnaResults || [];
+  const selected = checked.map(cb => allCands[parseInt(cb.dataset.idx)]?.raw).filter(Boolean);
+
+  const btn = document.getElementById('ap-save-btn');
+  btn.disabled = true; btn.textContent = `Saving ${selected.length}…`;
+
+  try {
+    const r = await fetch('/api/v1/import/apna-import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidates: selected, job_id: parseInt(jobId), auto_outreach: false, ..._searchMeta }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Save failed');
+
+    document.getElementById('ap-save-result').innerHTML = `
+      <div style="padding:12px 14px;background:var(--bg-surface);border-radius:var(--radius-md);border-left:3px solid var(--accent)">
+        <strong>Saved ${d.saved || d.total_imported || selected.length} candidates to Kairos</strong>
+        ${d.shortlisted != null ? `<span class="text-muted"> &mdash; ${d.shortlisted} shortlisted</span>` : ''}
+        <div style="margin-top:6px">
+          <a href="/ui/candidates" class="btn btn-secondary btn-sm">View Candidates</a>
+          <a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-left:6px">View Shortlist</a>
+        </div>
+      </div>`;
+    showToast(`Saved ${d.saved || selected.length} candidates`, 'success');
+  } catch (e) {
+    showToast('Save failed: ' + e.message, 'error');
+  }
+
+  btn.disabled = false; btn.textContent = 'Save Selected to Kairos';
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+async function init() {
+  // Load jobs
+  try {
+    const jobs = await api('/api/v1/jobs?limit=100');
+    const sel = document.getElementById('ap-job');
+    sel.innerHTML = '<option value="">No job — save without scoring</option>' +
+      jobs.filter(j => j.status === 'ACTIVE').map(j =>
+        `<option value="${j.id}">${esc(j.title)}${j.company ? ' (' + esc(j.company) + ')' : ''}</option>`
+      ).join('');
+  } catch (_) {
+    document.getElementById('ap-job').innerHTML = '<option value="">Could not load jobs</option>';
+  }
+
+  // Check Apna token status from server
+  try {
+    const r = await fetch('/api/v1/import/apna-token');
+    const d = await r.json();
+    if (d.has_token && !d.expired) {
+      const org = d.org_id ? ` · org ${d.org_id}` : '';
+      setBadge('live', `Auto-managed by extension${org}`);
+    } else if (d.has_token && d.expired) {
+      setBadge('expired', 'Open employer.apna.co — extension will auto-push a fresh token');
+    } else {
+      setBadge('NOT SET', 'Open employer.apna.co in Chrome and log in');
+    }
+  } catch (_) {
+    setBadge('NOT SET', '');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+{% endblock %}

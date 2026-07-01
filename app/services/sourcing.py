@@ -506,13 +506,30 @@ async def source_candidates_mixed_portals(
             logger.info("Mixed sourcing: no Naukri cookies — skipping Naukri")
             return []
         naukri_adapter = NaukriResdexAdapter(naukri_cookies)
-        return await naukri_adapter.search(
-            keywords=primary,
-            location=city_only,
-            experience_min=job.experience_min,
-            experience_max=job.experience_max,
-            limit=naukri_limit,
-        )
+        try:
+            return await naukri_adapter.search(
+                keywords=primary,
+                location=city_only,
+                experience_min=job.experience_min,
+                experience_max=job.experience_max,
+                limit=naukri_limit,
+            )
+        except RuntimeError as exc:
+            if "captcha" not in str(exc):
+                raise
+            # Fall back to browser relay
+            from app.api.sourcing import _queue_browser_search_and_wait
+            logger.info("Mixed sourcing: CAPTCHA blocked, routing via extension relay")
+            result = await _queue_browser_search_and_wait(
+                keywords=primary,
+                location=city_only,
+                experience_min=job.experience_min,
+                experience_max=job.experience_max,
+                limit=naukri_limit,
+                timeout=25.0,
+            )
+            tuples = result.get("tuples") or []
+            return [naukri_adapter._to_raw(t) for t in tuples]
 
     apna_result, naukri_result = await asyncio.gather(
         _source_from_apna_with_keywords(job, primary, city_only, db),
@@ -520,11 +537,23 @@ async def source_candidates_mixed_portals(
         return_exceptions=True,
     )
 
+    naukri_error: str | None = None
+
     if isinstance(apna_result, Exception):
         logger.warning("Mixed sourcing: Apna error for job %d: %s", job.id, apna_result)
         apna_result = []
     if isinstance(naukri_result, Exception):
-        logger.warning("Mixed sourcing: Naukri error for job %d: %s", job.id, naukri_result)
+        exc = naukri_result
+        if "captcha" in str(exc).lower():
+            naukri_error = "captcha_required"
+            logger.warning(
+                "Mixed sourcing: Naukri CAPTCHA required for job %d — "
+                "open resdex.naukri.com in browser, do a manual search, then refresh cookies",
+                job.id,
+            )
+        else:
+            naukri_error = str(exc)
+            logger.warning("Mixed sourcing: Naukri error for job %d: %s", job.id, exc)
         naukri_result = []
 
     apna_raw:   list[RawCandidate] = list(apna_result)[:apna_limit]
@@ -566,6 +595,7 @@ async def source_candidates_mixed_portals(
         "apna_found":              len(apna_raw),
         "naukri_found":            len(naukri_raw),
         "naukri_contacts_fetched": naukri_contacts_fetched,
+        "naukri_error":            naukri_error,
         "keywords":                primary,
         "location":                city_only,
     }

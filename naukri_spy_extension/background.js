@@ -1,0 +1,478 @@
+// Kairos Naukri Spy v2.0 — background service worker (MV3)
+// God-mode: auto-CDP on every naukri tab + page-level fetch/XHR hooks
+
+const KAIROS_BASE   = "http://localhost:8000";
+const UPDATE_URL    = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/update-cookies`;
+const CAPTURE_URL   = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/captured-call`;
+
+// ── Cookie helpers ─────────────────────────────────────────────────────────────
+
+async function getNaukriCookieString() {
+  const all = await new Promise(resolve =>
+    chrome.cookies.getAll({}, cookies => resolve(
+      cookies.filter(c => c.domain.includes("naukri.com"))
+    ))
+  );
+  return all.map(c => `${c.name}=${c.value}`).join("; ");
+}
+
+async function pushToKairos(cookieStr, reason) {
+  if (!cookieStr || !cookieStr.includes("UNPC=")) {
+    await saveState({ lastStatus: "no_auth", lastReason: reason });
+    return false;
+  }
+  try {
+    const r = await fetch(UPDATE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cookies: cookieStr }),
+    });
+    const d = await r.json();
+    if (r.ok) {
+      await saveState({
+        lastStatus: "live", lastPushTime: Date.now(), lastReason: reason,
+        lastCookieLen: cookieStr.length,
+        companyId: d.company_id, email: d.email,
+        cookiePreview: cookieStr.slice(0, 80),
+      });
+      console.log("[KairosSpy] Cookies OK:", d.email, reason);
+      return true;
+    } else {
+      await saveState({ lastStatus: "error", lastReason: reason, error: d.detail });
+      return false;
+    }
+  } catch (e) {
+    await saveState({ lastStatus: "offline", lastReason: reason, error: e.message });
+    return false;
+  }
+}
+
+async function tryPush(reason) {
+  return pushToKairos(await getNaukriCookieString(), reason);
+}
+
+// ── Storage helpers ────────────────────────────────────────────────────────────
+
+async function saveState(partial) {
+  const cur = await getState();
+  return new Promise(resolve =>
+    chrome.storage.local.set({ spyState: { ...cur, ...partial } }, resolve)
+  );
+}
+async function getState() {
+  return new Promise(resolve =>
+    chrome.storage.local.get("spyState", r => resolve(r.spyState || {}))
+  );
+}
+
+// ── Call ring buffer (local storage) ──────────────────────────────────────────
+
+const MAX_CALLS = 200;
+
+async function appendCall(call) {
+  const { calls = [] } = await new Promise(resolve =>
+    chrome.storage.local.get("capturedCalls", r => resolve(r))
+  );
+  calls.push(call);
+  if (calls.length > MAX_CALLS) calls.splice(0, calls.length - MAX_CALLS);
+  await new Promise(resolve => chrome.storage.local.set({ capturedCalls: calls }, resolve));
+  await saveState({ totalCaptured: calls.length, lastCallUrl: call.url, lastCallTs: call.timestamp });
+}
+
+async function getCalls() {
+  const { calls = [] } = await new Promise(resolve =>
+    chrome.storage.local.get("capturedCalls", r => resolve(r))
+  );
+  return calls;
+}
+
+// ── Forward captured call to Kairos ───────────────────────────────────────────
+
+async function forwardCall(call) {
+  await appendCall(call);
+  try {
+    await fetch(CAPTURE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(call),
+    });
+  } catch (_) {}
+  // Highlight contact-related calls
+  const url = call.url || "";
+  if (url.includes("contact") || url.includes("phone") || url.includes("email")) {
+    console.log("[KairosSpy] *** CONTACT CALL ***", call.method, url);
+    console.log("[KairosSpy] RequestBody:", call.postData);
+    console.log("[KairosSpy] Response:", (call.responseBody || "").slice(0, 500));
+    await saveState({ contactCallFound: { url, postData: call.postData, responseBody: call.responseBody, ts: call.timestamp } });
+  }
+}
+
+// ── CDP auto-capture per tab ───────────────────────────────────────────────────
+
+const attachedTabs = new Set();
+const pendingRequests = {};  // requestId → { url, method, postData }
+
+async function attachCDP(tabId) {
+  if (attachedTabs.has(tabId)) return;
+  try {
+    await new Promise((resolve, reject) =>
+      chrome.debugger.attach({ tabId }, "1.3", () =>
+        chrome.runtime.lastError ? reject(chrome.runtime.lastError) : resolve()
+      )
+    );
+    await new Promise((resolve, reject) =>
+      chrome.debugger.sendCommand({ tabId }, "Network.enable", {}, () =>
+        chrome.runtime.lastError ? reject(chrome.runtime.lastError) : resolve()
+      )
+    );
+    attachedTabs.add(tabId);
+    console.log("[KairosSpy] CDP attached to tab", tabId);
+  } catch (e) {
+    console.warn("[KairosSpy] CDP attach failed tab", tabId, e.message);
+  }
+}
+
+async function detachCDP(tabId) {
+  if (!attachedTabs.has(tabId)) return;
+  try {
+    await new Promise(resolve => chrome.debugger.detach({ tabId }, () => resolve()));
+  } catch (_) {}
+  attachedTabs.delete(tabId);
+}
+
+// CDP events — fires for all tabs we're attached to
+chrome.debugger.onEvent.addListener(async (source, method, params) => {
+  const tabId = source.tabId;
+  if (!attachedTabs.has(tabId)) return;
+
+  if (method === "Network.requestWillBeSent") {
+    const { requestId, request } = params;
+    const url = request.url;
+    // Skip static assets
+    if (/\.(js|css|png|jpg|jpeg|gif|svg|woff|woff2|ttf|ico|webp)(\?|$)/.test(url)) return;
+    if (!url.includes("naukri.com")) return;
+
+    pendingRequests[requestId] = {
+      url,
+      method: request.method,
+      postData: request.postData || null,
+      headers: request.headers,
+      tabId,
+    };
+  }
+
+  if (method === "Network.responseReceived") {
+    const { requestId, response } = params;
+    const req = pendingRequests[requestId];
+    if (!req || req.tabId !== tabId) return;
+
+    // Fetch response body async
+    chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", { requestId }, async (bodyResult) => {
+      if (chrome.runtime.lastError) {
+        // Can't get body (binary, etc.) — still record the request
+        await forwardCall({
+          url: req.url, method: req.method, postData: req.postData,
+          status: response.status, responseBody: null,
+          source: "cdp", timestamp: new Date().toISOString(),
+        });
+        delete pendingRequests[requestId];
+        return;
+      }
+      await forwardCall({
+        url: req.url, method: req.method, postData: req.postData,
+        status: response.status,
+        responseBody: bodyResult ? (bodyResult.body || "").slice(0, 8000) : null,
+        source: "cdp", timestamp: new Date().toISOString(),
+      });
+      delete pendingRequests[requestId];
+    });
+  }
+});
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  const tabId = source.tabId;
+  attachedTabs.delete(tabId);
+  console.log("[KairosSpy] CDP detached from tab", tabId, reason);
+  // Re-attach if still a naukri tab
+  setTimeout(async () => {
+    try {
+      const tab = await new Promise(r => chrome.tabs.get(tabId, t => r(t)));
+      if (tab && tab.url && tab.url.includes("naukri.com")) {
+        await attachCDP(tabId);
+      }
+    } catch (_) {}
+  }, 2000);
+});
+
+// ── Tab lifecycle — auto-attach CDP to naukri tabs ─────────────────────────────
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (!tab.url || !tab.url.includes("naukri.com")) return;
+  if (changeInfo.status === "complete") {
+    await attachCDP(tabId);
+    await tryPush("tab_loaded");
+  }
+});
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  try {
+    const tab = await new Promise(r => chrome.tabs.get(tabId, r));
+    if (tab && tab.url && tab.url.includes("naukri.com")) {
+      await attachCDP(tabId);
+      await tryPush("tab_activated");
+    }
+  } catch (_) {}
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  attachedTabs.delete(tabId);
+  // Clean up pending requests for this tab
+  for (const [reqId, req] of Object.entries(pendingRequests)) {
+    if (req.tabId === tabId) delete pendingRequests[reqId];
+  }
+});
+
+// ── webRequest fallback — captures POST bodies (no CDP needed) ─────────────────
+
+chrome.webRequest.onBeforeRequest.addListener(
+  details => {
+    if (details.method !== "POST") return;
+    const url = details.url;
+    if (!url.includes("naukri.com")) return;
+    if (/\.(js|css|png|jpg|jpeg|gif|svg|woff|woff2|ttf|ico|webp)(\?|$)/.test(url)) return;
+
+    let body = null;
+    try {
+      const raw = details.requestBody && details.requestBody.raw;
+      if (raw && raw[0] && raw[0].bytes) {
+        body = new TextDecoder("utf-8").decode(new Uint8Array(raw[0].bytes));
+      }
+    } catch (_) {}
+
+    // Only log — CDP will also capture this with response body
+    // But if CDP is NOT attached, this is our fallback
+    if (url.includes("contact") || url.includes("phone")) {
+      console.log("[KairosSpy] webRequest POST (contact?):", url, body);
+    }
+    // Always store — in case CDP missed it
+    forwardCall({
+      url, method: "POST", postData: body, status: 0,
+      responseBody: null, source: "webRequest",
+      timestamp: new Date().toISOString(),
+    });
+  },
+  { urls: ["*://*.naukri.com/*"] },
+  ["requestBody"]
+);
+
+// Cookie interception — de-duplicated
+chrome.webRequest.onSendHeaders.addListener(
+  async details => {
+    const cookieHeader = (details.requestHeaders || []).find(
+      h => h.name.toLowerCase() === "cookie"
+    );
+    if (!cookieHeader || !cookieHeader.value || !cookieHeader.value.includes("UNPC=")) return;
+    const state = await getState();
+    const now = Date.now();
+    if (
+      state.cookiePreview === cookieHeader.value.slice(0, 80) &&
+      state.lastPushTime && now - state.lastPushTime < 30_000
+    ) return;
+    await pushToKairos(cookieHeader.value, "webRequest_header");
+  },
+  { urls: ["*://*.naukri.com/*"] },
+  ["requestHeaders"]
+);
+
+// ── Content script relay (page-level fetch/XHR hooks) ─────────────────────────
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === "page_call_captured") {
+    forwardCall(msg.call);
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (msg.action === "push_now") {
+    tryPush("manual").then(ok => sendResponse({ ok }));
+    return true;
+  }
+  if (msg.action === "get_state") {
+    getState().then(s => sendResponse(s));
+    return true;
+  }
+  if (msg.action === "get_calls") {
+    getCalls().then(calls => sendResponse({ calls }));
+    return true;
+  }
+  if (msg.action === "clear_calls") {
+    chrome.storage.local.set({ capturedCalls: [] }, () => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.action === "get_cookies") {
+    getNaukriCookieString().then(s => sendResponse({ cookies: s }));
+    return true;
+  }
+  if (msg.action === "attach_cdp") {
+    attachCDP(msg.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.action === "detach_cdp") {
+    detachCDP(msg.tabId).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.action === "get_attached_tabs") {
+    sendResponse({ tabs: [...attachedTabs] });
+    return false;
+  }
+});
+
+// ── Browser-proxy search relay ────────────────────────────────────────────────
+// When the Kairos server is CAPTCHA-blocked by Naukri, it queues a search here.
+// We poll for pending searches, execute the advSearch fetch from Chrome's context
+// (full browser TLS fingerprint — no CAPTCHA), and POST results back to Kairos.
+
+const PENDING_URL   = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/pending-search`;
+const DONE_URL      = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/search-done`;
+const SEARCH_URL    = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-listing-services/v0/search/results/advSearch";
+
+let _activeSearchId = null;  // prevent double-execution
+
+async function executeBrowserSearch(job) {
+  const { id, keywords, location, experience_min, experience_max, limit } = job;
+  if (_activeSearchId === id) return;
+  _activeSearchId = id;
+
+  console.log("[KairosSpy] Executing browser-proxy search:", keywords, location);
+
+  const cookieStr = await getNaukriCookieString();
+  const cookieDict = {};
+  for (const part of cookieStr.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) cookieDict[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
+  }
+  const companyId = parseInt(cookieDict["UNPC"] || "0");
+  const userId    = cookieDict["UNCC"] || "";
+  const email     = cookieDict["lastLoggedInUser"] || "hr@kgirdharlal.com";
+
+  const txId = "adv" + Math.random().toString(36).slice(2, 22) + "~~" + Math.random().toString(36).slice(2, 8);
+  const kws  = Array.isArray(keywords) ? keywords : [keywords];
+  const kwStr = kws.length === 1 ? `"${kws[0]}"` : kws.map(k => `"${k}"`).join(" OR ");
+
+  const params = {
+    boolKeywords: kwStr,
+    booleanSearch: true,
+    currentLocations: [],
+    prefLocations: [],
+    prefLocationCriteria: false,
+    prefLocationChecked: false,
+    prefLocationDd: 0,
+    currency: "rs",
+    searchOnZeroCtc: false,
+    noticePeriod: [0, 15, 30, 45, 60, 90],
+    gender: "n",
+    allOrNewCV: "ALL",
+    resPerPage: Math.min(limit || 20, 40),
+    sortType: "RELEVANCE",
+    activeIn: 63,
+  };
+  if (experience_min != null || experience_max != null) {
+    params.workExp = { minExperience: experience_min || 0, maxExperience: experience_max || 30 };
+  }
+
+  const body = {
+    advSearchParams: params,
+    miscellaneousInfo: {
+      companyId, rdxUserId: userId, rdxUserName: email,
+      flowName: "search", fetchClusters: false, fetchResumeTuples: true,
+    },
+  };
+
+  let tuples = [], total = 0, error = null;
+  try {
+    const resp = await fetch(SEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "accept": "application/json",
+        "appid": "109",
+        "clientid": "d3skt0p",
+        "systemid": "employer",
+        "origin": "https://resdex.naukri.com",
+        "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
+        "x-transaction-id": txId,
+      },
+      credentials: "include",  // send Chrome's browser cookies
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      error = `HTTP ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`;
+    } else {
+      tuples = data.tuples || [];
+      total  = data.totalResumes || tuples.length;
+      console.log("[KairosSpy] Browser search returned", tuples.length, "/", total, "for", kwStr);
+    }
+  } catch (e) {
+    error = e.message;
+    console.error("[KairosSpy] Browser search failed:", e);
+  }
+
+  try {
+    await fetch(DONE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ search_id: id, tuples, total, error }),
+    });
+  } catch (e) {
+    console.error("[KairosSpy] Could not post search result to Kairos:", e);
+  }
+  _activeSearchId = null;
+}
+
+async function pollPendingSearch() {
+  try {
+    const r = await fetch(PENDING_URL);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.pending) await executeBrowserSearch(d.pending);
+  } catch (_) {}
+}
+
+// Poll every 2 seconds
+setInterval(pollPendingSearch, 2000);
+
+// ── Alarms ────────────────────────────────────────────────────────────────────
+
+chrome.alarms.create("kairos-auto-push", { periodInMinutes: 10 });
+chrome.alarms.onAlarm.addListener(async alarm => {
+  if (alarm.name === "kairos-auto-push") {
+    await tryPush("alarm");
+    // Re-attach CDP to any naukri tabs that lost it
+    const tabs = await new Promise(r => chrome.tabs.query({ url: "*://*.naukri.com/*" }, r));
+    for (const tab of tabs) await attachCDP(tab.id);
+  }
+});
+
+// ── Installed ─────────────────────────────────────────────────────────────────
+
+chrome.runtime.onInstalled.addListener(async () => {
+  console.log("[KairosSpy] v2.0 installed");
+  await tryPush("installed");
+  // Attach to any already-open naukri tabs
+  const tabs = await new Promise(r => chrome.tabs.query({ url: "*://*.naukri.com/*" }, r));
+  for (const tab of tabs) await attachCDP(tab.id);
+});
+
+// ── Top-level init (every service worker restart) ──────────────────────────────
+
+console.log("[KairosSpy] v2.0 service worker started");
+tryPush("sw_start");
+
+// Re-attach CDP to open naukri tabs
+(async () => {
+  try {
+    const tabs = await new Promise(r => chrome.tabs.query({ url: "*://*.naukri.com/*" }, r));
+    for (const tab of tabs) await attachCDP(tab.id);
+    if (tabs.length > 0) console.log("[KairosSpy] Re-attached CDP to", tabs.length, "naukri tab(s)");
+  } catch (_) {}
+})();

@@ -1,0 +1,330 @@
+{% extends "base.html" %}
+{% block title %}Search Naukri Resdex{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Search Naukri Resdex</h1>
+    <p>Live candidate search — contacts load automatically, session managed by the Kairos Chrome extension</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <span id="session-badge" style="font-size:12px;font-weight:600;padding:4px 12px;border-radius:12px;background:#f4f4f5;color:var(--text-muted)">Checking…</span>
+    <span id="session-detail" style="font-size:12px;color:var(--text-muted)"></span>
+  </div>
+</div>
+
+<div id="alert-area"></div>
+
+<div class="card">
+  <div class="card-header"><span class="card-title">Search Candidates</span></div>
+  <div class="card-body">
+
+    <div style="display:grid;grid-template-columns:2fr 1fr 100px 100px 90px;gap:10px;align-items:flex-end;margin-bottom:14px">
+      <div class="form-group" style="margin:0">
+        <label>Keywords</label>
+        <input type="text" id="nk-keywords" placeholder="Photographer, Graphic Designer, Sales Executive" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Location</label>
+        <input type="text" id="nk-location" placeholder="Surat" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp min (yrs)</label>
+        <input type="number" id="nk-exp-min" placeholder="0" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Exp max (yrs)</label>
+        <input type="number" id="nk-exp-max" placeholder="10" min="0" max="30" step="0.5" style="width:100%">
+      </div>
+      <div class="form-group" style="margin:0">
+        <label>Limit</label>
+        <input type="number" id="nk-limit" value="20" min="1" max="40" style="width:100%">
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <div class="form-group" style="margin:0;flex:1;min-width:200px">
+        <label>Job to score &amp; save against (optional)</label>
+        <select id="nk-job" style="width:100%"><option value="">Loading jobs…</option></select>
+      </div>
+      <button class="btn btn-primary" onclick="naukriSearch()" id="nk-search-btn" style="align-self:flex-end">Search Naukri</button>
+    </div>
+
+    <div id="nk-results" style="margin-top:16px"></div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Session badge ──────────────────────────────────────────────────────────────
+function setBadge(state, detail) {
+  const badge = document.getElementById('session-badge');
+  const det   = document.getElementById('session-detail');
+  if (state === 'live') {
+    badge.style.background = '#dcfce7'; badge.style.color = 'var(--accent,#16a34a)';
+    badge.textContent = 'LIVE';
+  } else if (state === 'expired') {
+    badge.style.background = '#fee2e2'; badge.style.color = 'var(--red,#dc2626)';
+    badge.textContent = 'SESSION EXPIRED';
+  } else if (state === 'CAPTCHA BLOCKED') {
+    badge.style.background = '#fef3c7'; badge.style.color = '#92400e';
+    badge.textContent = '⚠ CAPTCHA BLOCKED';
+  } else {
+    badge.style.background = '#f4f4f5'; badge.style.color = 'var(--text-muted)';
+    badge.textContent = state || 'NOT SET';
+  }
+  if (det) det.textContent = detail || '';
+}
+
+// ── Search ─────────────────────────────────────────────────────────────────────
+async function naukriSearch() {
+  const kwRaw = document.getElementById('nk-keywords').value.trim();
+  if (!kwRaw) { showToast('Enter at least one keyword', 'error'); return; }
+
+  const keywords = kwRaw.split(',').map(k => k.trim()).filter(Boolean);
+  const location = document.getElementById('nk-location').value.trim() || null;
+  const expMin   = parseFloat(document.getElementById('nk-exp-min').value) || null;
+  const expMax   = parseFloat(document.getElementById('nk-exp-max').value) || null;
+  const limit    = parseInt(document.getElementById('nk-limit').value) || 20;
+
+  const btn = document.getElementById('nk-search-btn');
+  btn.disabled = true; btn.textContent = 'Searching…';
+  document.getElementById('nk-results').innerHTML =
+    '<div class="text-muted text-sm" style="padding:12px 0">Searching Naukri Resdex…</div>';
+
+  try {
+    const r = await fetch('/api/v1/sourcing/naukri-resdex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keywords, location, experience_min: expMin, experience_max: expMax, limit, save_candidates: false }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      const msg = data.detail || 'Search failed';
+      if (r.status === 422 && msg.includes('cookie'))
+        setBadge('expired', 'Open Naukri in Chrome — extension will auto-push your session');
+      throw new Error(msg);
+    }
+    window._naukriResults = data.candidates || [];
+    window._naukriSid     = data.sid || 0;
+    renderResults(data);
+    document.getElementById('nk-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Auto-fetch all contacts immediately — no clicking needed
+    autoFetchAllContacts();
+  } catch (e) {
+    const msg = e.message || 'Search failed';
+    const isCaptcha = msg.toLowerCase().includes('captcha');
+    if (isCaptcha) setBadge('CAPTCHA BLOCKED', 'Open resdex.naukri.com in Chrome and do a manual search');
+    document.getElementById('nk-results').innerHTML =
+      `<div class="alert alert-error" style="white-space:pre-line">${esc(msg)}</div>`;
+    document.getElementById('nk-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(msg, 'error');
+  }
+
+  btn.disabled = false; btn.textContent = 'Search Naukri';
+}
+
+// ── Render results table ───────────────────────────────────────────────────────
+function renderResults(data) {
+  const cands = data.candidates || [];
+  if (!cands.length) {
+    document.getElementById('nk-results').innerHTML =
+      '<div class="text-muted text-sm" style="padding:8px 0">No candidates found. Try broader keywords or a different location.</div>';
+    return;
+  }
+
+  const rows = cands.map((c, i) => {
+    const skills    = (c.skills || []).slice(0, 4);
+    const skillHtml = skills.map(s =>
+      `<span style="background:var(--bg-surface);border-radius:4px;padding:1px 5px;margin:1px;display:inline-block;font-size:11px">${esc(s)}</span>`
+    ).join('');
+    const ctc    = c.expected_salary ? '&#8377;' + Math.round(c.expected_salary).toLocaleString('en-IN') + '/mo' : '—';
+    const notice = c.notice_period_days != null ? c.notice_period_days + ' days' : '—';
+    const hasKey = (c.source_ref || '').split(':')[2];
+
+    return `<tr id="nk-row-${i}">
+      <td style="width:32px;text-align:center"><input type="checkbox" class="nk-chk" data-idx="${i}" style="width:auto"></td>
+      <td>
+        <div style="font-weight:600">${esc(c.name || '—')}</div>
+        ${c.education ? `<div style="font-size:11px;color:var(--text-muted)">${esc(c.education)}</div>` : ''}
+        ${c.resume_url ? `<a href="${esc(c.resume_url)}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent)">View Resume</a>` : ''}
+      </td>
+      <td>
+        <div>${esc(c.current_role || '—')}</div>
+        <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_employer || '')}</div>
+      </td>
+      <td>${c.experience_years != null ? c.experience_years + ' yrs' : '—'}</td>
+      <td>${esc(c.location || '—')}</td>
+      <td style="max-width:150px">${skillHtml || '<span class="text-muted">—</span>'}</td>
+      <td>${ctc}</td>
+      <td>${notice}</td>
+      <td id="contact-cell-${i}" style="min-width:140px;white-space:nowrap">
+        ${hasKey
+          ? `<span style="color:var(--text-muted);font-size:11px" id="contact-loading-${i}">⏳ loading…</span>`
+          : '<span style="color:var(--text-muted);font-size:11px">—</span>'
+        }
+      </td>
+    </tr>`;
+  }).join('');
+
+  document.getElementById('nk-results').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <div style="font-size:13px;color:var(--text-muted)" id="nk-count-label">${cands.length} candidate${cands.length !== 1 ? 's' : ''} found — fetching contacts…</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-sm" onclick="nkSelectAll(true)">Select All</button>
+        <button class="btn btn-secondary btn-sm" onclick="nkSelectAll(false)">Deselect All</button>
+        <button class="btn btn-primary btn-sm" onclick="saveSelected()" id="nk-save-btn">Save Selected to Kairos</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tr>
+          <th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th>
+          <th>Location</th><th>Top Skills</th><th>Expected CTC</th><th>Notice</th><th>Phone / Email</th>
+        </tr>
+        ${rows}
+      </table>
+    </div>
+    <div id="nk-save-result" style="margin-top:12px"></div>`;
+}
+
+// ── Auto-fetch all contacts after search ──────────────────────────────────────
+async function autoFetchAllContacts() {
+  const cands = window._naukriResults || [];
+  let done = 0;
+  const total = cands.filter(c => (c.source_ref || '').split(':')[2]).length;
+
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    if (!(c.source_ref || '').split(':')[2]) continue;
+    await fetchContact(i, c.source_ref);
+    done++;
+    const lbl = document.getElementById('nk-count-label');
+    if (lbl) lbl.textContent = `${cands.length} candidates — contacts ${done}/${total}`;
+    await new Promise(r => setTimeout(r, 250));
+  }
+
+  const lbl = document.getElementById('nk-count-label');
+  if (lbl) lbl.textContent = `${cands.length} candidate${cands.length !== 1 ? 's' : ''} found`;
+}
+
+// ── Fetch contact for one row ─────────────────────────────────────────────────
+async function fetchContact(idx, sourceRef) {
+  const cell = document.getElementById(`contact-cell-${idx}`);
+  if (!cell) return;
+
+  try {
+    const r = await fetch('/api/v1/sourcing/naukri-resdex/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_ref: sourceRef, sid: window._naukriSid || 0 }),
+    });
+    const d = await r.json();
+
+    if (!r.ok || d.error) {
+      const msg = d.detail || d.error || 'Failed';
+      cell.innerHTML = `<span style="color:var(--text-muted);font-size:10px">⚠ ${esc(msg.slice(0, 35))}</span>`;
+      return;
+    }
+
+    const phone = d.phone || (d.phone_list || [])[0] || null;
+    const email = d.email || (d.email_list || [])[0] || null;
+
+    if (window._naukriResults && window._naukriResults[idx]) {
+      window._naukriResults[idx].phone = phone;
+      window._naukriResults[idx].email = email;
+    }
+
+    if (!phone && !email) {
+      cell.innerHTML = `<span style="color:var(--text-muted);font-size:11px">No contact</span>`;
+      return;
+    }
+
+    cell.innerHTML = [
+      phone ? `<div style="font-size:12px;font-weight:600">📞 <a href="tel:${esc(phone)}" style="color:var(--accent)">${esc(phone)}</a></div>` : '',
+      email ? `<div style="font-size:11px">✉ <a href="mailto:${esc(email)}" style="color:var(--accent)">${esc(email)}</a></div>` : '',
+    ].filter(Boolean).join('');
+  } catch (_) {
+    cell.innerHTML = `<span style="color:var(--red,#dc2626);font-size:11px">⚠ error</span>`;
+  }
+}
+
+function nkSelectAll(checked) {
+  document.querySelectorAll('.nk-chk').forEach(cb => cb.checked = checked);
+}
+
+// ── Save selected to Kairos ───────────────────────────────────────────────────
+async function saveSelected() {
+  const jobId   = document.getElementById('nk-job').value;
+  const checked = [...document.querySelectorAll('.nk-chk:checked')];
+  if (!checked.length) { showToast('Select at least one candidate', 'error'); return; }
+
+  const keywords = document.getElementById('nk-keywords').value.trim().split(',').map(k => k.trim()).filter(Boolean);
+  const location = document.getElementById('nk-location').value.trim() || null;
+  const expMin   = parseFloat(document.getElementById('nk-exp-min').value) || null;
+  const expMax   = parseFloat(document.getElementById('nk-exp-max').value) || null;
+  const limit    = parseInt(document.getElementById('nk-limit').value) || 20;
+
+  const btn = document.getElementById('nk-save-btn');
+  btn.disabled = true; btn.textContent = `Saving ${checked.length}…`;
+
+  try {
+    const body = { keywords, location, experience_min: expMin, experience_max: expMax, limit, save_candidates: true };
+    if (jobId) body.job_id = parseInt(jobId);
+
+    const r = await fetch('/api/v1/sourcing/naukri-resdex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Save failed');
+
+    document.getElementById('nk-save-result').innerHTML = `
+      <div style="padding:12px 14px;background:var(--bg-surface);border-radius:var(--radius-md);border-left:3px solid var(--accent)">
+        <strong>Saved ${d.saved || d.total} candidates to Kairos</strong>
+        ${d.shortlisted != null ? `<span class="text-muted"> &mdash; ${d.shortlisted} shortlisted</span>` : ''}
+        <div style="margin-top:6px">
+          <a href="/ui/candidates" class="btn btn-secondary btn-sm">View Candidates</a>
+          ${jobId ? `<a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-left:6px">View Shortlist</a>` : ''}
+        </div>
+      </div>`;
+    showToast(`Saved ${d.saved || d.total} candidates`, 'success');
+  } catch (e) {
+    showToast('Save failed: ' + e.message, 'error');
+  }
+
+  btn.disabled = false; btn.textContent = 'Save Selected to Kairos';
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+async function init() {
+  try {
+    const jobs = await api('/api/v1/jobs?limit=100');
+    const sel = document.getElementById('nk-job');
+    sel.innerHTML = '<option value="">No job — save without scoring</option>' +
+      jobs.filter(j => j.status === 'ACTIVE').map(j =>
+        `<option value="${j.id}">${esc(j.title)}${j.company ? ' (' + esc(j.company) + ')' : ''}</option>`
+      ).join('');
+  } catch (_) {
+    document.getElementById('nk-job').innerHTML = '<option value="">Could not load jobs</option>';
+  }
+
+  try {
+    const qr = await fetch('/api/v1/sourcing/naukri-resdex/quota');
+    const qd = await qr.json();
+    if (qr.ok) {
+      const rem = qd.view != null ? ` — ${qd.view} views left` : '';
+      setBadge('live', 'Auto-managed by extension' + rem);
+    } else {
+      setBadge('expired', 'Open Naukri in Chrome — extension will auto-push session');
+    }
+  } catch (_) {
+    setBadge('NOT SET', '');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+{% endblock %}

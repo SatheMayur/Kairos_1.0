@@ -1,5 +1,11 @@
-"""Sourcing API — trigger Apify-powered candidate search for a job."""
+"""Sourcing API — Apify-powered LinkedIn search + Naukri Resdex live search."""
+import asyncio
+import uuid as _uuid
+from collections import deque
+from pathlib import Path
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.api.deps import get_db
@@ -12,14 +18,505 @@ router = APIRouter(prefix="/sourcing", tags=["sourcing"])
 logger = get_logger(__name__)
 settings = get_settings()
 
+# ── Browser-proxied search queue ──────────────────────────────────────────────
+# When direct server→Naukri calls are CAPTCHA-blocked, we queue the search here.
+# The Chrome extension polls GET /pending-search, makes the fetch from Chrome
+# (which has a real browser TLS fingerprint), and POSTs results back.
+
+_pending_queue: deque = deque(maxlen=20)   # dicts: {id, keywords, location, ...}
+_search_results: dict = {}                 # id → list[dict] candidate tuples
+
+# Auto-load persisted cookies on module import (survives server restarts)
+_COOKIE_FILE = Path(__file__).parent.parent.parent / ".naukri_cookies.txt"
+if _COOKIE_FILE.exists() and not settings.naukri_resdex_cookies:
+    try:
+        _saved = _COOKIE_FILE.read_text(encoding="utf-8").strip()
+        if _saved and "UNPC=" in _saved:
+            settings.naukri_resdex_cookies = _saved
+            logger.info("Naukri cookies auto-loaded from .naukri_cookies.txt")
+    except Exception:
+        pass
+
+
+# ── Naukri Resdex live search ─────────────────────────────────────────────────
+# IMPORTANT: these specific routes must come BEFORE the generic /{job_id} route
+
+class NaukriSearchRequest(BaseModel):
+    keywords: list[str]
+    location: Optional[str] = None
+    experience_min: Optional[float] = None
+    experience_max: Optional[float] = None
+    limit: int = 40
+    cookies: Optional[str] = None          # paste fresh cookies; falls back to env var
+    job_id: Optional[int] = None           # if set, score + shortlist against this job
+    save_candidates: bool = False          # True → persist to DB; False → preview only
+
+
+@router.post("/naukri-resdex")
+async def search_naukri_resdex(
+    payload: NaukriSearchRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Live Naukri Resdex candidate search.
+
+    Cookies can be:
+    - Pasted in the request body (``cookies`` field) — takes precedence
+    - Set in the ``NAUKRI_RESDEX_COOKIES`` environment variable
+    - Updated via ``POST /sourcing/naukri-resdex/update-cookies``
+
+    If ``job_id`` is given and ``save_candidates=true``, candidates are scored
+    against that job and shortlisted.  Otherwise returns a preview list.
+    """
+    from app.adapters.naukri_resdex import NaukriResdexAdapter
+
+    cookies = (payload.cookies or "").strip() or settings.naukri_resdex_cookies
+    if not cookies:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "No Naukri Resdex cookies provided. "
+                "Paste the cookie string from Chrome DevTools → Network → "
+                "any resdex.naukri.com request → Request Headers → Cookie. "
+                "Or set NAUKRI_RESDEX_COOKIES in your .env file."
+            ),
+        )
+
+    adapter = NaukriResdexAdapter(cookies)
+    if not adapter.company_id:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Cookie string does not contain UNPC (company ID). "
+                "Make sure you copied the full cookie header from a resdex.naukri.com request."
+            ),
+        )
+
+    logger.info(
+        "Naukri Resdex search: keywords=%s location=%s exp=%s-%s limit=%d",
+        payload.keywords, payload.location,
+        payload.experience_min, payload.experience_max, payload.limit,
+    )
+
+    candidates = None
+    via_browser = False
+
+    try:
+        candidates = await adapter.search(
+            keywords=payload.keywords,
+            location=payload.location,
+            experience_min=payload.experience_min,
+            experience_max=payload.experience_max,
+            limit=payload.limit,
+        )
+    except RuntimeError as exc:
+        if "captcha" not in str(exc):
+            raise
+        # CAPTCHA blocked — fall back to browser extension relay
+        logger.info("Direct search CAPTCHA-blocked; routing through extension relay")
+        try:
+            result = await _queue_browser_search_and_wait(
+                keywords=payload.keywords,
+                location=payload.location,
+                experience_min=payload.experience_min,
+                experience_max=payload.experience_max,
+                limit=payload.limit,
+            )
+            if result.get("error"):
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Extension search failed: {result['error']}",
+                )
+            # Convert raw tuples → RawCandidate via adapter
+            candidates = [adapter._to_raw(t) for t in (result.get("tuples") or [])]
+            via_browser = True
+            logger.info("Extension relay returned %d candidates", len(candidates))
+        except TimeoutError as te:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "⚠️ Naukri CAPTCHA detected. Extension relay timed out — "
+                    "make sure the Kairos Chrome extension is active and "
+                    "resdex.naukri.com is open in a tab."
+                ),
+            )
+
+    if not candidates:
+        return {
+            "total": 0,
+            "saved": 0,
+            "candidates": [],
+            "message": "No candidates found. Try broader keywords or a different location.",
+        }
+
+    if not payload.save_candidates:
+        return {
+            "total": len(candidates),
+            "saved": 0,
+            "preview": True,
+            "via_browser": via_browser,
+            "sid": getattr(adapter, "_last_sid", 0),
+            "candidates": [
+                {
+                    "name": c.name,
+                    "current_role": c.current_role,
+                    "current_employer": c.current_employer,
+                    "experience_years": c.experience_years,
+                    "location": c.location,
+                    "skills": c.skills[:10],
+                    "expected_salary": c.expected_salary,
+                    "notice_period_days": c.notice_period_days,
+                    "education": c.education,
+                    "source_ref": c.source_ref,
+                    "resume_url": c.resume_url,
+                }
+                for c in candidates
+            ],
+        }
+
+    from app.services.sourcing import ingest_raw_candidates
+    job = await db.get(Job, payload.job_id) if payload.job_id else None
+
+    entries = await ingest_raw_candidates(candidates, job=job, db=db)
+    await db.commit()
+
+    shortlisted = [e for e in entries if e.status.value == "SHORTLISTED"]
+    review = [e for e in entries if e.status.value == "PENDING"]
+    rejected = [e for e in entries if e.status.value == "REJECTED"]
+
+    return {
+        "total": len(candidates),
+        "saved": len(entries),
+        "shortlisted": len(shortlisted),
+        "manual_review": len(review),
+        "rejected": len(rejected),
+        "message": (
+            f"Saved {len(entries)} Naukri candidates. "
+            f"{len(shortlisted)} shortlisted, {len(review)} pending review."
+        ),
+    }
+
+
+# ── Browser-proxy queue endpoints (used by Chrome extension) ─────────────────
+
+@router.get("/naukri-resdex/pending-search")
+async def get_pending_search():
+    """Extension polls this every 2s. Returns the next pending search or null."""
+    if not _pending_queue:
+        return {"pending": None}
+    return {"pending": _pending_queue[0]}
+
+
+class BrowserSearchResult(BaseModel):
+    search_id: str
+    tuples: list[dict] = []   # raw Naukri tuples from advSearch response
+    total: int = 0
+    error: Optional[str] = None
+
+
+@router.post("/naukri-resdex/search-done")
+async def search_done(payload: BrowserSearchResult):
+    """Extension calls this after it executes the search from the browser."""
+    # Remove from queue
+    if _pending_queue and _pending_queue[0].get("id") == payload.search_id:
+        _pending_queue.popleft()
+    _search_results[payload.search_id] = {
+        "tuples": payload.tuples,
+        "total": payload.total,
+        "error": payload.error,
+    }
+    logger.info(
+        "Browser search relay done: id=%s tuples=%d total=%d error=%s",
+        payload.search_id, len(payload.tuples), payload.total, payload.error,
+    )
+    return {"ok": True}
+
+
+@router.get("/naukri-resdex/search-result/{search_id}")
+async def get_search_result(search_id: str):
+    """UI polls this after queuing a browser search."""
+    if search_id not in _search_results:
+        return {"status": "pending"}
+    return {"status": "done", "result": _search_results.pop(search_id)}
+
+
+async def _queue_browser_search_and_wait(
+    keywords: list[str],
+    location,
+    experience_min,
+    experience_max,
+    limit: int,
+    timeout: float = 30.0,
+) -> list[dict]:
+    """Queue a search for the extension, wait up to `timeout` seconds for result."""
+    sid = _uuid.uuid4().hex[:12]
+    _pending_queue.append({
+        "id": sid,
+        "keywords": keywords,
+        "location": location,
+        "experience_min": experience_min,
+        "experience_max": experience_max,
+        "limit": limit,
+    })
+    logger.info("Queued browser-proxy search id=%s kw=%s", sid, keywords)
+
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(1.0)
+        if sid in _search_results:
+            return _search_results.pop(sid)
+
+    # Timed out — remove from queue
+    try:
+        _pending_queue.remove(next(x for x in _pending_queue if x.get("id") == sid))
+    except (StopIteration, ValueError):
+        pass
+    raise TimeoutError(f"Browser search {sid} timed out after {timeout}s — is the extension active on a Naukri tab?")
+
+
+class CookieUpdateRequest(BaseModel):
+    cookies: str
+
+
+@router.post("/naukri-resdex/update-cookies")
+async def update_naukri_cookies(payload: CookieUpdateRequest):
+    """Update Naukri Resdex cookies in memory and persist to .naukri_cookies.txt."""
+    from app.adapters.registry import reset_registry
+    from app.adapters.naukri_resdex import _extract_account
+
+    cookies = payload.cookies.strip()
+    if not cookies:
+        raise HTTPException(status_code=422, detail="Cookie string is empty")
+
+    company_id, user_id, email = _extract_account(cookies)
+    if not company_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Cookie string missing UNPC — copy the full Cookie header from a resdex.naukri.com request.",
+        )
+
+    settings.naukri_resdex_cookies = cookies
+    reset_registry()
+
+    # Persist to file so server restarts don't lose the session
+    try:
+        _COOKIE_FILE.write_text(cookies, encoding="utf-8")
+    except Exception as e:
+        logger.warning("Could not persist cookies to file: %s", e)
+
+    logger.info(
+        "Naukri Resdex cookies updated: company_id=%d user=%s email=%s",
+        company_id, user_id, email,
+    )
+    return {
+        "status": "updated",
+        "company_id": company_id,
+        "user_id": user_id,
+        "email": email,
+        "cookie_preview": cookies[:60] + "…",
+    }
+
+
+class ContactRequest(BaseModel):
+    source_ref: str         # full source_ref: "naukri:{uniqueId}:{key}"
+    sid: Optional[int] = None      # search session ID (improves API accuracy)
+    cookies: Optional[str] = None
+
+
+@router.post("/naukri-resdex/contact")
+async def naukri_get_contact(payload: ContactRequest):
+    """Fetch phone + email for one Naukri candidate. Costs 1 view from quota."""
+    from app.adapters.naukri_resdex import NaukriResdexAdapter
+
+    cookies = (payload.cookies or "").strip() or settings.naukri_resdex_cookies
+    if not cookies:
+        raise HTTPException(status_code=422, detail="No cookies — update session first")
+
+    adapter = NaukriResdexAdapter(cookies)
+    if not adapter.company_id:
+        raise HTTPException(status_code=422, detail="Cookie missing UNPC — session may be expired")
+
+    # source_ref format: "naukri:{uniqueId}:{candidate_key}"
+    ref = payload.source_ref.strip()
+    parts = ref.split(":")
+    if len(parts) < 3 or not parts[2]:
+        raise HTTPException(
+            status_code=422,
+            detail="source_ref must be 'naukri:{uniqueId}:{key}' — re-run the search to get updated keys",
+        )
+    candidate_key = parts[2]
+    sid = payload.sid or 0
+
+    logger.info("Naukri get_contact: key=%s... sid=%s", candidate_key[:16], sid)
+    result = await adapter.get_contact(candidate_key, sid=sid)
+
+    if "error" in result:
+        err = result["error"]
+        if err == "session_expired":
+            raise HTTPException(status_code=401, detail=result["detail"])
+        if err == "quota_exhausted":
+            raise HTTPException(status_code=402, detail=result["detail"])
+        return result
+
+    return result
+
+
+class CapturedCall(BaseModel):
+    url: str
+    method: str
+    postData: Optional[str] = None
+    status: Optional[int] = None
+    responseBody: Optional[str] = None
+    timestamp: Optional[str] = None
+    source: Optional[str] = None       # "cdp", "fetch", "xhr", "webRequest"
+    durationMs: Optional[int] = None
+
+_captured_calls: list[dict] = []   # in-memory ring buffer, last 500 calls
+
+@router.post("/naukri-resdex/captured-call")
+async def receive_captured_call(payload: CapturedCall):
+    """Receive a captured API call from the Chrome extension (CDP / fetch hook / XHR hook)."""
+    import json as _json
+    call = payload.model_dump()
+    _captured_calls.append(call)
+    if len(_captured_calls) > 500:
+        _captured_calls.pop(0)
+
+    url_lower = payload.url.lower()
+    is_contact = any(k in url_lower for k in ("contact", "phone", "email", "viewprofile"))
+    if is_contact or "resdex" in payload.url:
+        try:
+            body_preview = _json.loads(payload.responseBody or "")
+        except Exception:
+            body_preview = (payload.responseBody or "")[:300]
+        level = logger.warning if is_contact else logger.info
+        level(
+            "%s CDP [%s] %d %s | body: %s",
+            "*** CONTACT ***" if is_contact else "captured",
+            payload.method, payload.status or 0,
+            payload.url[:120], str(body_preview)[:300],
+        )
+    return {"stored": True, "total": len(_captured_calls)}
+
+
+@router.get("/naukri-resdex/captured-calls")
+async def list_captured_calls(fmt: Optional[str] = None):
+    """Return captured API calls — ?fmt=html for a readable browser view."""
+    from fastapi.responses import HTMLResponse
+
+    if fmt != "html":
+        return {"calls": _captured_calls, "total": len(_captured_calls)}
+
+    # ── HTML viewer ───────────────────────────────────────────────────────────
+    rows = []
+    for c in reversed(_captured_calls[-200:]):
+        url = c.get("url", "")
+        method = c.get("method", "?")
+        status = c.get("status") or "—"
+        ts = (c.get("timestamp") or "")[:19]
+        src = c.get("source") or "?"
+        postData = (c.get("postData") or "")[:500]
+        respBody = (c.get("responseBody") or "")[:800]
+        is_contact = any(k in url.lower() for k in ("contact","phone","email","viewprofile"))
+        row_style = "background:#fff7ed" if is_contact else ""
+        rows.append(f"""
+<tr style="{row_style}">
+  <td><span class="badge {method}">{method}</span></td>
+  <td style="word-break:break-all;font-size:11px"><a href="{url}" target="_blank">{url}</a></td>
+  <td>{status}</td>
+  <td>{src}</td>
+  <td>{ts}</td>
+</tr>
+{"<tr style='background:#fff3cd'><td colspan=5><details><summary>📞 CONTACT CALL — click to expand</summary>"
+  + f"<b>POST body:</b><pre>{postData}</pre><b>Response:</b><pre>{respBody}</pre></details></td></tr>"
+  if is_contact else ""}
+""")
+
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>Kairos — Captured Naukri Calls ({len(_captured_calls)})</title>
+<style>
+  body{{font-family:-apple-system,sans-serif;font-size:12px;margin:0;background:#f9f9f9}}
+  h2{{padding:14px 20px;background:#16a34a;color:#fff;margin:0;font-size:15px}}
+  .sub{{background:#e8f5e9;padding:8px 20px;font-size:11px;color:#155724;border-bottom:1px solid #c3e6cb}}
+  table{{width:100%;border-collapse:collapse;font-size:11px}}
+  th{{background:#f0f0f0;padding:6px 8px;text-align:left;border-bottom:2px solid #ddd;position:sticky;top:0}}
+  td{{padding:5px 8px;border-bottom:1px solid #eee;vertical-align:top;max-width:420px}}
+  tr:hover{{background:#f5f5f5}}
+  .badge{{padding:2px 6px;border-radius:3px;font-weight:700;font-size:10px}}
+  .GET{{background:#dbeafe;color:#1d4ed8}}
+  .POST{{background:#fce7f3;color:#be185d}}
+  pre{{background:#f4f4f4;padding:6px;border-radius:4px;white-space:pre-wrap;word-break:break-all;margin:4px 0;font-size:10px}}
+  .meta{{padding:8px 20px;color:#666;font-size:11px}}
+  #filter{{padding:6px 20px;background:#fff;border-bottom:1px solid #e0e0e0}}
+  #filter input{{padding:5px 10px;border:1px solid #ccc;border-radius:4px;width:300px}}
+</style>
+<script>
+function filterRows(){{
+  const q=(document.getElementById('q').value||'').toLowerCase();
+  document.querySelectorAll('tbody tr').forEach(r=>{{
+    r.style.display=r.textContent.toLowerCase().includes(q)?'':'none';
+  }});
+}}
+</script>
+</head><body>
+<h2>🔍 Kairos Naukri Spy — Captured Calls</h2>
+<div class="sub">Total: {len(_captured_calls)} calls captured &nbsp;|&nbsp;
+  Orange rows = contact/phone/email endpoints &nbsp;|&nbsp;
+  <a href="?fmt=html" style="color:#155724">↺ Refresh</a> &nbsp;|&nbsp;
+  <a href="?" style="color:#155724">JSON</a>
+</div>
+<div id="filter"><input id="q" oninput="filterRows()" placeholder="Filter by URL, method, status…"></div>
+<div style="overflow:auto;height:calc(100vh - 110px)">
+<table>
+<thead><tr><th>Method</th><th>URL</th><th>Status</th><th>Source</th><th>Time</th></tr></thead>
+<tbody>{"".join(rows) if rows else "<tr><td colspan=5 style='padding:20px;color:#888;text-align:center'>No calls captured yet. Open Naukri Resdex and interact with it.</td></tr>"}</tbody>
+</table></div></body></html>"""
+    return HTMLResponse(html)
+
+
+@router.get("/naukri-resdex/session")
+async def naukri_session_debug():
+    """Debug: show what session the server currently has (company_id, cookie presence)."""
+    from app.adapters.naukri_resdex import NaukriResdexAdapter, _extract_account
+    cookies = settings.naukri_resdex_cookies or ""
+    company_id, user_id, email = _extract_account(cookies)
+    return {
+        "has_cookies": bool(cookies),
+        "has_unpc": "UNPC=" in cookies,
+        "company_id": company_id,
+        "user_id": user_id,
+        "email": email,
+        "cookie_len": len(cookies),
+        "cookie_preview": cookies[:80] if cookies else "",
+    }
+
+
+@router.get("/naukri-resdex/quota")
+async def naukri_resdex_quota():
+    """Check remaining view/email quota for the active Naukri Resdex session."""
+    from app.adapters.naukri_resdex import NaukriResdexAdapter
+
+    cookies = settings.naukri_resdex_cookies
+    if not cookies:
+        raise HTTPException(
+            status_code=422,
+            detail="NAUKRI_RESDEX_COOKIES not configured. Update cookies first.",
+        )
+    adapter = NaukriResdexAdapter(cookies)
+    quota = await adapter.get_quota()
+    if not quota:
+        raise HTTPException(
+            status_code=401,
+            detail="Naukri session may be expired. Please update cookies.",
+        )
+    return quota
+
+
+# ── Apify / generic job sourcing ──────────────────────────────────────────────
+# MUST be last — /{job_id} catches everything above if declared first
 
 @router.post("/{job_id}")
 async def run_sourcing(job_id: int, db: AsyncSession = Depends(get_db)):
-    """Trigger Apify sourcing for a job — searches LinkedIn + Naukri, scores and stores candidates.
-
-    Requires APIFY_API_TOKEN + USE_MOCK_ADAPTERS=false in env vars.
-    Returns a summary of candidates found and shortlist decisions.
-    """
+    """Trigger Apify sourcing for a job — searches LinkedIn + Naukri, scores and stores candidates."""
     if not settings.apify_api_token:
         raise HTTPException(
             status_code=503,
@@ -38,7 +535,6 @@ async def run_sourcing(job_id: int, db: AsyncSession = Depends(get_db)):
 
     logger.info("Starting Apify sourcing for job %d (%s)", job_id, job.title)
 
-    # Reset registry so it picks up the Apify token (in case it was cached as mock)
     from app.adapters.registry import reset_registry
     reset_registry()
 

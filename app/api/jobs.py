@@ -674,6 +674,13 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
     apna_n            = src_diag.get("apna_found", 0)
     naukri_n          = src_diag.get("naukri_found", 0)
     naukri_contacts_n = src_diag.get("naukri_contacts_fetched", 0)
+    naukri_err        = src_diag.get("naukri_error")
+
+    captcha_note = (
+        " ⚠️ Naukri blocked: CAPTCHA required — open resdex.naukri.com in browser, "
+        "do a manual search, then refresh cookies via Naukri Launcher."
+        if naukri_err == "captcha_required" else ""
+    )
 
     if entries and approached > 0:
         message = (
@@ -681,6 +688,7 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
             + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
             + f") and approached {approached} via {channel_used}."
             + (f" {skipped_total} skipped (no phone)." if skipped_total else "")
+            + captcha_note
         )
     elif entries:
         message = (
@@ -688,14 +696,23 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
             + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
             + f") but none could be approached — {no_phone} no phone after unlock, "
             + f"{unreachable} no contact info at all."
+            + captcha_note
         )
     else:
         has_naukri = "UNPC=" in (getattr(__import__("app.config", fromlist=["get_settings"]).get_settings(), "naukri_resdex_cookies", "") or "")
-        message = (
-            f"No candidates found. Apna: {apna_n}, Naukri: {naukri_n}. "
-            + ("Naukri cookies not loaded — open Naukri in Chrome with the extension. " if not has_naukri else "")
-            + "Try broadening the job skills."
-        )
+        if naukri_err == "captcha_required":
+            message = (
+                f"Apna: {apna_n} found. "
+                "⚠️ Naukri CAPTCHA required — Naukri blocked automated requests. "
+                "Open https://resdex.naukri.com in browser, do a manual search to pass the CAPTCHA, "
+                "then refresh cookies via Naukri Launcher extension."
+            )
+        else:
+            message = (
+                f"No candidates found. Apna: {apna_n}, Naukri: {naukri_n}. "
+                + ("Naukri cookies not loaded — open Naukri in Chrome with the extension. " if not has_naukri else "")
+                + "Try broadening the job skills."
+            )
 
     return {
         "sourced": len(entries),
@@ -708,6 +725,7 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         "apna_found": apna_n,
         "naukri_found": naukri_n,
         "naukri_contacts_fetched": naukri_contacts_n,
+        "naukri_error": naukri_err,
         "source_diagnostic": src_diag,
         "approach_diagnostic": approach_result,
     }
