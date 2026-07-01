@@ -70,21 +70,28 @@ async def contact_job_entries(
     channel: OutreachChannel | None = None,
     statuses: tuple[ShortlistStatus, ...] = _DEFAULT_BULK_STATUSES,
     require_active_job: bool = True,
+    require_phone: bool = False,
     limit: int = 0,
 ) -> dict:
     """Send initial contact to every reachable, not-yet-contacted eligible entry for
     ONE job. Flips them to CONTACTED on a real send. Idempotent: an entry already
     CONTACTED or further along is skipped, so re-running never double-messages.
 
-    Guardrails (added 2026-06-20 audit fix):
+    Guardrails:
       • ``require_active_job`` — a PAUSED/CLOSED/DRAFT job is skipped, so we never
         message candidates about a role that's on hold.
       • ``statuses`` — which pipeline stages are eligible. Defaults to SHORTLISTED
         only (human-approved); callers must opt in to include PENDING.
+      • ``require_phone`` — when True (used by auto-sourcing), candidates with no
+        valid phone/whatsapp are skipped even if they have an email. Ensures we
+        never send email-only approaches to portal-sourced candidates whose unlock
+        call failed.
     """
+    from app.utils.phone import normalize_indian_mobile
+
     if require_active_job and job.status != JobStatus.ACTIVE:
         return {"sent": 0, "contacted": 0, "skipped_unreachable": 0, "platform": 0,
-                "skipped_inactive_job": True,
+                "skipped_no_phone": 0, "skipped_inactive_job": True,
                 "channel": (channel.value if channel else None)}
 
     if channel is None:
@@ -94,6 +101,7 @@ async def contact_job_entries(
     eligible: list[tuple[ShortlistEntry, Candidate]] = []
     cand_by_id: dict[int, Candidate] = {}
     skipped_unreachable = 0
+    skipped_no_phone = 0
     for entry in entries:
         if entry.status not in statuses:
             continue
@@ -101,10 +109,22 @@ async def contact_job_entries(
         if not c:
             continue
         cand_by_id[c.id] = c
+        has_phone = bool(normalize_indian_mobile(c.phone) or normalize_indian_mobile(c.whatsapp))
+        if require_phone and not has_phone:
+            skipped_no_phone += 1
+            logger.info(
+                "Skipping no-phone candidate %d (%s) for job %d — phone=%r whatsapp=%r source_ref=%r",
+                c.id, c.name, job.id, c.phone, c.whatsapp, c.source_ref,
+            )
+            continue
         if is_reachable(c):
             eligible.append((entry, c))
         else:
             skipped_unreachable += 1
+            logger.info(
+                "Skipping unreachable candidate %d (%s) for job %d — phone=%r email=%r source_ref=%r",
+                c.id, c.name, job.id, c.phone or c.whatsapp, c.email, c.source_ref,
+            )
 
     # Optional cap so a single serverless request never tries to do too many
     # (keeps each call comfortably inside the function time limit).
@@ -114,6 +134,7 @@ async def contact_job_entries(
 
     if not eligible:
         return {"sent": 0, "contacted": 0, "skipped_unreachable": skipped_unreachable,
+                "skipped_no_phone": skipped_no_phone,
                 "platform": 0, "remaining": max(0, remaining), "channel": channel.value}
 
     # delay_seconds=0: sends only ENQUEUE to the WhatsApp bridge / email queue,
@@ -125,8 +146,6 @@ async def contact_job_entries(
         channel=channel,
         outreach_type=OutreachType.INITIAL_CONTACT,
         db=db,
-        delay_seconds=0,
-        max_per_minute=600,
     )
     log_by_cand = {lg.candidate_id: lg for lg in logs}
 
@@ -142,6 +161,7 @@ async def contact_job_entries(
     platform = sum(1 for lg in logs if lg.channel.value == "PLATFORM_MESSAGE")
     return {"sent": sent, "contacted": contacted,
             "skipped_unreachable": skipped_unreachable,
+            "skipped_no_phone": skipped_no_phone,
             "platform": platform, "remaining": max(0, remaining),
             "channel": channel.value}
 
@@ -155,9 +175,18 @@ async def auto_outreach_after_sourcing(
     if not settings.auto_outreach_enabled:
         return {"skipped": True, "reason": "auto_outreach_disabled"}
     try:
-        return await contact_job_entries(db, job, entries)
+        result = await contact_job_entries(db, job, entries)
+        logger.info(
+            "auto_outreach_after_sourcing job=%d sent=%d contacted=%d skipped_unreachable=%d channel=%s",
+            job.id, result.get("sent", 0), result.get("contacted", 0),
+            result.get("skipped_unreachable", 0), result.get("channel", "?"),
+        )
+        return result
     except Exception as exc:  # outreach must never break the sourcing run
-        logger.warning("auto_outreach_after_sourcing failed for job %d: %s", job.id, exc)
+        logger.error(
+            "auto_outreach_after_sourcing FAILED for job %d (%s): %s",
+            job.id, job.title, exc,
+        )
         return {"error": str(exc)[:200]}
 
 

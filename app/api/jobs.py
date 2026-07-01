@@ -581,13 +581,15 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
                 db, job, entries,
                 channel=channel,
                 require_active_job=False,  # recruiter triggered manually
+                require_phone=True,        # never message without a phone number
             )
             logger.info(
-                "Approach result for job %d: sent=%d contacted=%d skipped_unreachable=%d channel=%s",
+                "Approach result for job %d: sent=%d contacted=%d skipped_unreachable=%d skipped_no_phone=%d channel=%s",
                 job_id,
                 approach_result.get("sent", 0),
                 approach_result.get("contacted", 0),
                 approach_result.get("skipped_unreachable", 0),
+                approach_result.get("skipped_no_phone", 0),
                 approach_result.get("channel", "?"),
             )
         except Exception as exc:
@@ -597,20 +599,22 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
     await db.commit()
 
     # ── Build user-facing message ───────────────────────────────────────────────
-    approached = approach_result.get("contacted", 0)
-    unreachable = approach_result.get("skipped_unreachable", 0)
-    channel_used = approach_result.get("channel", "?")
+    approached    = approach_result.get("contacted", 0)
+    unreachable   = approach_result.get("skipped_unreachable", 0)
+    no_phone      = approach_result.get("skipped_no_phone", 0)
+    channel_used  = approach_result.get("channel", "?")
+    skipped_total = unreachable + no_phone
 
     if entries and approached > 0:
         message = (
-            f"Found {len(entries)} candidates from Apna and approached {approached} via {channel_used}. "
-            + (f"{unreachable} skipped (no phone/email)." if unreachable else "")
+            f"Found {len(entries)} candidates from Apna and approached {approached} via {channel_used}."
+            + (f" {skipped_total} skipped (no phone)." if skipped_total else "")
         )
     elif entries and approached == 0:
         message = (
-            f"Found {len(entries)} candidates but none could be approached "
-            f"({unreachable} have no phone/email). "
-            "Add contact info or unlock their Apna profile to reach them."
+            f"Found {len(entries)} candidates but none could be approached — "
+            f"{no_phone} had no phone after unlock, {unreachable} had no contact info. "
+            "Check Apna unlock credits or wait for contacts to be available."
         )
     else:
         message = (
@@ -652,7 +656,9 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         try:
             channel, _ = await decide_primary_channel(db)
             approach_result = await contact_job_entries(
-                db, job, entries, channel=channel, require_active_job=False,
+                db, job, entries, channel=channel,
+                require_active_job=False,
+                require_phone=True,         # never message without a phone number
             )
         except Exception as exc:
             logger.error("Mixed source approach failed for job %d: %s", job_id, exc)
@@ -662,6 +668,8 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
 
     approached        = approach_result.get("contacted", 0)
     unreachable       = approach_result.get("skipped_unreachable", 0)
+    no_phone          = approach_result.get("skipped_no_phone", 0)
+    skipped_total     = unreachable + no_phone
     channel_used      = approach_result.get("channel", "?")
     apna_n            = src_diag.get("apna_found", 0)
     naukri_n          = src_diag.get("naukri_found", 0)
@@ -672,13 +680,14 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
             f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
             + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
             + f") and approached {approached} via {channel_used}."
-            + (f" {unreachable} skipped (no contact)." if unreachable else "")
+            + (f" {skipped_total} skipped (no phone)." if skipped_total else "")
         )
     elif entries:
         message = (
             f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
             + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
-            + ") but none could be approached — missing phone/email."
+            + f") but none could be approached — {no_phone} no phone after unlock, "
+            + f"{unreachable} no contact info at all."
         )
     else:
         has_naukri = "UNPC=" in (getattr(__import__("app.config", fromlist=["get_settings"]).get_settings(), "naukri_resdex_cookies", "") or "")
@@ -692,6 +701,7 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         "sourced": len(entries),
         "approached": approached,
         "skipped_unreachable": unreachable,
+        "skipped_no_phone": no_phone,
         "channel": channel_used,
         "job_id": job_id,
         "message": message,
