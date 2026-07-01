@@ -693,11 +693,19 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
             + captcha_note
         )
     elif entries:
+        already_contacted = len(entries) - skipped_total
+        if already_contacted > 0 and skipped_total == 0:
+            reason = f"all {len(entries)} already contacted previously (no duplicate messages sent)"
+        elif no_phone > 0:
+            reason = f"{no_phone} had no phone/email after contact unlock"
+        elif unreachable > 0:
+            reason = f"{unreachable} had no reachable contact info"
+        else:
+            reason = "all already contacted previously — no duplicate messages sent"
         message = (
             f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
             + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
-            + f") but none could be approached — {no_phone} no phone after unlock, "
-            + f"{unreachable} no contact info at all."
+            + f") — {reason}."
             + captcha_note
         )
     else:
