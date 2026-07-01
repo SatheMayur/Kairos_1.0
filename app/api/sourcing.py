@@ -127,9 +127,18 @@ async def search_naukri_resdex(
                     detail=f"Extension search failed: {result['error']}",
                 )
             # Convert raw tuples → RawCandidate via adapter
-            candidates = [adapter._to_raw(t) for t in (result.get("tuples") or [])]
+            raw_tuples = result.get("tuples") or []
+            candidates = [adapter._to_raw(t) for t in raw_tuples]
+            # Extension pre-fetches contacts — apply _phone/_email if present
+            for cand, t in zip(candidates, raw_tuples):
+                if t.get("_phone"):
+                    cand.phone    = t["_phone"]
+                    cand.whatsapp = t["_phone"]
+                if t.get("_email"):
+                    cand.email = t["_email"]
             via_browser = True
-            logger.info("Extension relay returned %d candidates", len(candidates))
+            logger.info("Extension relay returned %d candidates (%d with phone)",
+                        len(candidates), sum(1 for c in candidates if c.phone))
         except TimeoutError as te:
             raise HTTPException(
                 status_code=503,

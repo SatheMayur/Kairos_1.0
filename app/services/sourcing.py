@@ -529,7 +529,19 @@ async def source_candidates_mixed_portals(
                 timeout=25.0,
             )
             tuples = result.get("tuples") or []
-            return [naukri_adapter._to_raw(t) for t in tuples]
+            raw_list = [naukri_adapter._to_raw(t) for t in tuples]
+            # Extension pre-fetches contacts from Chrome (_phone/_email added to tuples)
+            for raw, t in zip(raw_list, tuples):
+                if t.get("_phone"):
+                    raw.phone    = t["_phone"]
+                    raw.whatsapp = t["_phone"]
+                if t.get("_email"):
+                    raw.email = t["_email"]
+            logger.info(
+                "Mixed sourcing relay: %d candidates, %d with phone from extension",
+                len(raw_list), sum(1 for r in raw_list if r.phone),
+            )
+            return raw_list
 
     apna_result, naukri_result = await asyncio.gather(
         _source_from_apna_with_keywords(job, primary, city_only, db),

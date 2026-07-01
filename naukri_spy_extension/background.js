@@ -430,7 +430,46 @@ async function executeBrowserSearch(job) {
     } else {
       tuples = data.tuples || [];
       total  = data.totalResumes || tuples.length;
+      const sid = data.sid || 0;
       console.log("[KairosSpy] Browser search returned", tuples.length, "/", total, "for", kwStr);
+
+      // Fetch phone+email for each candidate using Chrome's live session
+      // (Python can't do this — Naukri rejects non-browser requests with INVALID_DEVICE)
+      const contactUrl = `https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-services/v0/companies/${companyId}/recruiters/${userId}/jsprofile/contactdetails`;
+      let fetched = 0;
+      for (let i = 0; i < tuples.length; i++) {
+        const key = tuples[i].key;
+        if (!key) continue;
+        try {
+          const cr = await fetch(contactUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "accept": "application/json",
+              "appid": "109",
+              "clientid": "d3skt0p",
+              "systemid": "employer",
+              "origin": "https://resdex.naukri.com",
+              "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
+              "x-transaction-id": "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8),
+            },
+            credentials: "include",
+            body: JSON.stringify({ key, hfFlowName: "search", hiringForId: "", source: "srp", paramString: "", fetchAppInstalledDetails: true, sid }),
+          });
+          if (cr.ok) {
+            const cd = await cr.json();
+            const parsedPhones = (cd.parsedPhoneNos || []).filter(p => p.validIndianPhoneNumber).map(p => p.number);
+            const phone = parsedPhones[0] || cd.phoneNo || cd.mobileNo || "";
+            const email = cd.email || "";
+            if (phone) { tuples[i]._phone = phone; fetched++; }
+            if (email) tuples[i]._email = email;
+          }
+        } catch (ce) {
+          console.warn("[KairosSpy] Contact fetch failed for", key, ce);
+        }
+        if (i < tuples.length - 1) await new Promise(r => setTimeout(r, 600));
+      }
+      console.log("[KairosSpy] Contacts fetched:", fetched, "/", tuples.length);
     }
   } catch (e) {
     error = e.message;
