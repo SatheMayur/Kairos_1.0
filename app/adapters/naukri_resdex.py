@@ -18,7 +18,7 @@ import logging
 import uuid
 from typing import Optional
 
-import httpx
+from curl_cffi.requests import AsyncSession as CurlSession
 
 from app.adapters.base import BasePortalAdapter, RawCandidate
 from app.models.candidate import CandidateSource
@@ -117,9 +117,9 @@ class NaukriResdexAdapter(BasePortalAdapter):
 
     async def _location_id(self, location: str) -> Optional[int]:
         """Resolve city name → Naukri globalID (e.g. 'Surat' → 64)."""
-        async with httpx.AsyncClient(timeout=10) as client:
-            try:
-                r = await client.post(
+        try:
+            async with CurlSession(impersonate="chrome120", timeout=10) as s:
+                r = await s.post(
                     _ENTITY_URL,
                     headers=self._headers({"content-type": "application/json"}),
                     cookies=self._cookie_dict,
@@ -128,8 +128,8 @@ class NaukriResdexAdapter(BasePortalAdapter):
                 entities = r.json().get("locationEntities", [])
                 if entities:
                     return int(entities[0]["globalID"])
-            except Exception as exc:
-                logger.warning("Naukri location lookup failed for '%s': %s", location, exc)
+        except Exception as exc:
+            logger.warning("Naukri location lookup failed for '%s': %s", location, exc)
         return None
 
     # ── Public API ───────────────────────────────────────────────────────────
@@ -137,31 +137,24 @@ class NaukriResdexAdapter(BasePortalAdapter):
     async def health_check(self) -> bool:
         if not self._cookies or not self.company_id:
             return False
-        async with httpx.AsyncClient(timeout=8) as client:
-            try:
-                r = await client.get(
-                    _QUOTA_URL,
-                    headers=self._headers(),
-                    cookies=self._cookie_dict,
-                )
+        try:
+            async with CurlSession(impersonate="chrome120", timeout=8) as s:
+                r = await s.get(_QUOTA_URL, headers=self._headers(), cookies=self._cookie_dict)
                 return r.status_code == 200
-            except Exception:
-                return False
+        except Exception:
+            return False
 
     async def get_quota(self) -> dict:
         """Return remaining view/email quota for the account."""
-        async with httpx.AsyncClient(timeout=8) as client:
-            try:
-                r = await client.get(
-                    _QUOTA_URL,
-                    headers=self._headers(),
-                    cookies=self._cookie_dict,
-                )
-                r.raise_for_status()
+        try:
+            async with CurlSession(impersonate="chrome120", timeout=8) as s:
+                r = await s.get(_QUOTA_URL, headers=self._headers(), cookies=self._cookie_dict)
+                if r.status_code >= 400:
+                    return {}
                 return r.json()
-            except Exception as exc:
-                logger.warning("Naukri quota check failed: %s", exc)
-                return {}
+        except Exception as exc:
+            logger.warning("Naukri quota check failed: %s", exc)
+            return {}
 
     async def search(
         self,
@@ -291,39 +284,31 @@ class NaukriResdexAdapter(BasePortalAdapter):
             },
         }
 
-        async with httpx.AsyncClient(timeout=30) as client:
-            try:
-                r = await client.post(
+        try:
+            async with CurlSession(impersonate="chrome120", timeout=30) as s:
+                r = await s.post(
                     _SEARCH_URL,
                     headers=self._headers({"content-type": "application/json"}),
                     cookies=self._cookie_dict,
                     json=body,
                 )
-                r.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                status = exc.response.status_code
-                if status in (401, 403):
-                    # Distinguish captcha-blocked from plain session expiry
-                    try:
-                        err_body = exc.response.json()
-                        msg = err_body.get("message", "")
-                    except Exception:
-                        msg = ""
-                    if "captcha" in msg.lower() or "Captcha" in msg:
-                        logger.error(
-                            "NaukriResdex: CAPTCHA required — bot detection triggered. "
-                            "Open https://resdex.naukri.com in browser, do a manual search "
-                            "to pass the captcha, then re-copy cookies via the Naukri Launcher."
-                        )
-                        raise RuntimeError("naukri_captcha_required")
-                    else:
-                        logger.error("NaukriResdex: session expired — please refresh cookies")
-                else:
-                    logger.error("NaukriResdex search HTTP error: %s", exc)
-                return []
-            except httpx.RequestError as exc:
-                logger.error("NaukriResdex search connection error: %s", exc)
-                return []
+        except Exception as exc:
+            logger.error("NaukriResdex search connection error: %s", exc)
+            return []
+
+        if r.status_code in (401, 403):
+            try:
+                msg = r.json().get("message", "")
+            except Exception:
+                msg = ""
+            if "captcha" in msg.lower():
+                logger.error("NaukriResdex: CAPTCHA required — bot detection triggered.")
+                raise RuntimeError("naukri_captcha_required")
+            logger.error("NaukriResdex: session expired — refresh cookies in .env")
+            return []
+        if r.status_code >= 400:
+            logger.error("NaukriResdex search HTTP error: %d %s", r.status_code, r.text[:200])
+            return []
 
         data = r.json()
         tuples = data.get("tuples", [])
@@ -359,26 +344,26 @@ class NaukriResdexAdapter(BasePortalAdapter):
             "fetchAppInstalledDetails": True,
             "sid": sid,
         }
-        async with httpx.AsyncClient(timeout=15) as client:
-            try:
-                r = await client.post(
+        try:
+            async with CurlSession(impersonate="chrome120", timeout=15) as s:
+                r = await s.post(
                     contact_url,
                     headers=self._headers({"content-type": "application/json"}),
                     cookies=self._cookie_dict,
                     json=body,
                 )
-                r.raise_for_status()
-                data = r.json()
-                logger.info("Naukri contact API response: %s", str(data)[:400])
-            except httpx.HTTPStatusError as exc:
-                status = exc.response.status_code
-                if status in (401, 403):
-                    return {"error": "session_expired", "detail": "Session expired — refresh cookies"}
-                if status == 402:
-                    return {"error": "quota_exhausted", "detail": "View quota exhausted"}
-                return {"error": f"http_{status}", "detail": exc.response.text[:200]}
-            except httpx.RequestError as exc:
-                return {"error": "network", "detail": str(exc)}
+        except Exception as exc:
+            return {"error": "network", "detail": str(exc)}
+
+        if r.status_code in (401, 403):
+            return {"error": "session_expired", "detail": "Session expired — refresh cookies"}
+        if r.status_code == 402:
+            return {"error": "quota_exhausted", "detail": "View quota exhausted"}
+        if r.status_code >= 400:
+            return {"error": f"http_{r.status_code}", "detail": r.text[:200]}
+
+        data = r.json()
+        logger.info("Naukri contact API response: %s", str(data)[:400])
 
         # Response: {mobileNo, phoneNo, parsedPhoneNos: [{number, type}], email, ...}
         phone_no = data.get("phoneNo") or data.get("mobileNo") or ""
