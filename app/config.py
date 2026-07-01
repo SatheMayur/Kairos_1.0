@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     owner_password: str = ""              # set OWNER_PASSWORD to protect /ui and owner API endpoints
     cors_origins: str = (
         "http://localhost:8000,http://127.0.0.1:8000,"
-        "https://kgirdharlal-recruitment.vercel.app"
+        "https://kgirdharlal-recruitment.vercel.app,"
+        "https://*.up.railway.app"
     )
 
     # Database
@@ -37,6 +38,10 @@ class Settings(BaseSettings):
 
     # Portals
     naukri_api_key: str = ""
+    # Naukri Resdex live search — paste fresh cookies from Chrome (Profile 3) after
+    # Naukri Launcher login.  Key cookies: UNID, UNPC, UNCC, loginMethod, session token.
+    # Expires per session; refresh by running naukri_launcher_open.py + copying from DevTools.
+    naukri_resdex_cookies: str = ""
     linkedin_client_id: str = ""
     linkedin_client_secret: str = ""
     indeed_publisher_id: str = ""
@@ -104,11 +109,28 @@ class Settings(BaseSettings):
     # Feature flags
     use_mock_adapters: bool = True
     auto_outreach_enabled: bool = True
-    outreach_delay_seconds: int = 5
+    outreach_delay_seconds: int = 5       # kept for backwards compat — overridden by min/max below
+    outreach_delay_min: float = 3.0       # minimum seconds between WhatsApp messages
+    outreach_delay_max: float = 12.0      # maximum seconds (random pick between min and max)
     # CSV / Apna / batch / URL candidate imports. Turned OFF per Kirti — Apna
     # unlocks cost money and the bulk imports brought in low-value, no-contact
     # profiles. Set IMPORTS_ENABLED=true to re-enable.
     imports_enabled: bool = False
+
+    @property
+    def interview_confirmation_base_url_resolved(self) -> str:
+        url = self.interview_confirmation_base_url
+        if "localhost" in url or "127.0.0.1" in url:
+            import socket
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.connect(('8.8.8.8', 80))
+                local_ip = s.getsockname()[0]
+                s.close()
+                url = url.replace("localhost", local_ip).replace("127.0.0.1", local_ip)
+            except Exception:
+                pass
+        return url
 
 
 @lru_cache

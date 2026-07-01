@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Kairos Naukri Spy",
+  "description": "Auto-captures ALL Naukri Resdex API calls — cookies, contact URLs, response bodies",
+  "version": "2.0",
+  "permissions": ["cookies", "alarms", "storage", "tabs", "webRequest", "debugger", "scripting"],
+  "host_permissions": [
+    "*://*.naukri.com/*",
+    "*://*.resdex.naukri.com/*",
+    "*://resdex.naukri.com/*",
+    "http://localhost/*",
+    "https://*.railway.app/*",
+    "https://*.up.railway.app/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.naukri.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["injected.js"],
+      "matches": ["*://*.naukri.com/*"]
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Kairos Naukri Spy"
+  },
+  "icons": {
+    "16":  "icon16.png",
+    "48":  "icon48.png",
+    "128": "icon128.png"
+  }
+}

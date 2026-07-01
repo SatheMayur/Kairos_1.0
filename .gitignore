@@ -29,3 +29,31 @@ waha-bridge/auth_info_baileys/
 waha-bridge/session/
 .env*
 !.env.example
+
+# Node.js local portable copy (STARTWHATSAPP.bat downloads it)
+node-v*-win-x64/
+node.zip
+node_modules/
+
+# Naukri debug/dev scripts and screenshots
+naukri_*.py
+naukri_*.png
+naukri_*.txt
+naukri_*.json
+naukri_*.bat
+scout_*.py
+run_scout*.bat
+run_naukri*.bat
+debug_*.py
+test_*.png
+test_*.jpg
+*.png
+*.jpg
+plan.md
+recordings/
+typical_architecture_demo/
+SCOUT_README.md
+.scout_profile/
+.scout_cdp_profile/
+.apna_connector_key
+*.docx

@@ -1,9 +1,28 @@
 // Kairos Naukri Spy v2.0 — background service worker (MV3)
 // God-mode: auto-CDP on every naukri tab + page-level fetch/XHR hooks
 
-const KAIROS_BASE   = "http://localhost:8000";
-const UPDATE_URL    = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/update-cookies`;
-const CAPTURE_URL   = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/captured-call`;
+// Server URL is configurable — defaults to localhost for local dev,
+// change to Railway URL via the extension popup after cloud deployment.
+let KAIROS_BASE = "http://localhost:8000";
+let UPDATE_URL  = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/update-cookies`;
+let CAPTURE_URL = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/captured-call`;
+
+chrome.storage.sync.get("kairosBase", r => {
+  if (r.kairosBase) {
+    KAIROS_BASE = r.kairosBase.replace(/\/$/, "");
+    UPDATE_URL  = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/update-cookies`;
+    CAPTURE_URL = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/captured-call`;
+  }
+});
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.kairosBase && changes.kairosBase.newValue) {
+    KAIROS_BASE = changes.kairosBase.newValue.replace(/\/$/, "");
+    UPDATE_URL  = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/update-cookies`;
+    CAPTURE_URL = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/captured-call`;
+    console.log("[KairosSpy] Server URL updated to:", KAIROS_BASE);
+  }
+});
 
 // ── Cookie helpers ─────────────────────────────────────────────────────────────
 
@@ -331,9 +350,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // We poll for pending searches, execute the advSearch fetch from Chrome's context
 // (full browser TLS fingerprint — no CAPTCHA), and POST results back to Kairos.
 
-const PENDING_URL   = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/pending-search`;
-const DONE_URL      = `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/search-done`;
 const SEARCH_URL    = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-listing-services/v0/search/results/advSearch";
+// PENDING_URL / DONE_URL are computed dynamically from KAIROS_BASE (set above)
+function getPendingUrl() { return `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/pending-search`; }
+function getDoneUrl()    { return `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/search-done`; }
 
 let _activeSearchId = null;  // prevent double-execution
 
@@ -418,7 +438,7 @@ async function executeBrowserSearch(job) {
   }
 
   try {
-    await fetch(DONE_URL, {
+    await fetch(getDoneUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ search_id: id, tuples, total, error }),
@@ -431,7 +451,7 @@ async function executeBrowserSearch(job) {
 
 async function pollPendingSearch() {
   try {
-    const r = await fetch(PENDING_URL);
+    const r = await fetch(getPendingUrl());
     if (!r.ok) return;
     const d = await r.json();
     if (d.pending) await executeBrowserSearch(d.pending);

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Kairos Naukri Spy</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 340px; font-family: -apple-system, sans-serif; font-size: 12.5px; background: #fff; color: #111; }
+
+  .header {
+    background: linear-gradient(135deg, #16a34a, #15803d);
+    color: #fff; padding: 11px 14px;
+    display: flex; align-items: center; gap: 9px;
+  }
+  .logo { font-size: 20px; }
+  .title { font-weight: 700; font-size: 14px; }
+  .sub { font-size: 10.5px; opacity: .8; }
+
+  .body { padding: 12px 14px; }
+
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 12px;
+    font-size: 11px; font-weight: 700; letter-spacing: .3px;
+  }
+  .badge.live    { background: #dcfce7; color: #16a34a; }
+  .badge.error   { background: #fee2e2; color: #dc2626; }
+  .badge.offline { background: #fef9c3; color: #854d0e; }
+  .badge.no_auth { background: #f4f4f5; color: #71717a; }
+  .badge.waiting { background: #f4f4f5; color: #71717a; }
+
+  .meta { font-size: 11.5px; color: #555; line-height: 1.7; margin: 8px 0 4px; }
+  .meta strong { color: #111; }
+
+  /* Stats row */
+  .stats-row {
+    display: flex; gap: 6px; margin: 8px 0;
+  }
+  .stat-box {
+    flex: 1; background: #f8f8f8; border: 1px solid #e8e8e8;
+    border-radius: 6px; padding: 6px 8px; text-align: center;
+  }
+  .stat-box .num { font-size: 18px; font-weight: 700; color: #16a34a; }
+  .stat-box .lbl { font-size: 9.5px; color: #888; }
+  .stat-box.contact .num { color: #dc2626; }
+
+  /* Buttons */
+  .btn {
+    display: block; width: 100%; padding: 8px;
+    background: #16a34a; color: #fff;
+    border: none; border-radius: 6px; cursor: pointer;
+    font-size: 12.5px; font-weight: 600; margin-top: 7px;
+  }
+  .btn:hover { filter: brightness(.93); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn.secondary { background: #f4f4f5; color: #111; }
+  .btn.danger    { background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }
+  .btn.blue      { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+
+  /* Call list */
+  .section-label {
+    font-size: 10px; font-weight: 700; color: #888;
+    text-transform: uppercase; letter-spacing: .5px;
+    margin: 10px 0 4px;
+  }
+  #calls-list {
+    max-height: 140px; overflow-y: auto;
+    border: 1px solid #e8e8e8; border-radius: 6px;
+    font-size: 10px; font-family: monospace;
+  }
+  .call-item {
+    padding: 5px 7px; border-bottom: 1px solid #f0f0f0;
+    display: flex; gap: 5px; align-items: flex-start;
+  }
+  .call-item:last-child { border-bottom: none; }
+  .call-item.contact { background: #fff7ed; }
+  .call-method {
+    background: #e0f2fe; color: #0369a1;
+    border-radius: 3px; padding: 1px 4px; font-size: 9px;
+    font-weight: 700; white-space: nowrap; flex-shrink: 0;
+  }
+  .call-method.POST { background: #fce7f3; color: #be185d; }
+  .call-url { word-break: break-all; line-height: 1.4; color: #333; flex: 1; }
+  .call-status { font-size: 9px; color: #888; flex-shrink: 0; }
+
+  /* CDP status bar */
+  #cdp-bar {
+    font-size: 10px; color: #555; padding: 4px 0; display: flex; align-items: center; gap: 5px;
+  }
+  .cdp-dot { width: 6px; height: 6px; border-radius: 50%; background: #d1d5db; flex-shrink: 0; }
+  .cdp-dot.on { background: #22c55e; box-shadow: 0 0 4px #22c55e; }
+
+  .footer {
+    font-size: 10px; color: #aaa; text-align: center;
+    padding: 7px 14px 10px; border-top: 1px solid #f0f0f0; margin-top: 6px;
+  }
+  #contact-alert {
+    background: #fff7ed; border: 1px solid #fbbf24;
+    border-radius: 6px; padding: 7px 10px; margin-top: 8px;
+    font-size: 11px; display: none;
+  }
+  #contact-alert strong { color: #92400e; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="logo">🔍</div>
+  <div>
+    <div class="title">Kairos Naukri Spy <span style="font-size:9px;opacity:.7">v2.0</span></div>
+    <div class="sub">God-mode: captures EVERYTHING on naukri.com</div>
+  </div>
+</div>
+
+<div class="body">
+  <span id="badge" class="badge waiting">LOADING…</span>
+  <div id="meta" class="meta">Reading state…</div>
+
+  <!-- Stats -->
+  <div class="stats-row">
+    <div class="stat-box">
+      <div class="num" id="stat-total">0</div>
+      <div class="lbl">Calls Captured</div>
+    </div>
+    <div class="stat-box contact">
+      <div class="num" id="stat-contact">0</div>
+      <div class="lbl">Contact Hits</div>
+    </div>
+    <div class="stat-box">
+      <div class="num" id="stat-tabs">0</div>
+      <div class="lbl">CDP Tabs</div>
+    </div>
+  </div>
+
+  <!-- CDP status -->
+  <div id="cdp-bar">
+    <div class="cdp-dot" id="cdp-dot"></div>
+    <span id="cdp-label">CDP: checking…</span>
+  </div>
+
+  <!-- Contact alert -->
+  <div id="contact-alert">
+    <strong>🎯 Contact call found!</strong><br>
+    <span id="contact-url" style="word-break:break-all;font-family:monospace;font-size:10px"></span>
+  </div>
+
+  <!-- Recent calls -->
+  <div class="section-label">Recent API Calls (last 15)</div>
+  <div id="calls-list"><div style="padding:8px;color:#888;text-align:center">No calls yet — open naukri.com</div></div>
+
+  <!-- Buttons -->
+  <button class="btn" id="push-btn">Push Cookies to Kairos Now</button>
+  <div style="display:flex;gap:6px;margin-top:7px">
+    <button class="btn blue" id="open-naukri" style="margin-top:0">Open Naukri Resdex</button>
+    <button class="btn blue" id="open-kairos" style="margin-top:0">Kairos Search</button>
+  </div>
+  <div style="display:flex;gap:6px;margin-top:7px">
+    <button class="btn secondary" id="view-calls-btn" style="margin-top:0">View All Captured Calls</button>
+    <button class="btn danger" id="clear-btn" style="margin-top:0">Clear</button>
+  </div>
+</div>
+
+<!-- Server URL setting -->
+<div style="padding:8px 14px;border-top:1px solid #f0f0f0;background:#fafafa">
+  <div style="font-size:10px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Kairos Server URL</div>
+  <div style="display:flex;gap:5px">
+    <input id="server-url" type="text" placeholder="http://localhost:8000"
+      style="flex:1;padding:5px 7px;border:1px solid #e0e0e0;border-radius:4px;font-size:11px;outline:none">
+    <button id="save-url" style="padding:5px 10px;background:#16a34a;color:#fff;border:none;border-radius:4px;font-size:11px;cursor:pointer;font-weight:600">Save</button>
+  </div>
+  <div id="url-saved" style="font-size:10px;color:#16a34a;margin-top:3px;display:none">Saved!</div>
+</div>
+
+<div class="footer">v2.0 · Auto CDP + fetch/XHR hooks · cookies every 10 min</div>
+
+<script src="popup.js"></script>
+</body>
+</html>
