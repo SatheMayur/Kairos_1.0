@@ -311,19 +311,29 @@ class NaukriResdexAdapter(BasePortalAdapter):
                 break
 
             try:
-                msg = r.json().get("message", "")
+                body_json = r.json()
+                msg = body_json.get("message", "")
+                err = body_json.get("error", "")
             except Exception:
                 msg = ""
+                err = ""
 
-            if "captcha" not in msg.lower():
-                logger.error("NaukriResdex: session expired — refresh cookies in .env")
-                return []
+            # INVALID_DEVICE = Naukri fingerprinting rejected Python session;
+            # route through browser relay (same path as CAPTCHA fallback).
+            needs_relay = "captcha" in msg.lower() or "invalid_device" in err.lower()
+            if not needs_relay:
+                logger.error(
+                    "NaukriResdex: session rejected (status=%d msg=%r err=%r) — "
+                    "re-open resdex.naukri.com in Chrome with the extension running",
+                    r.status_code, msg, err,
+                )
+                raise RuntimeError("naukri_captcha_required")
 
             if attempt == 0:
-                logger.warning("NaukriResdex: CAPTCHA hit — waiting 4s and retrying once...")
+                logger.warning("NaukriResdex: blocked (%r/%r) — waiting 4s and retrying once...", msg, err)
                 await asyncio.sleep(4)
             else:
-                logger.error("NaukriResdex: CAPTCHA persists after retry — raising for relay fallback.")
+                logger.error("NaukriResdex: still blocked after retry — raising for relay fallback.")
                 raise RuntimeError("naukri_captcha_required")
 
         if r.status_code >= 400:
