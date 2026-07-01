@@ -1,13 +1,20 @@
 """Jobs API — CRUD + JD analysis + trigger sourcing."""
+import re
+from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from app.api.deps import get_db
-from app.models.job import Job
-from app.schemas.job import JobCreate, JobRead, JobUpdate, JDAnalysisResult
+from app.models.job import Job, JobStatus
+from app.schemas.job import JobCreate, JobRead, JobDetailRead, JobUpdate, JDAnalysisResult, ToggleActiveRequest
 from app.services.jd_analyzer import analyze_jd
-from app.services.sourcing import source_candidates_for_job
+from app.services.sourcing import (
+    source_candidates_for_job,
+    source_candidates_for_job_live_import,
+    source_candidates_for_job_live_import_with_retry,
+    source_candidates_mixed_portals,
+)
 from app.utils.logging import get_logger
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -24,13 +31,176 @@ async def _bank_jd(db: AsyncSession, *, title, raw_text, source, job_id=None) ->
         logger.warning("Could not save JD to the JD Bank: %s", exc)
 
 
+_TITLE_STOP_WORDS = {
+    "and", "or", "the", "for", "with", "role", "job", "sr", "jr", "senior", "junior",
+}
+
+_GENERIC_ROLE_WORDS = {
+    "engineer", "developer", "dev", "manager", "lead", "executive", "specialist",
+    "associate", "officer",
+}
+
+_TITLE_SYNONYMS = {
+    "ai": ["artificial intelligence", "machine learning", "ml"],
+    "automation": ["process automation", "ai automation", "rpa"],
+    "ml": ["machine learning", "ai", "artificial intelligence"],
+}
+
+
+def _title_search_terms(title: str | None) -> list[str]:
+    """Build broad-but-relevant role terms from a job title."""
+    normalized = re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+    if not normalized:
+        return []
+
+    tokens = [
+        token for token in normalized.split()
+        if len(token) > 1 and token not in _TITLE_STOP_WORDS
+    ]
+    terms: list[str] = []
+
+    def add(term: str) -> None:
+        term = re.sub(r"\s+", " ", term.strip().lower())
+        if term and term not in terms:
+            terms.append(term)
+
+    # Prefer phrase windows before broad single-token fallbacks.
+    for size in (3, 2):
+        for index in range(0, max(len(tokens) - size + 1, 0)):
+            add(" ".join(tokens[index:index + size]))
+
+    specific_tokens = [token for token in tokens if token not in _GENERIC_ROLE_WORDS]
+    for token in specific_tokens or tokens:
+        add(token)
+        for synonym in _TITLE_SYNONYMS.get(token, []):
+            add(synonym)
+
+    return terms
+
+
+def _location_search_terms(location: str | None) -> list[str]:
+    normalized = (location or "").lower()
+    parts = [part.strip() for part in normalized.split(",") if part.strip()]
+    whole = re.sub(r"\s+", " ", normalized).strip()
+    terms = []
+    for term in [whole, *parts]:
+        if term and term not in terms:
+            terms.append(term)
+    return terms
+
+
+async def _auto_import_candidates_for_job(
+    job: Job,
+    db: AsyncSession,
+    *,
+    limit: int = 20,
+) -> list[dict]:
+    """Import local candidates using only location and job-title matching."""
+    from app.models.candidate import Candidate
+    from app.models.shortlist import ADVANCED_STATUSES, ShortlistEntry, ShortlistStatus
+
+    conditions = []
+
+    location_terms = _location_search_terms(job.location)
+    if location_terms:
+        location_expr = func.lower(Candidate.location)
+        conditions.append(or_(*[
+            location_expr.contains(term)
+            for term in location_terms
+        ]))
+
+    title_terms = _title_search_terms(job.title)
+    if title_terms:
+        role_expr = func.lower(Candidate.current_role)
+        conditions.append(or_(*[
+            role_expr.contains(term)
+            for term in title_terms
+        ]))
+
+    if not conditions:
+        return []
+
+    stmt = select(Candidate).order_by(Candidate.id).limit(limit)
+    stmt = stmt.where(and_(*conditions))
+
+    result = await db.execute(stmt)
+    candidates = result.scalars().all()
+
+    imported: list[dict] = []
+    for candidate in candidates:
+        existing_result = await db.execute(
+            select(ShortlistEntry).where(
+                ShortlistEntry.job_id == job.id,
+                ShortlistEntry.candidate_id == candidate.id,
+            )
+        )
+        entry = existing_result.scalar_one_or_none()
+        if entry is None:
+            entry = ShortlistEntry(
+                job_id=job.id,
+                candidate_id=candidate.id,
+                score=0.0,
+                score_breakdown={
+                    "auto_import": True,
+                    "match_type": "location_title",
+                    "matched_location_terms": location_terms,
+                    "matched_title_terms": title_terms,
+                },
+                status=ShortlistStatus.SHORTLISTED,
+            )
+            db.add(entry)
+            await db.flush()
+        elif entry.status not in ADVANCED_STATUSES:
+            entry.score = 0.0
+            entry.score_breakdown = {
+                "auto_import": True,
+                "match_type": "location_title",
+                "matched_location_terms": location_terms,
+                "matched_title_terms": title_terms,
+            }
+            entry.status = ShortlistStatus.SHORTLISTED
+
+        imported.append({
+            "candidate_id": candidate.id,
+            "name": candidate.name,
+            "score": entry.score,
+            "status": entry.status.value,
+            "location": candidate.location,
+            "skills": candidate.skills,
+            "current_role": candidate.current_role,
+        })
+
+    return imported
+
+
+async def _bg_auto_source_job(job_id: int) -> None:
+    """Background task: run live Apna sourcing for a newly-created job."""
+    from app.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as db:
+        try:
+            job = await db.get(Job, job_id)
+            if not job:
+                return
+            entries, diagnostic = await source_candidates_for_job_live_import_with_retry(job, db, max_attempts=4)
+            await db.commit()
+            logger.info(
+                "Auto-source on job creation: %d candidates for job %d | %s",
+                len(entries), job_id, diagnostic.get("detail", ""),
+            )
+        except Exception as exc:
+            logger.warning("Auto-source background task failed for job %d: %s", job_id, exc)
+
+
 @router.post("", response_model=JobRead, status_code=status.HTTP_201_CREATED)
-async def create_job(payload: JobCreate, db: AsyncSession = Depends(get_db)):
-    """Create a job requisition (fields pre-filled or from JD analysis)."""
+async def create_job(payload: JobCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    """Create a job requisition. Immediately imports local matches; then kicks off
+    a background Apna live search so candidates populate within seconds."""
     job = Job(**payload.model_dump())
     db.add(job)
     await db.flush()
     await _bank_jd(db, title=job.title, raw_text=job.raw_jd, source="PASTE", job_id=job.id)
+    await _auto_import_candidates_for_job(job, db)
+    background_tasks.add_task(_bg_auto_source_job, job.id)
     return job
 
 
@@ -86,6 +256,7 @@ async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depen
                                     + (" Old .doc files often don't read well — please save it as PDF or DOCX and try again." if ext == "doc" else "")))
 
     parsed = analyze_jd(text)
+    parsed.raw_jd = text
     await _bank_jd(db, title=parsed.title, raw_text=text, source="UPLOAD")
     return parsed
 
@@ -111,34 +282,181 @@ async def create_job_from_jd(raw_jd: str, db: AsyncSession = Depends(get_db)):
     db.add(job)
     await db.flush()
     await _bank_jd(db, title=job.title, raw_text=raw_jd, source="PASTE", job_id=job.id)
+    await _auto_import_candidates_for_job(job, db)
     return job
+
+
+@router.post("/create-with-auto-source", status_code=status.HTTP_201_CREATED)
+async def create_job_with_auto_source(payload: JobCreate, db: AsyncSession = Depends(get_db)):
+    """Create a job, then automatically import matching local candidates.
+    
+    Uses only location and job-title matching. No scoring module is used.
+    """
+    job = Job(**payload.model_dump())
+    db.add(job)
+    await db.flush()
+    await _bank_jd(db, title=job.title, raw_text=job.raw_jd, source="PASTE", job_id=job.id)
+    shortlisted_candidates = await _auto_import_candidates_for_job(job, db)
+
+    return {
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "company": job.company,
+            "skills": job.skills,
+            "experience_min": job.experience_min,
+            "experience_max": job.experience_max,
+            "salary_min": job.salary_min,
+            "salary_max": job.salary_max,
+            "location": job.location,
+            "description": job.description,
+            "status": job.status.value if hasattr(job.status, "value") else job.status,
+        },
+        "total_shortlisted": len(shortlisted_candidates),
+        "shortlisted_candidates": shortlisted_candidates,
+    }
+
+
+
 
 
 @router.get("", response_model=list[JobRead])
 async def list_jobs(
     status: Optional[str] = None,
+    active_only: Optional[bool] = None,
     skip: int = 0,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
 ):
     query = select(Job).offset(skip).limit(limit).order_by(Job.created_at.desc())
-    if status:
+    if active_only is True:
+        query = query.where(Job.status == JobStatus.ACTIVE)
+    elif active_only is False:
+        query = query.where(Job.status != JobStatus.ACTIVE)
+    elif status:
         query = query.where(Job.status == status)
     result = await db.execute(query)
     return result.scalars().all()
 
 
-@router.get("/{job_id}", response_model=JobRead)
+@router.get("/{job_id}", response_model=JobDetailRead)
 async def get_job(job_id: int, db: AsyncSession = Depends(get_db)):
     job = await _get_or_404(job_id, db)
     return job
 
 
 @router.patch("/{job_id}", response_model=JobRead)
-async def update_job(job_id: int, payload: JobUpdate, db: AsyncSession = Depends(get_db)):
+async def update_job(
+    job_id: int, payload: JobUpdate, background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Update job fields.
+
+    When fields that affect candidate matching change (title / description / skills /
+    location / experience), kick off a background Apna re-source so new keywords
+    derived from the updated JD start producing candidates within seconds — the
+    same system logic that runs on job creation.
+    """
     job = await _get_or_404(job_id, db)
-    for field, value in payload.model_dump(exclude_none=True).items():
+    old_status = job.status
+    # Snapshot keyword-affecting fields BEFORE applying the patch so we can detect
+    # whether the JD changed enough to warrant re-sourcing.
+    sourcing_signature_before = (
+        (job.title or "").strip().lower(),
+        (job.description or "").strip().lower(),
+        tuple(sorted((s or "").strip().lower() for s in (job.skills or []))),
+        (job.location or "").strip().lower(),
+    )
+
+    updates = payload.model_dump(exclude_unset=True)
+    new_status = updates.get("status")
+    for field, value in updates.items():
+        if field == "status":
+            continue
         setattr(job, field, value)
+    if new_status and new_status != old_status:
+        from app.models.job import DeactivationReason
+        if new_status == JobStatus.ACTIVE:
+            job.activate()
+        elif new_status == JobStatus.PAUSED:
+            job.deactivate(DeactivationReason.PAUSED)
+        elif new_status == JobStatus.CLOSED:
+            job.deactivate(DeactivationReason.CLOSED)
+
+    sourcing_signature_after = (
+        (job.title or "").strip().lower(),
+        (job.description or "").strip().lower(),
+        tuple(sorted((s or "").strip().lower() for s in (job.skills or []))),
+        (job.location or "").strip().lower(),
+    )
+    if (sourcing_signature_before != sourcing_signature_after
+            and job.status == JobStatus.ACTIVE):
+        logger.info(
+            "Job %d (%s) JD-affecting fields changed — kicking off background re-source",
+            job.id, job.title,
+        )
+        background_tasks.add_task(_bg_auto_source_job, job.id)
+
+    return job
+
+
+@router.get("/{job_id}/keyword-preview")
+async def keyword_preview(job_id: int, db: AsyncSession = Depends(get_db)):
+    """Preview the search keywords the system will extract from this job's JD.
+
+    Lets the UI show recruiters EXACTLY what will be sent to Apna before they
+    save — so they can adjust the title/skills/JD if the auto-extraction misses
+    the role phrase they want.
+    """
+    from app.services.sourcing import jd_to_search_keywords
+    job = await _get_or_404(job_id, db)
+    raw_loc = job.location or ""
+    city_only = raw_loc.split(",")[0].strip() or None
+    keywords = jd_to_search_keywords(job.title, job.description, job.skills)
+    return {
+        "keywords": keywords,
+        "city": city_only,
+        "skills": (job.skills or [])[:2],
+        "title": job.title,
+    }
+
+
+@router.post("/{job_id}/toggle-active", response_model=JobRead)
+async def toggle_active(job_id: int, payload: ToggleActiveRequest, db: AsyncSession = Depends(get_db)):
+    """Toggle a job between Active and Non-Active.
+
+    When deactivating, a reason is required (PAUSED, CLOSED, TESTING,
+    NO_LONGER_NEEDED). When activating, reason is ignored.
+
+    Business impact:
+    - Non-Active jobs are excluded from automated sourcing cycles.
+    - No new outreach messages are sent for Non-Active jobs.
+    - The daily plan and orchestrator ignore Non-Active jobs.
+    - Existing in-progress conversations are NOT interrupted.
+    """
+    from app.models.job import DeactivationReason
+
+    job = await _get_or_404(job_id, db)
+
+    if payload.active:
+        if job.is_active:
+            raise HTTPException(status_code=409, detail="Job is already active.")
+        job.activate()
+        logger.info("Job %d (%s) activated", job.id, job.title)
+    else:
+        if not job.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Job is already non-active (reason: {job.deactivation_reason or job.status.value}).",
+            )
+        if not payload.reason:
+            raise HTTPException(
+                status_code=422,
+                detail="A reason is required when deactivating a job. Choose one of: PAUSED, CLOSED, TESTING, NO_LONGER_NEEDED.",
+            )
+        job.deactivate(payload.reason)
+        logger.info("Job %d (%s) deactivated — reason: %s", job.id, job.title, payload.reason.value)
+
     return job
 
 
@@ -147,18 +465,17 @@ async def archive_job(job_id: int, db: AsyncSession = Depends(get_db)):
     """Archive a job: mark it CLOSED and hide it from active lists. Reversible,
     keeps all candidates/history. This is the safe alternative to deleting a job
     that already has applicants."""
-    from app.models.job import JobStatus
+    from app.models.job import DeactivationReason
     job = await _get_or_404(job_id, db)
-    job.status = JobStatus.CLOSED
+    job.deactivate(DeactivationReason.CLOSED)
     return job
 
 
 @router.post("/{job_id}/reopen", response_model=JobRead)
 async def reopen_job(job_id: int, db: AsyncSession = Depends(get_db)):
     """Re-activate an archived/paused job."""
-    from app.models.job import JobStatus
     job = await _get_or_404(job_id, db)
-    job.status = JobStatus.ACTIVE
+    job.activate()
     return job
 
 
@@ -213,13 +530,342 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
 
 @router.post("/{job_id}/source", summary="Trigger candidate sourcing for a job")
 async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: AsyncSession = Depends(get_db)):
-    """Fan out to all portal adapters (incl. Apollo.io), score, persist — and
-    auto-contact the good, reachable matches (WhatsApp-first) unless outreach=false."""
-    from app.config import get_settings
+    """Search Apna live portals, import candidates, then immediately approach each
+    reachable one. Retries up to 4 times with broadening strategies so you always
+    get results. After sourcing, automatically contacts found candidates via WhatsApp
+    (or email fallback) without any extra clicks."""
+    from app.services.app_settings import get_setting
+    from app.adapters.apna import token_is_expired, expired_token_message
+    from app.services.auto_outreach import contact_job_entries, decide_primary_channel
+
     job = await _get_or_404(job_id, db)
-    do_outreach = get_settings().auto_outreach_enabled if outreach is None else outreach
-    entries = await source_candidates_for_job(job, db, auto_outreach=do_outreach)
-    return {"sourced": len(entries), "job_id": job_id, "outreach": do_outreach}
+
+    # Fast-fail with a clear message before wasting a round-trip to Apna
+    try:
+        token = await get_setting(db, "apna_token")
+    except Exception:
+        token = None
+
+    if not token:
+        return {
+            "sourced": 0, "approached": 0, "job_id": job_id,
+            "diagnostic": "no_token",
+            "message": (
+                "No Apna token found. Open the Import page → Apna section → "
+                "click 'Setup connection' to log in and save your token."
+            ),
+        }
+
+    if token_is_expired(token):
+        return {
+            "sourced": 0, "approached": 0, "job_id": job_id,
+            "diagnostic": "token_expired",
+            "message": expired_token_message(token),
+        }
+
+    # ── Step 1: Source with up to 4 broadening strategies ──────────────────────
+    entries, src_diag = await source_candidates_for_job_live_import_with_retry(
+        job, db, limit=20, max_attempts=4
+    )
+    logger.info(
+        "Source result for job %d: %d candidates | %s",
+        job_id, len(entries), src_diag.get("detail", ""),
+    )
+
+    # ── Step 2: Approach every reachable candidate we just found ───────────────
+    approach_result: dict = {}
+    if entries:
+        try:
+            channel, wa_live = await decide_primary_channel(db)
+            approach_result = await contact_job_entries(
+                db, job, entries,
+                channel=channel,
+                require_active_job=False,  # recruiter triggered manually
+            )
+            logger.info(
+                "Approach result for job %d: sent=%d contacted=%d skipped_unreachable=%d channel=%s",
+                job_id,
+                approach_result.get("sent", 0),
+                approach_result.get("contacted", 0),
+                approach_result.get("skipped_unreachable", 0),
+                approach_result.get("channel", "?"),
+            )
+        except Exception as exc:
+            logger.error("Approach step failed for job %d after sourcing: %s", job_id, exc)
+            approach_result = {"error": str(exc)[:300]}
+
+    await db.commit()
+
+    # ── Build user-facing message ───────────────────────────────────────────────
+    approached = approach_result.get("contacted", 0)
+    unreachable = approach_result.get("skipped_unreachable", 0)
+    channel_used = approach_result.get("channel", "?")
+
+    if entries and approached > 0:
+        message = (
+            f"Found {len(entries)} candidates from Apna and approached {approached} via {channel_used}. "
+            + (f"{unreachable} skipped (no phone/email)." if unreachable else "")
+        )
+    elif entries and approached == 0:
+        message = (
+            f"Found {len(entries)} candidates but none could be approached "
+            f"({unreachable} have no phone/email). "
+            "Add contact info or unlock their Apna profile to reach them."
+        )
+    else:
+        message = (
+            f"No candidates found after {src_diag['attempts']} attempts. "
+            f"{src_diag.get('detail', '')} "
+            "Try broadening the job skills or check the Apna Import page."
+        )
+
+    return {
+        "sourced": len(entries),
+        "approached": approached,
+        "skipped_unreachable": unreachable,
+        "channel": channel_used,
+        "job_id": job_id,
+        "message": message,
+        "source_diagnostic": src_diag,
+        "approach_diagnostic": approach_result,
+    }
+
+
+@router.post("/{job_id}/source-mixed", summary="Source from Apna + Naukri combined, then approach")
+async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)):
+    """Source candidates from BOTH Apna Hire and Naukri Resdex in parallel (~10 each),
+    then immediately approach every reachable one. Existing source pipeline untouched."""
+    from app.services.auto_outreach import contact_job_entries, decide_primary_channel
+
+    job = await _get_or_404(job_id, db)
+
+    # ── Step 1: Source from both portals ──────────────────────────────────────
+    entries, src_diag = await source_candidates_mixed_portals(job, db, apna_limit=10, naukri_limit=10)
+    logger.info(
+        "Mixed source job %d: apna=%d naukri=%d total_entries=%d",
+        job_id, src_diag.get("apna_found", 0), src_diag.get("naukri_found", 0), len(entries),
+    )
+
+    # ── Step 2: Approach every reachable candidate ────────────────────────────
+    approach_result: dict = {}
+    if entries:
+        try:
+            channel, _ = await decide_primary_channel(db)
+            approach_result = await contact_job_entries(
+                db, job, entries, channel=channel, require_active_job=False,
+            )
+        except Exception as exc:
+            logger.error("Mixed source approach failed for job %d: %s", job_id, exc)
+            approach_result = {"error": str(exc)[:300]}
+
+    await db.commit()
+
+    approached        = approach_result.get("contacted", 0)
+    unreachable       = approach_result.get("skipped_unreachable", 0)
+    channel_used      = approach_result.get("channel", "?")
+    apna_n            = src_diag.get("apna_found", 0)
+    naukri_n          = src_diag.get("naukri_found", 0)
+    naukri_contacts_n = src_diag.get("naukri_contacts_fetched", 0)
+
+    if entries and approached > 0:
+        message = (
+            f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
+            + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
+            + f") and approached {approached} via {channel_used}."
+            + (f" {unreachable} skipped (no contact)." if unreachable else "")
+        )
+    elif entries:
+        message = (
+            f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
+            + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
+            + ") but none could be approached — missing phone/email."
+        )
+    else:
+        has_naukri = "UNPC=" in (getattr(__import__("app.config", fromlist=["get_settings"]).get_settings(), "naukri_resdex_cookies", "") or "")
+        message = (
+            f"No candidates found. Apna: {apna_n}, Naukri: {naukri_n}. "
+            + ("Naukri cookies not loaded — open Naukri in Chrome with the extension. " if not has_naukri else "")
+            + "Try broadening the job skills."
+        )
+
+    return {
+        "sourced": len(entries),
+        "approached": approached,
+        "skipped_unreachable": unreachable,
+        "channel": channel_used,
+        "job_id": job_id,
+        "message": message,
+        "apna_found": apna_n,
+        "naukri_found": naukri_n,
+        "naukri_contacts_fetched": naukri_contacts_n,
+        "source_diagnostic": src_diag,
+        "approach_diagnostic": approach_result,
+    }
+
+
+@router.get("/{job_id}/outreach-status", summary="Diagnostic: why candidates were/weren't approached")
+async def outreach_status(job_id: int, db: AsyncSession = Depends(get_db)):
+    """Returns a per-candidate breakdown for this job — who was contacted, who was
+    skipped and why, and the current Apna token status. Use this to debug zero results."""
+    from app.models.shortlist import ShortlistEntry
+    from app.models.candidate import Candidate
+    from app.models.outreach import OutreachLog
+    from app.services.data_quality import is_reachable
+    from app.services.app_settings import get_setting
+    from app.adapters.apna import token_is_expired
+    from app.utils.phone import normalize_indian_mobile
+    from sqlalchemy import desc
+
+    job = await _get_or_404(job_id, db)
+
+    # Token status
+    try:
+        token = await get_setting(db, "apna_token")
+    except Exception:
+        token = None
+    token_status = (
+        "no_token" if not token
+        else "expired" if token_is_expired(token)
+        else "ok"
+    )
+
+    # All shortlist entries for this job
+    rows = (await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.job_id == job_id)
+    )).scalars().all()
+
+    # Recent outreach logs for this job (last 50)
+    logs = (await db.execute(
+        select(OutreachLog)
+        .where(OutreachLog.job_id == job_id)
+        .order_by(desc(OutreachLog.sent_at))
+        .limit(50)
+    )).scalars().all()
+    log_by_cand = {}
+    for lg in logs:
+        log_by_cand.setdefault(lg.candidate_id, []).append(lg)
+
+    candidates_detail = []
+    for entry in rows:
+        c = await db.get(Candidate, entry.candidate_id)
+        if not c:
+            continue
+        valid_phone = normalize_indian_mobile(c.whatsapp or c.phone or "")
+        reachable = is_reachable(c)
+        skip_reason = None
+        if not reachable:
+            parts = []
+            if not c.email:
+                parts.append("no email")
+            if not valid_phone:
+                parts.append(f"no valid phone (raw: {(c.phone or c.whatsapp or 'none')!r})")
+            skip_reason = "; ".join(parts) or "unknown"
+
+        cand_logs = log_by_cand.get(c.id, [])
+        candidates_detail.append({
+            "candidate_id": c.id,
+            "name": c.name,
+            "status": entry.status.value,
+            "reachable": reachable,
+            "skip_reason": skip_reason,
+            "email": c.email,
+            "phone": c.phone,
+            "valid_phone": valid_phone,
+            "outreach_attempts": len(cand_logs),
+            "last_outreach": {
+                "channel": cand_logs[0].channel.value if cand_logs else None,
+                "status": cand_logs[0].status.value if cand_logs else None,
+                "error": cand_logs[0].error_detail if cand_logs else None,
+                "sent_at": cand_logs[0].sent_at.isoformat() if cand_logs and cand_logs[0].sent_at else None,
+            } if cand_logs else None,
+        })
+
+    reachable_count = sum(1 for d in candidates_detail if d["reachable"])
+    contacted_count = sum(1 for d in candidates_detail if d["status"] in ("CONTACTED", "INTERESTED", "INTERVIEW_SCHEDULED", "HIRED"))
+
+    return {
+        "job_id": job_id,
+        "job_title": job.title,
+        "token_status": token_status,
+        "total_in_pipeline": len(candidates_detail),
+        "reachable": reachable_count,
+        "unreachable": len(candidates_detail) - reachable_count,
+        "contacted": contacted_count,
+        "candidates": candidates_detail,
+    }
+
+
+@router.get("/{job_id}/source-debug", summary="Debug: show raw Apna API response for this job's keywords")
+async def source_debug(job_id: int, db: AsyncSession = Depends(get_db)):
+    """Shows exactly what Apna returns for this job's keywords so you can diagnose
+    why the Source button finds 0 candidates. Returns the raw response, keyword
+    list, location used, and how many candidates were extracted."""
+    from app.services.app_settings import get_setting
+    from app.adapters.apna import ApnaAdapter, _extract_live, _extract_total, token_is_expired
+    from app.services.sourcing import _portal_keywords_for_job, job_title_search_terms
+
+    job = await _get_or_404(job_id, db)
+
+    try:
+        token = await get_setting(db, "apna_token")
+        org_id = await get_setting(db, "apna_org_id") or "2012727"
+    except Exception as exc:
+        return {"error": f"Could not read token from DB: {exc}"}
+
+    if not token:
+        return {"error": "No Apna token saved — go to Import page → Apna → Setup connection"}
+
+    if token_is_expired(token):
+        return {"error": "Apna token is expired — refresh it on the Import page"}
+
+    all_kw = _portal_keywords_for_job(job)
+    title_kw = job_title_search_terms(job.title)
+    raw_loc = job.location or ""
+    city_only = raw_loc.split(",")[0].strip() or None
+
+    adapter = ApnaAdapter(token=token, org_id=org_id)
+
+    attempts_log = []
+    for label, kw, loc in [
+        ("title_kw + city", title_kw or all_kw[:3], city_only),
+        ("all_kw[:5] + city", all_kw[:5], city_only),
+        ("title_kw, no location", title_kw or all_kw[:3], None),
+    ]:
+        try:
+            raw_data = await adapter.search_raw(keywords=kw, location=loc, page=1, size=10)
+            candidates_raw = _extract_live(raw_data)
+            total = _extract_total(raw_data)
+            attempts_log.append({
+                "label": label,
+                "keywords": kw,
+                "location": loc,
+                "total_apna_says": total,
+                "extracted_count": len(candidates_raw),
+                "first_candidate_keys": list(candidates_raw[0].keys())[:15] if candidates_raw else [],
+                "first_candidate_sample": {
+                    k: candidates_raw[0].get(k)
+                    for k in ("fullName", "name", "candidateName", "location", "currentCity", "totalExperienceInYears", "skills")
+                } if candidates_raw else {},
+                "raw_response_snippet": str(raw_data)[:1000],
+            })
+        except Exception as exc:
+            attempts_log.append({
+                "label": label,
+                "keywords": kw,
+                "location": loc,
+                "error": str(exc),
+            })
+
+    return {
+        "job_id": job_id,
+        "job_title": job.title,
+        "job_location": job.location,
+        "city_only_sent_to_apna": city_only,
+        "all_keywords_generated": all_kw,
+        "title_keywords": title_kw,
+        "org_id": org_id,
+        "attempts": attempts_log,
+    }
 
 
 @router.post("/{job_id}/contact-all", summary="Contact all reachable, not-yet-contacted candidates for a job")
@@ -238,7 +884,6 @@ async def contact_all_for_job(
     (PENDING) candidates, and ``include_paused=true`` to override the paused-job
     guard. Idempotent — anyone already contacted or unreachable is skipped."""
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
-    from app.models.job import JobStatus
     from app.services.auto_outreach import (
         contact_job_entries, _DEFAULT_BULK_STATUSES, _ALL_OPEN_STATUSES,
     )
