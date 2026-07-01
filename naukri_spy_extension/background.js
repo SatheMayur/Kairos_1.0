@@ -378,13 +378,37 @@ async function executeBrowserSearch(job) {
   const kws  = Array.isArray(keywords) ? keywords : [keywords];
   const kwStr = kws.length === 1 ? `"${kws[0]}"` : kws.map(k => `"${k}"`).join(" OR ");
 
+  // Resolve location string → Naukri globalID using Chrome session
+  let locList = [];
+  if (location) {
+    try {
+      const entityUrl = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-data-directories-services/v0/entity/detection";
+      const er = await fetch(entityUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "accept": "application/json", "appid": "109", "clientid": "d3skt0p", "systemid": "employer", "origin": "https://resdex.naukri.com", "referer": "https://resdex.naukri.com/v3?activeTab=advSrch" },
+        credentials: "include",
+        body: JSON.stringify({ location: [location.toLowerCase()] }),
+      });
+      if (er.ok) {
+        const ed = await er.json();
+        const entities = ed.locationEntities || [];
+        if (entities.length > 0) {
+          locList = [String(entities[0].globalID)];
+          console.log("[KairosSpy] Resolved location '" + location + "' → id=" + locList[0]);
+        }
+      }
+    } catch (le) {
+      console.warn("[KairosSpy] Location resolution failed:", le);
+    }
+  }
+
   const params = {
     boolKeywords: kwStr,
     booleanSearch: true,
-    currentLocations: [],
-    prefLocations: [],
-    prefLocationCriteria: false,
-    prefLocationChecked: false,
+    currentLocations: locList,
+    prefLocations: locList,
+    prefLocationCriteria: locList.length > 0,
+    prefLocationChecked: locList.length > 0,
     prefLocationDd: 0,
     currency: "rs",
     searchOnZeroCtc: false,
@@ -425,6 +449,7 @@ async function executeBrowserSearch(job) {
       body: JSON.stringify(body),
     });
     const data = await resp.json();
+    console.log("[KairosSpy] advSearch response:", resp.status, JSON.stringify(data).slice(0, 300));
     if (!resp.ok) {
       error = `HTTP ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`;
     } else {

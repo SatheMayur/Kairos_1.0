@@ -519,7 +519,7 @@ async def source_candidates_mixed_portals(
                 raise
             # Fall back to browser relay
             from app.api.sourcing import _queue_browser_search_and_wait
-            logger.info("Mixed sourcing: CAPTCHA blocked, routing via extension relay")
+            logger.info("Mixed sourcing: INVALID_DEVICE/CAPTCHA, routing via extension relay (kw=%s loc=%s)", primary, city_only)
             result = await _queue_browser_search_and_wait(
                 keywords=primary,
                 location=city_only,
@@ -528,6 +528,9 @@ async def source_candidates_mixed_portals(
                 limit=naukri_limit,
                 timeout=25.0,
             )
+            relay_err = result.get("error")
+            if relay_err:
+                logger.warning("Naukri relay error from extension: %s", relay_err)
             tuples = result.get("tuples") or []
             raw_list = [naukri_adapter._to_raw(t) for t in tuples]
             # Extension pre-fetches contacts from Chrome (_phone/_email added to tuples)
