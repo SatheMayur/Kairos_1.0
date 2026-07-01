@@ -531,6 +531,7 @@ async def source_candidates_mixed_portals(
             relay_err = result.get("error")
             if relay_err:
                 logger.warning("Naukri relay error from extension: %s", relay_err)
+                raise RuntimeError(f"naukri_relay_error: {relay_err}")
             tuples = result.get("tuples") or []
             raw_list = [naukri_adapter._to_raw(t) for t in tuples]
             # Extension pre-fetches contacts from Chrome (_phone/_email added to tuples)

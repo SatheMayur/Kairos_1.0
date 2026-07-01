@@ -449,9 +449,10 @@ async function executeBrowserSearch(job) {
       body: JSON.stringify(body),
     });
     const data = await resp.json();
-    console.log("[KairosSpy] advSearch response:", resp.status, JSON.stringify(data).slice(0, 300));
+    const preview = JSON.stringify(data).slice(0, 300);
+    console.log("[KairosSpy] advSearch response:", resp.status, preview);
     if (!resp.ok) {
-      error = `HTTP ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`;
+      error = `HTTP ${resp.status}: ${preview}`;
     } else {
       tuples = data.tuples || [];
       total  = data.totalResumes || tuples.length;
