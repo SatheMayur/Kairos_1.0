@@ -254,7 +254,7 @@ async def _queue_browser_search_and_wait(
     experience_min,
     experience_max,
     limit: int,
-    timeout: float = 30.0,
+    timeout: float = 65.0,
 ) -> list[dict]:
     """Queue a search for the extension, wait up to `timeout` seconds for result."""
     sid = _uuid.uuid4().hex[:12]

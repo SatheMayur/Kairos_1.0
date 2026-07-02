@@ -526,7 +526,7 @@ async def source_candidates_mixed_portals(
                 experience_min=job.experience_min,
                 experience_max=job.experience_max,
                 limit=naukri_limit,
-                timeout=25.0,
+                timeout=65.0,  # 18s session refresh wait + retry + contact fetches
             )
             relay_err = result.get("error")
             if relay_err:
@@ -579,33 +579,46 @@ async def source_candidates_mixed_portals(
     # ── Step 2: Auto-enrich Naukri candidates with phone + email ──────────────
     naukri_contacts_fetched = 0
     if naukri_adapter and naukri_raw:
-        logger.info(
-            "Mixed sourcing: fetching contacts for %d Naukri candidates (job %d)",
-            len(naukri_raw), job.id,
-        )
-        for raw in naukri_raw:
-            parts = (raw.source_ref or "").split(":")
-            nk = parts[2] if len(parts) >= 3 else ""
-            if not nk:
-                continue
-            try:
-                contact = await naukri_adapter.get_contact(nk, sid=naukri_sid)
-                phone = contact.get("phone") or (
-                    contact.get("phone_list") or [None]
-                )[0]
-                email = contact.get("email")
-                if phone:
-                    raw.phone    = phone
-                    raw.whatsapp = phone
-                    naukri_contacts_fetched += 1
-                if email:
-                    raw.email = email
-            except Exception as exc:
-                logger.warning(
-                    "Mixed sourcing: contact fetch failed for %s: %s",
-                    raw.source_ref, exc,
-                )
-            await asyncio.sleep(0.4)  # small pause between contact API calls
+        # Count candidates whose phone was already fetched by the Chrome relay
+        # (extension adds _phone/_email to tuples; Python can't call get_contact
+        # due to INVALID_DEVICE).  No need to re-fetch for these.
+        relay_phones = sum(1 for r in naukri_raw if r.phone)
+        naukri_contacts_fetched += relay_phones
+        if relay_phones:
+            logger.info(
+                "Mixed sourcing: %d/%d Naukri candidates already have phone from relay",
+                relay_phones, len(naukri_raw),
+            )
+
+        needs_fetch = [r for r in naukri_raw if not r.phone]
+        if needs_fetch:
+            logger.info(
+                "Mixed sourcing: fetching contacts for %d Naukri candidates (job %d)",
+                len(needs_fetch), job.id,
+            )
+            for raw in needs_fetch:
+                parts = (raw.source_ref or "").split(":")
+                nk = parts[2] if len(parts) >= 3 else ""
+                if not nk:
+                    continue
+                try:
+                    contact = await naukri_adapter.get_contact(nk, sid=naukri_sid)
+                    phone = contact.get("phone") or (
+                        contact.get("phone_list") or [None]
+                    )[0]
+                    email = contact.get("email")
+                    if phone:
+                        raw.phone    = phone
+                        raw.whatsapp = phone
+                        naukri_contacts_fetched += 1
+                    if email:
+                        raw.email = email
+                except Exception as exc:
+                    logger.warning(
+                        "Mixed sourcing: contact fetch failed for %s: %s",
+                        raw.source_ref, exc,
+                    )
+                await asyncio.sleep(0.4)  # small pause between contact API calls
 
     diagnostic = {
         "apna_found":              len(apna_raw),

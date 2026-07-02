@@ -3,7 +3,7 @@
   "name": "Kairos Naukri Spy",
   "description": "Auto-captures ALL Naukri Resdex API calls — cookies, contact URLs, response bodies",
   "version": "2.0",
-  "permissions": ["cookies", "alarms", "storage", "tabs", "webRequest", "debugger", "scripting"],
+  "permissions": ["cookies", "alarms", "storage", "tabs", "webRequest", "debugger", "scripting", "notifications"],
   "host_permissions": [
     "*://*.naukri.com/*",
     "*://*.resdex.naukri.com/*",

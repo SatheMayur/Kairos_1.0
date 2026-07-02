@@ -357,6 +357,39 @@ function getDoneUrl()    { return `${KAIROS_BASE}/api/v1/sourcing/naukri-resdex/
 
 let _activeSearchId = null;  // prevent double-execution
 
+// Auto-refresh Naukri session: open resdex in foreground so user can solve CAPTCHA.
+// Called when advSearch returns 401/403 — opens an active resdex tab, shows a
+// desktop notification, then waits 18 s (enough time to solve CAPTCHA) before retry.
+async function refreshNaukriSession() {
+  const tabs = await new Promise(r =>
+    chrome.tabs.query({ url: "*://resdex.naukri.com/*" }, r)
+  );
+  if (tabs.length > 0) {
+    // Bring tab to foreground and reload
+    await new Promise(r => chrome.tabs.update(tabs[0].id, { active: true }, r));
+    await new Promise(r => chrome.tabs.reload(tabs[0].id, {}, r));
+    console.log("[KairosSpy] Activated + reloaded resdex tab", tabs[0].id, "for session refresh");
+  } else {
+    await new Promise(r =>
+      chrome.tabs.create({ url: "https://resdex.naukri.com/v3?activeTab=advSrch", active: true }, r)
+    );
+    console.log("[KairosSpy] Opened active resdex tab for session refresh / CAPTCHA");
+  }
+  // Notify user to solve CAPTCHA if it appears
+  try {
+    chrome.notifications.create("kairos-session", {
+      type: "basic",
+      iconUrl: "icon48.png",
+      title: "Kairos: Naukri Session Refresh",
+      message: "Naukri ne session block kiya. resdex.naukri.com khula hai — agar CAPTCHA aaye toh 18 seconds mein solve karo.",
+      priority: 2,
+    });
+  } catch (_) {}
+  // Wait 18 s — gives user time to solve CAPTCHA if shown
+  await new Promise(r => setTimeout(r, 18000));
+  await tryPush("session_refresh_after_captcha");
+}
+
 async function executeBrowserSearch(job) {
   const { id, keywords, location, experience_min, experience_max, limit } = job;
   if (_activeSearchId === id) return;
@@ -431,9 +464,12 @@ async function executeBrowserSearch(job) {
     },
   };
 
-  let tuples = [], total = 0, error = null;
-  try {
-    const resp = await fetch(SEARCH_URL, {
+  let tuples = [], total = 0, error = null, sid = 0;
+
+  // Helper: fire one advSearch request with a fresh txId each time
+  const doAdvSearch = () => {
+    const newTxId = "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8);
+    return fetch(SEARCH_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -443,29 +479,48 @@ async function executeBrowserSearch(job) {
         "systemid": "employer",
         "origin": "https://resdex.naukri.com",
         "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
-        "x-transaction-id": txId,
+        "x-transaction-id": newTxId,
       },
-      credentials: "include",  // send Chrome's browser cookies
+      credentials: "include",
       body: JSON.stringify(body),
     });
-    const data = await resp.json();
-    const preview = JSON.stringify(data).slice(0, 300);
-    console.log("[KairosSpy] advSearch response:", resp.status, preview);
+  };
+
+  try {
+    let resp = await doAdvSearch();
+    let data = await resp.json();
+    console.log("[KairosSpy] advSearch response:", resp.status, JSON.stringify(data).slice(0, 300));
+
+    // Session expired / CAPTCHA / INVALID_DEVICE → reload resdex tab and retry once
     if (!resp.ok) {
-      error = `HTTP ${resp.status}: ${preview}`;
+      console.warn("[KairosSpy] advSearch blocked (status=" + resp.status + ") — refreshing Naukri session and retrying...");
+      await refreshNaukriSession();
+      resp = await doAdvSearch();
+      data = await resp.json();
+      console.log("[KairosSpy] advSearch retry:", resp.status, JSON.stringify(data).slice(0, 300));
+    }
+
+    if (!resp.ok) {
+      error = `HTTP ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`;
     } else {
       tuples = data.tuples || [];
       total  = data.totalResumes || tuples.length;
-      const sid = data.sid || 0;
+      sid    = data.sid || 0;
       console.log("[KairosSpy] Browser search returned", tuples.length, "/", total, "for", kwStr);
 
       // Fetch phone+email for each candidate using Chrome's live session
       // (Python can't do this — Naukri rejects non-browser requests with INVALID_DEVICE)
+      if (!companyId || !userId) {
+        console.warn("[KairosSpy] Cannot fetch contacts: companyId=", companyId, "userId=", userId,
+          "— check UNPC/UNCC cookies");
+      }
       const contactUrl = `https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-services/v0/companies/${companyId}/recruiters/${userId}/jsprofile/contactdetails`;
+      console.log("[KairosSpy] Contact fetch URL template:", contactUrl.replace(String(companyId), "CID").replace(userId, "UID"));
       let fetched = 0;
       for (let i = 0; i < tuples.length; i++) {
         const key = tuples[i].key;
         if (!key) continue;
+        const reqBody = JSON.stringify({ key, hfFlowName: "search", hiringForId: "", source: "srp", paramString: "", fetchAppInstalledDetails: true, sid });
         try {
           const cr = await fetch(contactUrl, {
             method: "POST",
@@ -480,18 +535,26 @@ async function executeBrowserSearch(job) {
               "x-transaction-id": "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8),
             },
             credentials: "include",
-            body: JSON.stringify({ key, hfFlowName: "search", hiringForId: "", source: "srp", paramString: "", fetchAppInstalledDetails: true, sid }),
+            body: reqBody,
           });
+          const respText = await cr.text();
           if (cr.ok) {
-            const cd = await cr.json();
+            let cd = {};
+            try { cd = JSON.parse(respText); } catch (_) {}
+            console.log("[KairosSpy] Contact[" + i + "] HTTP", cr.status, "| parsedPhoneNos:", (cd.parsedPhoneNos||[]).length, "phoneNo:", cd.phoneNo, "email:", cd.email);
             const parsedPhones = (cd.parsedPhoneNos || []).filter(p => p.validIndianPhoneNumber).map(p => p.number);
             const phone = parsedPhones[0] || cd.phoneNo || cd.mobileNo || "";
             const email = cd.email || "";
             if (phone) { tuples[i]._phone = phone; fetched++; }
             if (email) tuples[i]._email = email;
+            // Forward to captured-calls so server can show it in the debug viewer
+            forwardCall({ url: contactUrl, method: "POST", postData: reqBody, status: cr.status, responseBody: respText.slice(0, 800), source: "extension_contact", timestamp: new Date().toISOString() });
+          } else {
+            console.warn("[KairosSpy] Contact HTTP", cr.status, "for key", (key||"").slice(0,20), "body:", respText.slice(0, 300));
+            forwardCall({ url: contactUrl, method: "POST", postData: reqBody, status: cr.status, responseBody: respText.slice(0, 500), source: "extension_contact_error", timestamp: new Date().toISOString() });
           }
         } catch (ce) {
-          console.warn("[KairosSpy] Contact fetch failed for", key, ce);
+          console.warn("[KairosSpy] Contact fetch exception for", (key||"").slice(0,20), ce.message);
         }
         if (i < tuples.length - 1) await new Promise(r => setTimeout(r, 600));
       }

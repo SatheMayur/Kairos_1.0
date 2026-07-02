@@ -678,11 +678,15 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
     naukri_contacts_n = src_diag.get("naukri_contacts_fetched", 0)
     naukri_err        = src_diag.get("naukri_error")
 
-    captcha_note = (
-        " ⚠️ Naukri blocked: CAPTCHA required — open resdex.naukri.com in browser, "
-        "do a manual search, then refresh cookies via Naukri Launcher."
-        if naukri_err == "captcha_required" else ""
-    )
+    if naukri_err == "captcha_required":
+        captcha_note = (
+            " ⚠️ Naukri: session expired — extension ne auto-refresh try kiya."
+            " Agar phir bhi 0 Naukri candidates dikhein, resdex.naukri.com kholo aur manual search karo."
+        )
+    elif naukri_err:
+        captcha_note = f" ⚠️ Naukri error: {naukri_err[:120]}"
+    else:
+        captcha_note = ""
 
     if entries and approached > 0:
         message = (
