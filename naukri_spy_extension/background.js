@@ -390,6 +390,45 @@ async function refreshNaukriSession() {
   await tryPush("session_refresh_after_captcha");
 }
 
+// Run advSearch from inside the open resdex.naukri.com tab — this way the request
+// carries the page's anti-bot fingerprint (bswt token), which is only generated when
+// code runs in the page context, not from the service worker.
+async function doAdvSearchInTab(tabId, searchBody) {
+  const tid = "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8);
+  const searchUrl = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-listing-services/v0/search/results/advSearch";
+  try {
+    const rs = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: async (u, b, t) => {
+        try {
+          const r = await fetch(u, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json", "accept": "application/json",
+              "appid": "109", "clientid": "d3skt0p", "systemid": "employer",
+              "origin": "https://resdex.naukri.com",
+              "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
+              "x-transaction-id": t,
+            },
+            credentials: "include",
+            body: JSON.stringify(b),
+          });
+          return { status: r.status, text: await r.text() };
+        } catch (e) { return { error: e.message }; }
+      },
+      args: [searchUrl, searchBody, tid],
+    });
+    const res = rs[0]?.result;
+    if (res && !res.error) {
+      console.log("[KairosSpy] doAdvSearchInTab (tab context) status:", res.status);
+      return res;
+    }
+  } catch (e) {
+    console.warn("[KairosSpy] doAdvSearchInTab failed:", e.message);
+  }
+  return null;
+}
+
 async function executeBrowserSearch(job) {
   const { id, keywords, location, experience_min, experience_max, limit } = job;
   if (_activeSearchId === id) return;
@@ -466,48 +505,55 @@ async function executeBrowserSearch(job) {
 
   let tuples = [], total = 0, error = null, sid = 0;
 
-  // Helper: fire one advSearch request with a fresh txId each time
-  const doAdvSearch = () => {
-    const newTxId = "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8);
-    return fetch(SEARCH_URL, {
+  // Find an open resdex tab — page-context searches carry valid anti-bot fingerprint
+  const resdexTabs = await new Promise(r => chrome.tabs.query({ url: "*://resdex.naukri.com/*", status: "complete" }, r));
+  const resdexTabId = resdexTabs.length > 0 ? resdexTabs[0].id : null;
+  console.log("[KairosSpy] resdex tab available:", resdexTabId != null, resdexTabId);
+
+  // doSearch: tries tab-context first (avoids bswt/CAPTCHA), falls back to SW fetch
+  const doSearch = async () => {
+    if (resdexTabId) {
+      const res = await doAdvSearchInTab(resdexTabId, body);
+      if (res) return res;
+      console.warn("[KairosSpy] Tab-context search failed, falling back to SW fetch");
+    }
+    const tid = "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8);
+    const r = await fetch(SEARCH_URL, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
-        "accept": "application/json",
-        "appid": "109",
-        "clientid": "d3skt0p",
-        "systemid": "employer",
+        "Content-Type": "application/json", "accept": "application/json",
+        "appid": "109", "clientid": "d3skt0p", "systemid": "employer",
         "origin": "https://resdex.naukri.com",
         "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
-        "x-transaction-id": newTxId,
+        "x-transaction-id": tid,
       },
       credentials: "include",
       body: JSON.stringify(body),
     });
+    return { status: r.status, text: await r.text() };
   };
 
   try {
-    let resp = await doAdvSearch();
-    let rawText1 = await resp.text();
+    let res = await doSearch();
+    let rawText1 = res.text;
     let data;
     try { data = JSON.parse(rawText1); } catch(_) { data = { _raw: rawText1.slice(0, 500) }; }
-    console.log("[KairosSpy] advSearch response:", resp.status, JSON.stringify(data).slice(0, 300));
-    // Forward to server so we can diagnose in /captured-calls?fmt=html
-    forwardCall({ url: SEARCH_URL, method: "POST", status: resp.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch", timestamp: new Date().toISOString() });
+    console.log("[KairosSpy] advSearch response:", res.status, JSON.stringify(data).slice(0, 300));
+    forwardCall({ url: SEARCH_URL, method: "POST", status: res.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch", timestamp: new Date().toISOString() });
 
-    // Session expired / CAPTCHA / INVALID_DEVICE → reload resdex tab and retry once
-    if (!resp.ok) {
-      console.warn("[KairosSpy] advSearch blocked (status=" + resp.status + ") — refreshing Naukri session and retrying...");
+    // Still blocked after tab-context attempt → refresh session and retry once
+    if (res.status >= 400) {
+      console.warn("[KairosSpy] advSearch blocked (status=" + res.status + ") — refreshing Naukri session and retrying...");
       await refreshNaukriSession();
-      resp = await doAdvSearch();
-      rawText1 = await resp.text();
+      res = await doSearch();
+      rawText1 = res.text;
       try { data = JSON.parse(rawText1); } catch(_) { data = { _raw: rawText1.slice(0, 500) }; }
-      console.log("[KairosSpy] advSearch retry:", resp.status, JSON.stringify(data).slice(0, 300));
-      forwardCall({ url: SEARCH_URL, method: "POST", status: resp.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch_retry", timestamp: new Date().toISOString() });
+      console.log("[KairosSpy] advSearch retry:", res.status, JSON.stringify(data).slice(0, 300));
+      forwardCall({ url: SEARCH_URL, method: "POST", status: res.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch_retry", timestamp: new Date().toISOString() });
     }
 
-    if (!resp.ok) {
-      error = `HTTP ${resp.status}: ${JSON.stringify(data).slice(0, 200)}`;
+    if (res.status >= 400) {
+      error = `HTTP ${res.status}: ${JSON.stringify(data).slice(0, 200)}`;
     } else {
       tuples = data.tuples || [];
       total  = data.totalResumes || tuples.length;
