@@ -371,7 +371,7 @@ async def source_candidates_for_job_live_import_with_retry(
     very_broad = ([" ".join(title_words)] if title_words else top_skills) or primary
 
     logger.info(
-        "JD keyword extraction for job %d: title=%r → keywords=%s | skills=%s | city=%s",
+        "JD keyword extraction for job %d: title=%r -> keywords=%s | skills=%s | city=%s",
         job.id, title_raw, auto_keywords, top_skills, city_only,
     )
 
@@ -848,7 +848,7 @@ async def _source_from_apna_with_keywords(
 
         reachable = sum(1 for r in results if r.phone or r.email)
         logger.info(
-            "Apna live search: %d raw → %d parsed, %d reachable for job %d (keywords=%s, location=%s)",
+            "Apna live search: %d raw -> %d parsed, %d reachable for job %d (keywords=%s, location=%s)",
             len(raw_list), len(results), reachable, job.id, keywords, location,
         )
         return results

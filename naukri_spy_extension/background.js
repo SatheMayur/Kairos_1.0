@@ -488,16 +488,22 @@ async function executeBrowserSearch(job) {
 
   try {
     let resp = await doAdvSearch();
-    let data = await resp.json();
+    let rawText1 = await resp.text();
+    let data;
+    try { data = JSON.parse(rawText1); } catch(_) { data = { _raw: rawText1.slice(0, 500) }; }
     console.log("[KairosSpy] advSearch response:", resp.status, JSON.stringify(data).slice(0, 300));
+    // Forward to server so we can diagnose in /captured-calls?fmt=html
+    forwardCall({ url: SEARCH_URL, method: "POST", status: resp.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch", timestamp: new Date().toISOString() });
 
     // Session expired / CAPTCHA / INVALID_DEVICE → reload resdex tab and retry once
     if (!resp.ok) {
       console.warn("[KairosSpy] advSearch blocked (status=" + resp.status + ") — refreshing Naukri session and retrying...");
       await refreshNaukriSession();
       resp = await doAdvSearch();
-      data = await resp.json();
+      rawText1 = await resp.text();
+      try { data = JSON.parse(rawText1); } catch(_) { data = { _raw: rawText1.slice(0, 500) }; }
       console.log("[KairosSpy] advSearch retry:", resp.status, JSON.stringify(data).slice(0, 300));
+      forwardCall({ url: SEARCH_URL, method: "POST", status: resp.status, responseBody: rawText1.slice(0, 800), source: "extension_advsearch_retry", timestamp: new Date().toISOString() });
     }
 
     if (!resp.ok) {
