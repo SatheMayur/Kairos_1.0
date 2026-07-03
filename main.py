@@ -12,10 +12,10 @@ from app.database import init_db, AsyncSessionLocal
 from app.api import api_router
 from app.api.ui import router as ui_router
 from app.jobs.scheduler import start_scheduler, stop_scheduler
-from app.startup_seed import seed_if_empty
+from app.startup_seed import seed_if_empty, ensure_admin_user
 from app.utils.logging import configure_logging
 from app.config import get_settings
-from app.security import OwnerAuthMiddleware
+from app.security import OwnerAuthMiddleware, router as auth_router
 
 configure_logging()
 settings = get_settings()
@@ -27,6 +27,7 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSessionLocal() as session:
         await seed_if_empty(session)
+        await ensure_admin_user(session)
     start_scheduler()
     yield
     stop_scheduler()
@@ -104,8 +105,14 @@ app.mount(
     name="static",
 )
 
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return RedirectResponse("/static/kg-logo.png")
+
+
 app.include_router(api_router, prefix="/api/v1")
 app.include_router(ui_router)
+app.include_router(auth_router)
 
 
 @app.get("/health", tags=["system"])

@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.job import Job
 from app.services.sourcing import source_candidates_for_job
 from app.config import get_settings
@@ -25,6 +26,7 @@ settings = get_settings()
 
 _pending_queue: deque = deque(maxlen=20)   # dicts: {id, keywords, location, ...}
 _search_results: dict = {}                 # id → list[dict] candidate tuples
+_last_relay_poll: float = 0.0              # epoch of the last /pending-search poll (relay heartbeat)
 
 # Auto-load persisted cookies on module import (survives server restarts)
 _COOKIE_FILE = Path(__file__).parent.parent.parent / ".naukri_cookies.txt"
@@ -56,6 +58,7 @@ class NaukriSearchRequest(BaseModel):
 async def search_naukri_resdex(
     payload: NaukriSearchRequest,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Live Naukri Resdex candidate search.
 
@@ -99,53 +102,60 @@ async def search_naukri_resdex(
 
     candidates = None
     via_browser = False
+    _relay_sid = 0
 
+    # Relay-FIRST: the Playwright relay drives the real Naukri search form. We DON'T
+    # auto-unlock phone/email (skip_contacts=True) — that spends Naukri view quota.
+    # Contacts load only when the user clicks "Get contact" on a row (per-row endpoint).
     try:
-        candidates = await adapter.search(
+        result = await _queue_browser_search_and_wait(
             keywords=payload.keywords,
             location=payload.location,
             experience_min=payload.experience_min,
             experience_max=payload.experience_max,
             limit=payload.limit,
+            active_in=[7, 15],     # merge last-7-day (freshest) + last-15-day candidates
+            skip_contacts=True,
         )
-    except RuntimeError as exc:
-        if "captcha" not in str(exc):
-            raise
-        # CAPTCHA blocked — fall back to browser extension relay
-        logger.info("Direct search CAPTCHA-blocked; routing through extension relay")
+        if result.get("error"):
+            raise HTTPException(status_code=503, detail=f"Relay search failed: {result['error']}")
+        raw_tuples = result.get("tuples") or []
+        _relay_sid = result.get("sid") or 0   # needed for later per-row contact unlock
+        candidates = [adapter._to_raw(t) for t in raw_tuples]
+        # DO NOT surface phone/email here. Contacts are fetched ONLY on explicit click
+        # (per-row "Get contact" -> /naukri-resdex/contact). We deliberately ignore any
+        # _phone/_email that may ride along on a tuple (e.g. an already-viewed candidate
+        # or a stale relay result) so search results NEVER auto-reveal contacts.
+        for cand, t in zip(candidates, raw_tuples):
+            cand.phone = None
+            cand.whatsapp = None
+            cand.email = None
+            # Recency the relay tagged during the 7/15-day merge (7 = active in last 7
+            # days, 15 = active in 8-15 days). Surfaced in the UI, no filter needed.
+            cand.recency_days = t.get("_recency_days")
+        via_browser = True
+        _rc = sum(1 for c in candidates if getattr(c, "recency_days", None))
+        logger.info("Relay returned %d candidates (contacts NOT surfaced; %d recency-tagged)",
+                    len(candidates), _rc)
+    except TimeoutError:
+        # No relay serving — fall back to a direct Python search (contacts unavailable).
+        logger.info("No relay serving; falling back to direct Python search (no contacts)")
         try:
-            result = await _queue_browser_search_and_wait(
+            candidates = await adapter.search(
                 keywords=payload.keywords,
                 location=payload.location,
                 experience_min=payload.experience_min,
                 experience_max=payload.experience_max,
                 limit=payload.limit,
             )
-            if result.get("error"):
-                raise HTTPException(
-                    status_code=503,
-                    detail=f"Extension search failed: {result['error']}",
-                )
-            # Convert raw tuples → RawCandidate via adapter
-            raw_tuples = result.get("tuples") or []
-            candidates = [adapter._to_raw(t) for t in raw_tuples]
-            # Extension pre-fetches contacts — apply _phone/_email if present
-            for cand, t in zip(candidates, raw_tuples):
-                if t.get("_phone"):
-                    cand.phone    = t["_phone"]
-                    cand.whatsapp = t["_phone"]
-                if t.get("_email"):
-                    cand.email = t["_email"]
-            via_browser = True
-            logger.info("Extension relay returned %d candidates (%d with phone)",
-                        len(candidates), sum(1 for c in candidates if c.phone))
-        except TimeoutError as te:
+        except RuntimeError as exc:
+            if "captcha" not in str(exc):
+                raise
             raise HTTPException(
                 status_code=503,
                 detail=(
-                    "⚠️ Naukri CAPTCHA detected. Extension relay timed out — "
-                    "make sure the Kairos Chrome extension is active and "
-                    "resdex.naukri.com is open in a tab."
+                    "⚠️ Naukri needs the relay. Start it (double-click relay_service.bat "
+                    "or it auto-starts at login), keep resdex.naukri.com logged in, then retry."
                 ),
             )
 
@@ -163,7 +173,7 @@ async def search_naukri_resdex(
             "saved": 0,
             "preview": True,
             "via_browser": via_browser,
-            "sid": getattr(adapter, "_last_sid", 0),
+            "sid": _relay_sid or getattr(adapter, "_last_sid", 0),
             "candidates": [
                 {
                     "name": c.name,
@@ -177,6 +187,9 @@ async def search_naukri_resdex(
                     "education": c.education,
                     "source_ref": c.source_ref,
                     "resume_url": c.resume_url,
+                    "phone": c.phone or c.whatsapp or "",
+                    "email": c.email or "",
+                    "recency_days": getattr(c, "recency_days", None),
                 }
                 for c in candidates
             ],
@@ -209,35 +222,117 @@ async def search_naukri_resdex(
 
 @router.get("/naukri-resdex/pending-search")
 async def get_pending_search():
-    """Extension polls this every 2s. Returns the next pending search or null."""
+    """Relay/extension polls this every 2s. Returns the next pending search or null.
+    Each poll updates the relay heartbeat used by /relay-status."""
+    global _last_relay_poll
+    import time as _t
+    _last_relay_poll = _t.time()
     if not _pending_queue:
         return {"pending": None}
     return {"pending": _pending_queue[0]}
+
+
+@router.get("/naukri-resdex/relay-status")
+async def relay_status():
+    """Is a Naukri relay (Playwright scout --relay) currently running?
+    True if it polled pending-search within the last 10 seconds."""
+    import time as _t
+    ago = _t.time() - _last_relay_poll if _last_relay_poll else 1e9
+    return {"alive": ago < 10, "seconds_ago": round(ago, 1) if _last_relay_poll else None}
 
 
 class BrowserSearchResult(BaseModel):
     search_id: str
     tuples: list[dict] = []   # raw Naukri tuples from advSearch response
     total: int = 0
+    sid: int = 0              # Naukri search session id — needed for later contact unlock
+    via: str = ""             # "relay" = Playwright scout (authoritative, does recency merge)
     error: Optional[str] = None
 
 
 @router.post("/naukri-resdex/search-done")
-async def search_done(payload: BrowserSearchResult):
-    """Extension calls this after it executes the search from the browser."""
+async def search_done(payload: BrowserSearchResult, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Relay/extension calls this after it executes the search from the browser.
+
+    The old Chrome extension ALSO polls /pending-search and posts here, but it does a
+    plain search (no 7/15-day recency merge) and usually posts FIRST. When a Playwright
+    relay is running (the authoritative source), we IGNORE non-relay posts so the tagged,
+    recency-merged result wins instead of the extension's untagged one."""
+    import time as _t
+    relay_alive = _last_relay_poll and (_t.time() - _last_relay_poll < 12)
+    if relay_alive and payload.via != "relay":
+        logger.info("Ignoring non-relay search-done for id=%s (relay is authoritative)", payload.search_id)
+        return {"ok": True, "ignored": "relay_authoritative"}
+
     # Remove from queue
     if _pending_queue and _pending_queue[0].get("id") == payload.search_id:
         _pending_queue.popleft()
     _search_results[payload.search_id] = {
         "tuples": payload.tuples,
         "total": payload.total,
+        "sid": payload.sid,
         "error": payload.error,
     }
     logger.info(
-        "Browser search relay done: id=%s tuples=%d total=%d error=%s",
-        payload.search_id, len(payload.tuples), payload.total, payload.error,
+        "Search relay done: id=%s tuples=%d total=%d via=%s",
+        payload.search_id, len(payload.tuples), payload.total, payload.via or "?",
     )
     return {"ok": True}
+
+
+# ── Browser-relay CONTACT queue (single-candidate unlock on explicit click) ────
+# Same pattern as the search queue: the /contact endpoint queues a contact request,
+# the relay (which has the live browser session) does the contactdetails fetch, and
+# posts the result back. This is the only reliable path — direct Python get_contact
+# returns INVALID_DEVICE.
+_pending_contact: "deque" = deque(maxlen=50)
+_contact_results: dict = {}
+
+
+@router.get("/naukri-resdex/pending-contact")
+async def get_pending_contact():
+    """Relay polls this. Returns the next queued single-contact request or null."""
+    global _last_relay_poll
+    import time as _t
+    _last_relay_poll = _t.time()
+    if not _pending_contact:
+        return {"pending": None}
+    return {"pending": _pending_contact[0]}
+
+
+class BrowserContactResult(BaseModel):
+    contact_id: str
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    error: Optional[str] = None
+
+
+@router.post("/naukri-resdex/contact-done")
+async def contact_done(payload: BrowserContactResult, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Relay posts a single-contact result here."""
+    if _pending_contact and _pending_contact[0].get("id") == payload.contact_id:
+        _pending_contact.popleft()
+    _contact_results[payload.contact_id] = {
+        "phone": payload.phone, "email": payload.email, "error": payload.error,
+    }
+    return {"ok": True}
+
+
+async def _queue_contact_and_wait(key: str, sid: int, timeout: float = 60.0) -> dict:
+    """Queue a single-contact unlock for the relay; wait up to `timeout`s for the result."""
+    cid = _uuid.uuid4().hex[:12]
+    _pending_contact.append({"id": cid, "key": key, "sid": sid or 0})
+    logger.info("Queued relay contact id=%s key=%s... sid=%s", cid, key[:16], sid)
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(0.5)
+        if cid in _contact_results:
+            return _contact_results.pop(cid)
+    try:
+        _pending_contact.remove(next(x for x in _pending_contact if x.get("id") == cid))
+    except (StopIteration, ValueError):
+        pass
+    raise TimeoutError("contact relay timed out — is the relay running?")
 
 
 @router.get("/naukri-resdex/search-result/{search_id}")
@@ -255,8 +350,25 @@ async def _queue_browser_search_and_wait(
     experience_max,
     limit: int,
     timeout: float = 65.0,
+    active_in: "int | list | None" = None,
+    skip_contacts: bool = False,
 ) -> list[dict]:
-    """Queue a search for the extension, wait up to `timeout` seconds for result."""
+    """Queue a search for the relay, wait up to `timeout` seconds for result.
+    active_in=7 (or [7,15]) => narrow to last N days (a list merges windows, freshest
+    first); skip_contacts=True => don't unlock phone/email."""
+    import time as _t
+    now = _t.time()
+    # Prune abandoned pending searches (their waiter already timed out) so the relay
+    # serves THIS fresh request promptly instead of churning through stale ones —
+    # each serve takes ~30s, so a couple of stale items would push us past the timeout.
+    while _pending_queue and (now - _pending_queue[0].get("queued_at", 0)) > 130:
+        stale = _pending_queue.popleft()
+        logger.info("Pruned stale pending search id=%s", stale.get("id"))
+    # Cap the results cache so it can't grow unbounded across many searches.
+    if len(_search_results) > 40:
+        for old in list(_search_results.keys())[:-20]:
+            _search_results.pop(old, None)
+
     sid = _uuid.uuid4().hex[:12]
     _pending_queue.append({
         "id": sid,
@@ -265,8 +377,12 @@ async def _queue_browser_search_and_wait(
         "experience_min": experience_min,
         "experience_max": experience_max,
         "limit": limit,
+        "active_in": active_in,
+        "skip_contacts": skip_contacts,
+        "queued_at": now,
     })
-    logger.info("Queued browser-proxy search id=%s kw=%s", sid, keywords)
+    logger.info("Queued browser-proxy search id=%s kw=%s active_in=%s skip_contacts=%s",
+                sid, keywords, active_in, skip_contacts)
 
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
@@ -287,7 +403,7 @@ class CookieUpdateRequest(BaseModel):
 
 
 @router.post("/naukri-resdex/update-cookies")
-async def update_naukri_cookies(payload: CookieUpdateRequest):
+async def update_naukri_cookies(payload: CookieUpdateRequest, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Update Naukri Resdex cookies in memory and persist to .naukri_cookies.txt."""
     from app.adapters.registry import reset_registry
     from app.adapters.naukri_resdex import _extract_account
@@ -332,7 +448,7 @@ class ContactRequest(BaseModel):
 
 
 @router.post("/naukri-resdex/contact")
-async def naukri_get_contact(payload: ContactRequest):
+async def naukri_get_contact(payload: ContactRequest, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Fetch phone + email for one Naukri candidate. Costs 1 view from quota."""
     from app.adapters.naukri_resdex import NaukriResdexAdapter
 
@@ -355,13 +471,31 @@ async def naukri_get_contact(payload: ContactRequest):
     candidate_key = parts[2]
     sid = payload.sid or 0
 
-    logger.info("Naukri get_contact: key=%s... sid=%s", candidate_key[:16], sid)
+    # Relay-FIRST: the browser relay has the live session; direct Python get_contact
+    # returns INVALID_DEVICE. If a relay is running, route the single unlock through it.
+    import time as _t
+    relay_alive = _last_relay_poll and (_t.time() - _last_relay_poll < 12)
+    if relay_alive:
+        logger.info("Naukri get_contact via RELAY: key=%s... sid=%s", candidate_key[:16], sid)
+        try:
+            r = await _queue_contact_and_wait(candidate_key, sid)
+            if r.get("error"):
+                raise HTTPException(status_code=502, detail=f"Relay contact failed: {r['error']}")
+            if not r.get("phone") and not r.get("email"):
+                return {"phone": None, "email": None,
+                        "detail": "No contact available for this candidate (or Naukri view quota exhausted)."}
+            return {"phone": r.get("phone"), "email": r.get("email")}
+        except TimeoutError:
+            logger.warning("Relay contact timed out; falling back to direct Python get_contact")
+
+    # Fallback: direct Python (usually INVALID_DEVICE unless already unlocked)
+    logger.info("Naukri get_contact (Python fallback): key=%s... sid=%s", candidate_key[:16], sid)
     result = await adapter.get_contact(candidate_key, sid=sid)
 
     if "error" in result:
         err = result["error"]
         if err == "session_expired":
-            raise HTTPException(status_code=401, detail=result["detail"])
+            raise HTTPException(status_code=401, detail=result.get("detail", "session expired — start the relay"))
         if err == "quota_exhausted":
             raise HTTPException(status_code=402, detail=result["detail"])
         return result
@@ -373,6 +507,7 @@ class CapturedCall(BaseModel):
     url: str
     method: str
     postData: Optional[str] = None
+    requestHeaders: Optional[dict] = None
     status: Optional[int] = None
     responseBody: Optional[str] = None
     timestamp: Optional[str] = None
@@ -382,7 +517,7 @@ class CapturedCall(BaseModel):
 _captured_calls: list[dict] = []   # in-memory ring buffer, last 500 calls
 
 @router.post("/naukri-resdex/captured-call")
-async def receive_captured_call(payload: CapturedCall):
+async def receive_captured_call(payload: CapturedCall, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Receive a captured API call from the Chrome extension (CDP / fetch hook / XHR hook)."""
     import json as _json
     call = payload.model_dump()
@@ -392,17 +527,21 @@ async def receive_captured_call(payload: CapturedCall):
 
     url_lower = payload.url.lower()
     is_contact = any(k in url_lower for k in ("contact", "phone", "email", "viewprofile"))
-    if is_contact or "resdex" in payload.url:
+    is_advsearch = "advSearch" in payload.url or "advSrch" in payload.url
+    if is_contact or is_advsearch:
         try:
             body_preview = _json.loads(payload.responseBody or "")
         except Exception:
             body_preview = (payload.responseBody or "")[:300]
         level = logger.warning if is_contact else logger.info
+        hdrs_preview = ""
+        if payload.requestHeaders:
+            hdrs_preview = f" | req-headers: {list(payload.requestHeaders.keys())}"
         level(
-            "%s CDP [%s] %d %s | body: %s",
-            "*** CONTACT ***" if is_contact else "captured",
+            "%s [%s] %d %s%s | body: %s",
+            "*** CONTACT ***" if is_contact else "advSearch",
             payload.method, payload.status or 0,
-            payload.url[:120], str(body_preview)[:300],
+            payload.url[:120], hdrs_preview, str(body_preview)[:300],
         )
     return {"stored": True, "total": len(_captured_calls)}
 
@@ -441,6 +580,7 @@ async def list_captured_calls(fmt: Optional[str] = None):
 """)
 
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="icon" type="image/png" href="/static/kg-logo.png">
 <title>Kairos — Captured Naukri Calls ({len(_captured_calls)})</title>
 <style>
   body{{font-family:-apple-system,sans-serif;font-size:12px;margin:0;background:#f9f9f9}}
@@ -524,7 +664,7 @@ async def naukri_resdex_quota():
 # MUST be last — /{job_id} catches everything above if declared first
 
 @router.post("/{job_id}")
-async def run_sourcing(job_id: int, db: AsyncSession = Depends(get_db)):
+async def run_sourcing(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Trigger Apify sourcing for a job — searches LinkedIn + Naukri, scores and stores candidates."""
     if not settings.apify_api_token:
         raise HTTPException(
