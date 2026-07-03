@@ -5,7 +5,8 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import and_, func, or_, select
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.job import Job, JobStatus
 from app.schemas.job import JobCreate, JobRead, JobDetailRead, JobUpdate, JDAnalysisResult, ToggleActiveRequest
 from app.services.jd_analyzer import analyze_jd
@@ -14,6 +15,7 @@ from app.services.sourcing import (
     source_candidates_for_job_live_import,
     source_candidates_for_job_live_import_with_retry,
     source_candidates_mixed_portals,
+    source_recent_top_candidates,
 )
 from app.utils.logging import get_logger
 
@@ -192,7 +194,7 @@ async def _bg_auto_source_job(job_id: int) -> None:
 
 
 @router.post("", response_model=JobRead, status_code=status.HTTP_201_CREATED)
-async def create_job(payload: JobCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def create_job(payload: JobCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Create a job requisition. Immediately imports local matches; then kicks off
     a background Apna live search so candidates populate within seconds."""
     job = Job(**payload.model_dump())
@@ -205,7 +207,7 @@ async def create_job(payload: JobCreate, background_tasks: BackgroundTasks, db: 
 
 
 @router.post("/analyze-jd", response_model=JDAnalysisResult)
-async def analyze_jd_text(raw_jd: str, db: AsyncSession = Depends(get_db)):
+async def analyze_jd_text(raw_jd: str, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Parse a JD string and return extracted fields (rules-based; does not save)."""
     parsed = analyze_jd(raw_jd)
     await _bank_jd(db, title=parsed.title, raw_text=raw_jd, source="PASTE")
@@ -213,7 +215,7 @@ async def analyze_jd_text(raw_jd: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/analyze-jd-file", response_model=JDAnalysisResult)
-async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depends(get_db)):
+async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Upload a JD file (PDF / DOC / DOCX / TXT), extract its text, and return the
     parsed job fields for the recruiter to review (does NOT create the job)."""
     import io
@@ -262,7 +264,7 @@ async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depen
 
 
 @router.post("/from-jd", response_model=JobRead, status_code=status.HTTP_201_CREATED)
-async def create_job_from_jd(raw_jd: str, db: AsyncSession = Depends(get_db)):
+async def create_job_from_jd(raw_jd: str, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Analyze JD text and immediately create + save a job record."""
     parsed = analyze_jd(raw_jd)
     job = Job(
@@ -287,7 +289,7 @@ async def create_job_from_jd(raw_jd: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/create-with-auto-source", status_code=status.HTTP_201_CREATED)
-async def create_job_with_auto_source(payload: JobCreate, db: AsyncSession = Depends(get_db)):
+async def create_job_with_auto_source(payload: JobCreate, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Create a job, then automatically import matching local candidates.
     
     Uses only location and job-title matching. No scoring module is used.
@@ -327,6 +329,7 @@ async def list_jobs(
     skip: int = 0,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     query = select(Job).offset(skip).limit(limit).order_by(Job.created_at.desc())
     if active_only is True:
@@ -340,7 +343,7 @@ async def list_jobs(
 
 
 @router.get("/{job_id}", response_model=JobDetailRead)
-async def get_job(job_id: int, db: AsyncSession = Depends(get_db)):
+async def get_job(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     job = await _get_or_404(job_id, db)
     return job
 
@@ -349,6 +352,7 @@ async def get_job(job_id: int, db: AsyncSession = Depends(get_db)):
 async def update_job(
     job_id: int, payload: JobUpdate, background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Update job fields.
 
@@ -401,7 +405,7 @@ async def update_job(
 
 
 @router.get("/{job_id}/keyword-preview")
-async def keyword_preview(job_id: int, db: AsyncSession = Depends(get_db)):
+async def keyword_preview(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Preview the search keywords the system will extract from this job's JD.
 
     Lets the UI show recruiters EXACTLY what will be sent to Apna before they
@@ -422,7 +426,7 @@ async def keyword_preview(job_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{job_id}/toggle-active", response_model=JobRead)
-async def toggle_active(job_id: int, payload: ToggleActiveRequest, db: AsyncSession = Depends(get_db)):
+async def toggle_active(job_id: int, payload: ToggleActiveRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Toggle a job between Active and Non-Active.
 
     When deactivating, a reason is required (PAUSED, CLOSED, TESTING,
@@ -461,7 +465,7 @@ async def toggle_active(job_id: int, payload: ToggleActiveRequest, db: AsyncSess
 
 
 @router.post("/{job_id}/archive", response_model=JobRead)
-async def archive_job(job_id: int, db: AsyncSession = Depends(get_db)):
+async def archive_job(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Archive a job: mark it CLOSED and hide it from active lists. Reversible,
     keeps all candidates/history. This is the safe alternative to deleting a job
     that already has applicants."""
@@ -472,7 +476,7 @@ async def archive_job(job_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{job_id}/reopen", response_model=JobRead)
-async def reopen_job(job_id: int, db: AsyncSession = Depends(get_db)):
+async def reopen_job(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Re-activate an archived/paused job."""
     job = await _get_or_404(job_id, db)
     job.activate()
@@ -480,7 +484,7 @@ async def reopen_job(job_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depends(get_db)):
+async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "HR_MANAGER"))):
     """Delete a job. Guarded: if the job has any candidates/applications, deletion
     is refused (409) and the recruiter is told to archive instead — unless force=true.
 
@@ -529,7 +533,7 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
 
 
 @router.post("/{job_id}/source", summary="Trigger candidate sourcing for a job")
-async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: AsyncSession = Depends(get_db)):
+async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Search Apna live portals, import candidates, then immediately approach each
     reachable one. Retries up to 4 times with broadening strategies so you always
     get results. After sourcing, automatically contacts found candidates via WhatsApp
@@ -635,118 +639,79 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
     }
 
 
-@router.post("/{job_id}/source-mixed", summary="Source from Apna + Naukri combined, then approach")
-async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)):
-    """Source candidates from BOTH Apna Hire and Naukri Resdex in parallel (~10 each),
-    then immediately approach every reachable one. Existing source pipeline untouched."""
-    from app.services.auto_outreach import contact_job_entries, decide_primary_channel
-
+@router.post("/{job_id}/source-mixed", summary="Source recent (7/15-day) top-5 best-fit candidates and auto-approach them")
+async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """RECENT-TOP flow: from BOTH Apna and Naukri, pull candidates active in the last
+    7-15 days, rank each portal's pool against the JD, keep the TOP 5 best-fit per portal,
+    unlock contacts for ONLY those top picks (Apna in-search + Naukri via relay — so at
+    most ~5 Naukri views, NOT the whole pool), and AUTO-APPROACH the reachable best-fit
+    ones (WhatsApp when a phone unlocks, else email). Quota is spent only on the handful
+    we actually message. If Naukri quota runs out, flip approach=False for quota-safe
+    shortlist-only sourcing (contacts then load on explicit "Get contact" clicks)."""
     job = await _get_or_404(job_id, db)
 
-    # ── Step 1: Source from both portals ──────────────────────────────────────
-    entries, src_diag = await source_candidates_mixed_portals(job, db, apna_limit=10, naukri_limit=10)
-    logger.info(
-        "Mixed source job %d: apna=%d naukri=%d total_entries=%d",
-        job_id, src_diag.get("apna_found", 0), src_diag.get("naukri_found", 0), len(entries),
-    )
-
-    # ── Step 2: Approach every reachable candidate ────────────────────────────
-    approach_result: dict = {}
-    if entries:
-        try:
-            channel, _ = await decide_primary_channel(db)
-            from app.config import get_settings as _gs
-            approach_result = await contact_job_entries(
-                db, job, entries, channel=channel,
-                require_active_job=False,
-                require_phone=True,         # never message without a phone number
-                limit=_gs().max_outreach_per_run,
-            )
-        except Exception as exc:
-            logger.error("Mixed source approach failed for job %d: %s", job_id, exc)
-            approach_result = {"error": str(exc)[:300]}
-
+    entries, diag = await source_recent_top_candidates(job, db, pool=20, top_n=5, approach=True)
     await db.commit()
 
-    approached        = approach_result.get("contacted", 0)
-    unreachable       = approach_result.get("skipped_unreachable", 0)
-    no_phone          = approach_result.get("skipped_no_phone", 0)
-    skipped_total     = unreachable + no_phone
-    channel_used      = approach_result.get("channel", "?")
-    apna_n            = src_diag.get("apna_found", 0)
-    naukri_n          = src_diag.get("naukri_found", 0)
-    naukri_contacts_n = src_diag.get("naukri_contacts_fetched", 0)
-    naukri_err        = src_diag.get("naukri_error")
+    apna_n      = diag.get("apna_found", 0)
+    naukri_n    = diag.get("naukri_found", 0)
+    apna_top    = diag.get("apna_top", 0)
+    naukri_top  = diag.get("naukri_top", 0)
+    naukri_err  = diag.get("naukri_error")
+    contacts    = diag.get("contacts_fetched", 0)
+    approached  = diag.get("approached", 0)
+    appr        = diag.get("approach_diagnostic", {}) or {}
+    channel     = appr.get("channel", "?")
+    no_phone    = appr.get("skipped_no_phone", 0)
 
-    if naukri_err == "captcha_required":
-        captcha_note = (
-            " ⚠️ Naukri: session expired — extension ne auto-refresh try kiya."
-            " Agar phir bhi 0 Naukri candidates dikhein, resdex.naukri.com kholo aur manual search karo."
-        )
+    if naukri_err == "relay_not_running":
+        note = " ⚠️ Naukri relay band hai — relay_service.bat chalu karo (login pe auto-start hota hai)."
     elif naukri_err:
-        captcha_note = f" ⚠️ Naukri error: {naukri_err[:120]}"
+        note = f" ⚠️ Naukri: {str(naukri_err)[:120]}"
     else:
-        captcha_note = ""
+        note = ""
 
     if entries and approached > 0:
         message = (
-            f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
-            + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
-            + f") and approached {approached} via {channel_used}."
-            + (f" {skipped_total} skipped (no phone)." if skipped_total else "")
-            + captcha_note
+            f"Last 7 & 15 days top best-fit: Naukri {naukri_top}/{naukri_n}, Apna {apna_top}/{apna_n}. "
+            f"Approached {approached} via {channel} ({contacts} Naukri contacts unlocked)."
+            + (f" {no_phone} skipped (no phone)." if no_phone else "")
+            + note
         )
     elif entries:
-        already_contacted = len(entries) - skipped_total
-        if already_contacted > 0 and skipped_total == 0:
-            reason = f"all {len(entries)} already contacted previously (no duplicate messages sent)"
-        elif no_phone > 0:
-            reason = f"{no_phone} had no phone/email after contact unlock"
-        elif unreachable > 0:
-            reason = f"{unreachable} had no reachable contact info"
-        else:
-            reason = "all already contacted previously — no duplicate messages sent"
+        reason = (f"{no_phone} had no phone after unlock" if no_phone
+                  else "all already contacted previously (no duplicate messages)")
         message = (
-            f"Found {len(entries)} candidates (Apna: {apna_n}, Naukri: {naukri_n}"
-            + (f", contacts fetched: {naukri_contacts_n}" if naukri_contacts_n else "")
-            + f") — {reason}."
-            + captcha_note
+            f"Last 7 & 15 days top best-fit saved: Naukri {naukri_top}/{naukri_n}, Apna {apna_top}/{apna_n}. "
+            f"Approached 0 — {reason}."
+            + note
         )
     else:
-        has_naukri = "UNPC=" in (getattr(__import__("app.config", fromlist=["get_settings"]).get_settings(), "naukri_resdex_cookies", "") or "")
-        if naukri_err == "captcha_required":
-            message = (
-                f"Apna: {apna_n} found. "
-                "⚠️ Naukri CAPTCHA required — Naukri blocked automated requests. "
-                "Open https://resdex.naukri.com in browser, do a manual search to pass the CAPTCHA, "
-                "then refresh cookies via Naukri Launcher extension."
-            )
-        else:
-            message = (
-                f"No candidates found. Apna: {apna_n}, Naukri: {naukri_n}. "
-                + ("Naukri cookies not loaded — open Naukri in Chrome with the extension. " if not has_naukri else "")
-                + "Try broadening the job skills."
-            )
+        message = (
+            f"Koi recent candidate nahi mila. Naukri: {naukri_n}, Apna: {apna_n}."
+            + note
+            + " Job skills broaden karke dekho, ya relay/Naukri login check karo."
+        )
 
     return {
         "sourced": len(entries),
         "approached": approached,
-        "skipped_unreachable": unreachable,
-        "skipped_no_phone": no_phone,
-        "channel": channel_used,
+        "channel": channel,
         "job_id": job_id,
         "message": message,
         "apna_found": apna_n,
         "naukri_found": naukri_n,
-        "naukri_contacts_fetched": naukri_contacts_n,
+        "apna_top": apna_top,
+        "naukri_top": naukri_top,
+        "naukri_contacts_fetched": contacts,
         "naukri_error": naukri_err,
-        "source_diagnostic": src_diag,
-        "approach_diagnostic": approach_result,
+        "active_in_days": diag.get("active_in_days", [7, 15]),
+        "source_diagnostic": diag,
     }
 
 
 @router.get("/{job_id}/outreach-status", summary="Diagnostic: why candidates were/weren't approached")
-async def outreach_status(job_id: int, db: AsyncSession = Depends(get_db)):
+async def outreach_status(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Returns a per-candidate breakdown for this job — who was contacted, who was
     skipped and why, and the current Apna token status. Use this to debug zero results."""
     from app.models.shortlist import ShortlistEntry
@@ -838,7 +803,7 @@ async def outreach_status(job_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/{job_id}/source-debug", summary="Debug: show raw Apna API response for this job's keywords")
-async def source_debug(job_id: int, db: AsyncSession = Depends(get_db)):
+async def source_debug(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Shows exactly what Apna returns for this job's keywords so you can diagnose
     why the Source button finds 0 candidates. Returns the raw response, keyword
     list, location used, and how many candidates were extracted."""
@@ -917,6 +882,7 @@ async def contact_all_for_job(
     include_paused: bool = False,
     limit: int = 0,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Send initial outreach to reachable, not-yet-contacted SHORTLISTED candidates
     for this job, on the live channel (WhatsApp if connected, else email).
@@ -969,7 +935,7 @@ async def _job_entries_and_candidates(job_id: int, db: AsyncSession):
 
 
 @router.get("/{job_id}/stats", summary="Job intelligence: bands, pipeline, insights")
-async def job_stats(job_id: int, db: AsyncSession = Depends(get_db)):
+async def job_stats(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """For ONE job: how many strong/medium/weak matches, the pipeline breakdown,
     how many are reachable, and plain-English insights + recommended next steps."""
     from app.services.job_intelligence import (
@@ -1024,6 +990,7 @@ async def job_candidates(
     q: Optional[str] = None,
     limit: int = 500,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     """The ranked candidate list for a job — match score, per-dimension match,
     status, last activity, and the recommended next action. Built in a handful of
