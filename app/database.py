@@ -29,7 +29,9 @@ if _is_postgres:
     # asyncpg does not understand sslmode= in the URL — strip it and pass ssl via connect_args
     _db_url = re.sub(r"[?&]sslmode=[^&]*", "", _db_url).rstrip("?")
 
-_connect_args = {"ssl": "require"} if _is_postgres else {}
+# SQLite: 30s driver-level lock wait — concurrent writers (bridge poll every 3s,
+# relay heartbeat, UI) otherwise surface "database is locked" after the 5s default.
+_connect_args = {"ssl": "require"} if _is_postgres else {"timeout": 30}
 
 engine = create_async_engine(
     _db_url,
@@ -42,6 +44,19 @@ engine = create_async_engine(
     # connection per request — the documented best practice for serverless + Neon.
     **({"poolclass": NullPool} if _is_postgres else {}),
 )
+
+if not _is_postgres:
+    from sqlalchemy import event
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):
+        # WAL lets readers and one writer coexist instead of fighting for the
+        # single rollback-journal lock; busy_timeout retries instead of erroring.
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
 
 AsyncSessionLocal = async_sessionmaker(
     engine,
@@ -71,6 +86,7 @@ def _import_models() -> None:
     import app.models.jd_doc         # noqa: F401
     import app.models.agent_memory   # noqa: F401
     import app.models.wa_inbound      # noqa: F401
+    import app.models.user            # noqa: F401
 
 
 # Schema is ensured lazily on first DB use. Vercel's serverless runtime does not
@@ -170,6 +186,81 @@ async def _dedupe_and_reconcile_shortlist(db: AsyncSession | None = None) -> Non
         await _dedupe_and_reconcile_in_session(own)
 
 
+async def _ensure_job_lifecycle_columns() -> None:
+    """Add lifecycle timestamp columns to existing jobs tables.
+
+    Fresh databases get these from create_all(). Existing local sqlite databases
+    need explicit ALTER TABLE because create_all() never adds columns.
+    """
+    ts_columns = ("opened_at", "paused_at", "closed_at", "reopened_at", "deactivated_at")
+    str_columns = {"deactivation_reason": "VARCHAR(50)"}
+    if _is_postgres:
+        try:
+            async with engine.connect() as conn:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                for col in ts_columns:
+                    await conn.exec_driver_sql(f"ALTER TABLE jobs ADD COLUMN IF NOT EXISTS {col} TIMESTAMP")
+                for col, coltype in str_columns.items():
+                    await conn.exec_driver_sql(f"ALTER TABLE jobs ADD COLUMN IF NOT EXISTS {col} {coltype}")
+                await conn.exec_driver_sql("UPDATE jobs SET opened_at = created_at WHERE opened_at IS NULL")
+                await conn.exec_driver_sql(
+                    "UPDATE jobs SET paused_at = updated_at WHERE status = 'PAUSED' AND paused_at IS NULL"
+                )
+                await conn.exec_driver_sql(
+                    "UPDATE jobs SET closed_at = updated_at WHERE status = 'CLOSED' AND closed_at IS NULL"
+                )
+                await conn.exec_driver_sql(
+                    "UPDATE jobs SET deactivation_reason = status WHERE status IN ('PAUSED','CLOSED') AND deactivation_reason IS NULL"
+                )
+                await conn.exec_driver_sql(
+                    "UPDATE jobs SET deactivated_at = COALESCE(paused_at, closed_at, updated_at) WHERE status IN ('PAUSED','CLOSED') AND deactivated_at IS NULL"
+                )
+        except Exception:
+            pass
+        return
+
+    try:
+        async with engine.connect() as conn:
+            existing = {
+                row[1]
+                for row in (await conn.exec_driver_sql("PRAGMA table_info(jobs)")).fetchall()
+            }
+            for col in ts_columns:
+                if col not in existing:
+                    await conn.exec_driver_sql(f"ALTER TABLE jobs ADD COLUMN {col} TIMESTAMP")
+            for col, coltype in str_columns.items():
+                if col not in existing:
+                    await conn.exec_driver_sql(f"ALTER TABLE jobs ADD COLUMN {col} {coltype}")
+            await conn.exec_driver_sql("UPDATE jobs SET opened_at = created_at WHERE opened_at IS NULL")
+            await conn.exec_driver_sql(
+                "UPDATE jobs SET paused_at = updated_at WHERE status = 'PAUSED' AND paused_at IS NULL"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE jobs SET closed_at = updated_at WHERE status = 'CLOSED' AND closed_at IS NULL"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE jobs SET deactivation_reason = status WHERE status IN ('PAUSED','CLOSED') AND deactivation_reason IS NULL"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE jobs SET deactivated_at = COALESCE(paused_at, closed_at, updated_at) WHERE status IN ('PAUSED','CLOSED') AND deactivated_at IS NULL"
+            )
+            await conn.commit()
+    except Exception:
+        pass
+
+
+async def _ensure_interview_round_values() -> None:
+    """Add newer enum values before metadata reconciliation on existing Postgres DBs."""
+    if not _is_postgres:
+        return
+    try:
+        async with engine.connect() as conn:
+            conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await conn.exec_driver_sql("ALTER TYPE interviewround ADD VALUE IF NOT EXISTS 'FACE_TO_FACE'")
+    except Exception:
+        pass
+
+
 async def ensure_schema() -> None:
     """Create tables and backfill any missing columns. Idempotent; runs once per process.
 
@@ -182,11 +273,14 @@ async def ensure_schema() -> None:
         if _schema_ready:
             return
         _import_models()
+        await _ensure_interview_round_values()
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
         except Exception:
             pass
+
+        await _ensure_job_lifecycle_columns()
 
         # Clean up the shortlist table BEFORE we add the unique index: collapse
         # any duplicate (candidate_id, job_id) rows down to the single best one,
@@ -241,6 +335,28 @@ async def ensure_schema() -> None:
                             await conn.exec_driver_sql(stmt)
                         except Exception:
                             pass
+            except Exception:
+                pass
+
+        if not _is_postgres:
+            # SQLite: add new columns to existing tables (create_all won't add them)
+            _sqlite_alters = [
+                "ALTER TABLE wa_connection ADD COLUMN pair_phone VARCHAR(20)",
+                "ALTER TABLE wa_connection ADD COLUMN pair_code VARCHAR(20)",
+            ]
+            try:
+                async with engine.connect() as conn:
+                    existing = {
+                        row[1]
+                        for row in (await conn.exec_driver_sql(
+                            "PRAGMA table_info(wa_connection)"
+                        )).fetchall()
+                    }
+                    for stmt in _sqlite_alters:
+                        col_name = stmt.split("ADD COLUMN ")[1].split()[0]
+                        if col_name not in existing:
+                            await conn.exec_driver_sql(stmt)
+                    await conn.commit()
             except Exception:
                 pass
 

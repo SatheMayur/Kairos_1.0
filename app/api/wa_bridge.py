@@ -19,7 +19,7 @@ from app.models.outreach import OutreachLog, OutreachChannel, OutreachStatus
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
 from app.utils.logging import get_logger
-from app.utils.phone import norm_phone
+from app.utils.phone import norm_phone, normalize_indian_mobile
 
 router = APIRouter(prefix="/wa", tags=["whatsapp-bridge"])
 logger = get_logger(__name__)
@@ -43,10 +43,10 @@ async def poll_queue(
     ack lands. A claim that goes unacked for 3 min is retried (max 3 attempts),
     so a crashed send isn't lost — but a slow ack can't cause duplicate sends."""
     from app.models.wa_connection import WaConnection
-    conn_row = await db.get(WaConnection, 1)
-    if conn_row:
-        conn_row.last_poll_at = datetime.utcnow()
 
+    # Query FIRST, mutate after: dirtying a row before a SELECT makes SQLAlchemy
+    # autoflush mid-query ("raised as a result of Query-invoked autoflush"), and
+    # the every-3s heartbeat UPDATE then collides with concurrent polls on sqlite.
     now = datetime.utcnow()
     stale = now - timedelta(minutes=3)
     res = await db.execute(
@@ -60,6 +60,10 @@ async def poll_queue(
         .limit(20)
     )
     rows = res.scalars().all()
+
+    conn_row = await db.get(WaConnection, 1)
+    if conn_row:
+        conn_row.last_poll_at = now      # bridge heartbeat
     for r in rows:                       # claim: stops the next poll re-sending these
         r.last_retry_at = now
         r.retry_count = (r.retry_count or 0) + 1
@@ -72,13 +76,14 @@ async def get_pending_command(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(_auth),
 ):
-    """Bridge polls this for one-shot commands (e.g. RELINK). Consumed once."""
+    """Bridge polls this for one-shot commands (e.g. RELINK, PAIR). Consumed once."""
     from app.models.wa_connection import WaConnection
     row = await db.get(WaConnection, 1)
     cmd = row.pending_command if row else None
+    phone = row.pair_phone if row else None
     if row and cmd:
-        row.pending_command = None  # consume — only act once
-    return {"command": cmd}
+        row.pending_command = None
+    return {"command": cmd, "phone": phone}
 
 
 @router.post("/ack")
@@ -189,9 +194,59 @@ async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
 # NEEDS_HUMAN is handled separately (attention flag wins the badge), so it is
 # deliberately not ranked here.
 _STAGE_RANK = {
-    "PENDING": 1, "NEW": 1, "NOT_INTERESTED": 1, "CONTACTED": 2, "ACTIVE": 3,
-    "INTERESTED": 4, "SCHEDULING": 5, "INTERVIEW_SCHEDULED": 6, "HIRED": 7,
+    "PENDING": 1, "NEW": 1, "NEW_LEAD": 1, "NOT_INTERESTED": 1, "CONTACTED": 2, "ACTIVE": 3,
+    "INTERESTED": 4, "RESUME_REQUESTED": 4, "RESUME_RECEIVED": 5, "DETAILS_REQUESTED": 5,
+    "DETAILS_PENDING": 5, "DETAILS_RECEIVED": 6, "QUERY_PENDING": 3, "INTERVIEW_PENDING": 6,
+    "INTERVIEW_SCHEDULED": 7, "INTERVIEW_CONFIRMED": 7, "SELECTED": 8, "HIRED": 9, "JOINED": 9,
 }
+
+
+def _format_mobile(phone: str | None) -> str:
+    mobile = normalize_indian_mobile(phone)
+    return f"+91{mobile}" if mobile else ""
+
+
+def _phone_payload(phone: str | None) -> dict:
+    mobile = normalize_indian_mobile(phone)
+    needs_review = False
+    if phone and phone.strip():
+        if not mobile:
+            needs_review = True
+    formatted = f"+91{mobile}" if mobile else ""
+    return {
+        "candidate_phone": formatted,
+        "candidate_reply_phone": mobile or "",
+        "phone_unavailable": bool(phone and not mobile),
+        "phone_needs_review": needs_review,
+    }
+
+
+def _display_name(candidate: Candidate | None, phone: str | None, reply_text: str | None = None) -> str:
+    from app.utils.names import clean_name, extract_name_from_text, friendly_display_name, is_placeholder_name
+
+    if not candidate:
+        return ""
+
+    extracted = extract_name_from_text(reply_text)
+    stored = clean_name(candidate.name)
+    if extracted:
+        stored_words = stored.split()
+        stored_l = stored.lower()
+        extracted_l = extracted.lower()
+        if (
+            is_placeholder_name(candidate.name, phone)
+            or len(stored_words) <= 1
+            or stored_l in extracted_l
+            or extracted_l in stored_l
+        ):
+            return extracted
+    return friendly_display_name(candidate.name, phone)
+
+
+def _name_unconfirmed(candidate: Candidate | None, phone: str | None, reply_text: str | None = None) -> bool:
+    from app.utils.names import extract_name_from_text, is_placeholder_name
+
+    return bool(candidate and is_placeholder_name(candidate.name, phone) and not extract_name_from_text(reply_text))
 
 
 def _collapse_threads(rows: list[dict]) -> list[dict]:
@@ -206,7 +261,7 @@ def _collapse_threads(rows: list[dict]) -> list[dict]:
     """
     groups: dict[str, list[dict]] = {}
     for row in rows:
-        key = norm_phone(row.get("candidate_phone")) or f"cand-{row.get('candidate_id')}"
+        key = norm_phone(row.get("candidate_reply_phone")) or f"cand-{row.get('candidate_id')}"
         groups.setdefault(key, []).append(row)
 
     collapsed: list[dict] = []
@@ -223,6 +278,101 @@ def _collapse_threads(rows: list[dict]) -> list[dict]:
 
     collapsed.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return collapsed
+
+
+def get_recruitment_status_display(status_str: str) -> str:
+    mapping = {
+        "PENDING": "New Lead",
+        "NEW_LEAD": "New Lead",
+        "CONTACTED": "Contacted",
+        "INTERESTED": "Interested",
+        "RESUME_REQUESTED": "Resume Requested",
+        "RESUME_RECEIVED": "Resume Received",
+        "DETAILS_REQUESTED": "Details Requested",
+        "DETAILS_PENDING": "Details Pending",
+        "DETAILS_RECEIVED": "Details Received",
+        "QUERY_PENDING": "Query Pending",
+        "SHORTLISTED": "Shortlisted",
+        "NOT_SUITABLE": "Not Suitable",
+        "INTERVIEW_PENDING": "Interview Pending",
+        "INTERVIEW_SCHEDULED": "Interview Confirmed",
+        "INTERVIEW_CONFIRMED": "Interview Confirmed",
+        "INTERVIEW_COMPLETED": "Interview Completed",
+        "SELECTED": "Selected",
+        "REJECTED": "Rejected",
+        "OFFER_SENT": "Offer Sent",
+        "JOINED": "Joined",
+        "HIRED": "Joined",
+        "NOT_INTERESTED": "Not Interested",
+        "NO_RESPONSE": "No Response",
+        "NEEDS_HUMAN": "Needs You",
+        "ACTIVE": "In chat",
+    }
+    val = str(status_str).upper()
+    return mapping.get(val, status_str or "New Lead")
+
+def get_next_action_display(status_str: str) -> str:
+    val = str(status_str).upper()
+    if val in ("INTERVIEW_CONFIRMED", "INTERVIEW_SCHEDULED"):
+        return "Interview scheduled"
+    elif val == "INTERVIEW_PENDING":
+        return "Waiting for candidate to pick slot"
+    elif val == "QUERY_PENDING":
+        return "Answer candidate query"
+    elif val == "DETAILS_RECEIVED":
+        return "Score candidate against JD"
+    elif val == "RESUME_RECEIVED":
+        return "Parse resume and ask missing details"
+    elif val in ("RESUME_REQUESTED", "INTERESTED"):
+        return "Waiting for resume"
+    elif val == "CONTACTED":
+        return "Waiting for response"
+    elif val == "SHORTLISTED":
+        return "Pending outreach"
+    elif val in ("PENDING", "NEW_LEAD"):
+        return "New lead"
+    elif val == "NOT_INTERESTED":
+        return "Closed"
+    elif val in ("REJECTED", "NOT_SUITABLE"):
+        return "Rejected"
+    elif val in ("JOINED", "HIRED"):
+        return "Hired"
+    elif val == "NEEDS_HUMAN":
+        return "Human follow-up required"
+    return "Waiting for response"
+
+AI_UNDERSTANDING_MAP = {
+    "INTERESTED": "Candidate is interested",
+    "NOT_INTERESTED": "Candidate declined",
+    "SALARY_QUERY": "Asking about salary",
+    "SCHEDULE_QUERY": "Asking about interview schedule",
+    "MORE_INFO": "Asking for more details",
+    "WITHDRAWAL": "Candidate withdrew",
+    "GENERAL": "Candidate sent a message",
+    "RESUME_RECEIVED": "Candidate sent resume",
+    "AGE_REJECTED": "Rejected due to age",
+    "LOCATION_REJECTED": "Rejected due to location",
+}
+
+def get_ai_understanding(status_str: str, last_intent: str | None) -> str:
+    if last_intent in AI_UNDERSTANDING_MAP:
+        return AI_UNDERSTANDING_MAP[last_intent]
+    val = str(status_str).upper()
+    if val in ("INTERVIEW_CONFIRMED", "INTERVIEW_SCHEDULED"):
+        return "Candidate confirmed interview"
+    elif val == "INTERESTED":
+        return "Candidate is interested"
+    elif val == "RESUME_RECEIVED":
+        return "Candidate sent resume"
+    elif val == "DETAILS_RECEIVED":
+        return "Candidate shared details"
+    elif val == "QUERY_PENDING":
+        return "Candidate has query"
+    elif val == "NOT_INTERESTED":
+        return "Candidate is not interested"
+    elif val == "REJECTED":
+        return "Candidate not suitable"
+    return "Candidate is in chat"
 
 
 @router.get("/dashboard/conversations")
@@ -259,17 +409,17 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
         sl_map[(e.candidate_id, e.job_id)] = e.status.value
 
     result = []
-    from app.utils.names import friendly_display_name, is_placeholder_name
     for log in logs:
         c = cands.get(log.candidate_id)
         j = jobs.get(log.job_id)
         _phone = (c.whatsapp or c.phone) if c else ""
+        phone_payload = _phone_payload(_phone)
         result.append({
             "id": log.id,
             "candidate_id": log.candidate_id,
-            "candidate_name": friendly_display_name(c.name, _phone) if c else f"#{log.candidate_id}",
-            "name_unconfirmed": bool(c and is_placeholder_name(c.name, _phone)),
-            "candidate_phone": _phone,
+            "candidate_name": _display_name(c, _phone, log.reply_text) if c else f"#{log.candidate_id}",
+            "name_unconfirmed": _name_unconfirmed(c, _phone, log.reply_text),
+            **phone_payload,
             "job_id": log.job_id,
             "job_title": j.title if j else f"Job #{log.job_id}",
             "type": log.outreach_type.value,
@@ -306,12 +456,13 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
             last_in = next((h.get("text") for h in reversed(hist) if h.get("dir") == "in"), None)
             last_out = next((h.get("text") for h in reversed(hist) if h.get("dir") == "out"), None)
             _phone = (c.whatsapp or c.phone) if c else ""
+            phone_payload = _phone_payload(_phone)
             result.append({
                 "id": f"conv-{cv.id}",
                 "candidate_id": cv.candidate_id,
-                "candidate_name": friendly_display_name(c.name, _phone) if c else f"#{cv.candidate_id}",
-                "name_unconfirmed": bool(c and is_placeholder_name(c.name, _phone)),
-                "candidate_phone": _phone,
+                "candidate_name": _display_name(c, _phone, last_in) if c else f"#{cv.candidate_id}",
+                "name_unconfirmed": _name_unconfirmed(c, _phone, last_in),
+                **phone_payload,
                 "job_id": cv.job_id,
                 "job_title": j.title if j else f"Job #{cv.job_id}",
                 "type": "REPLY",
@@ -326,7 +477,48 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
 
     # Collapse to one row per contact so the inbox shows threads, not every
     # individual outreach message + conversation record for the same person.
-    return _collapse_threads(result)
+    collapsed = _collapse_threads(result)
+    
+    from app.utils.names import clean_name, is_placeholder_name
+    from app.models.conversation import Conversation
+    
+    conv_map = {}
+    if collapsed:
+        cand_ids_col = [r["candidate_id"] for r in collapsed]
+        job_ids_col = [r["job_id"] for r in collapsed]
+        conv_res = await db.execute(
+            select(Conversation).where(
+                Conversation.candidate_id.in_(cand_ids_col),
+                Conversation.job_id.in_(job_ids_col)
+            )
+        )
+        for cv in conv_res.scalars().all():
+            conv_map[(cv.candidate_id, cv.job_id)] = cv
+            
+    for row in collapsed:
+        c_name = row.get("candidate_name") or ""
+        c_phone = row.get("candidate_reply_phone") or ""
+        
+        c_obj = cands.get(row["candidate_id"])
+        
+        if not c_obj or is_placeholder_name(c_name, c_phone):
+            row["name_status"] = "UNCONFIRMED"
+        elif len(clean_name(c_name).split()) < 2:
+            row["name_status"] = "NEEDS_REVIEW"
+        else:
+            row["name_status"] = "CONFIRMED"
+            
+        row["last_message"] = row.get("reply") or row.get("message") or ""
+        
+        pl_status = row.get("pipeline_status") or "PENDING"
+        row["pipeline_status_display"] = get_recruitment_status_display(pl_status)
+        row["next_action"] = get_next_action_display(pl_status)
+        
+        cv = conv_map.get((row["candidate_id"], row["job_id"]))
+        last_intent = cv.last_intent if cv else None
+        row["ai_understanding"] = get_ai_understanding(pl_status, last_intent)
+
+    return collapsed
 
 
 @router.get("/dashboard/queue")
@@ -483,6 +675,62 @@ async def wa_relink(db: AsyncSession = Depends(get_db)):
     row.pending_command = "RELINK"
     row.status = "RELINKING"
     row.qr_data = None
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/dashboard/pair-phone")
+async def wa_pair_phone(payload: dict, db: AsyncSession = Depends(get_db)):
+    """Dashboard submits a phone number for pairing code login (alternative to QR)."""
+    from app.models.wa_connection import WaConnection
+    phone = (payload.get("phone") or "").strip().replace("+", "").replace(" ", "").replace("-", "")
+    if len(phone) < 10:
+        raise HTTPException(status_code=422, detail="Enter a valid phone number with country code (e.g. 919876543210)")
+    if len(phone) == 10:
+        phone = "91" + phone
+    row = await db.get(WaConnection, 1)
+    if not row:
+        row = WaConnection(id=1, status="DISCONNECTED")
+        db.add(row)
+    row.pair_phone = phone
+    row.pair_code = None
+    row.pending_command = "PAIR"
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"ok": True, "phone": phone}
+
+
+@router.get("/dashboard/pair-status")
+async def wa_pair_status(db: AsyncSession = Depends(get_db)):
+    """Dashboard polls this to get the pairing code once the bridge generates it."""
+    from app.models.wa_connection import WaConnection
+    row = await db.get(WaConnection, 1)
+    if not row:
+        return {"code": None, "phone": None}
+    return {"code": row.pair_code, "phone": row.pair_phone}
+
+
+@router.post("/pair-code")
+async def bridge_post_pair_code(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge posts the pairing code it got from requestPairingCode()."""
+    from app.models.wa_connection import WaConnection
+    code = payload.get("code")
+    error = payload.get("error")
+    row = await db.get(WaConnection, 1)
+    if not row:
+        row = WaConnection(id=1, status="DISCONNECTED")
+        db.add(row)
+    if code:
+        row.pair_code = code
+        row.status = "PAIR_CODE_READY"
+    elif error:
+        row.pair_code = None
+        row.pair_phone = None
     row.updated_at = datetime.utcnow()
     await db.commit()
     return {"ok": True}

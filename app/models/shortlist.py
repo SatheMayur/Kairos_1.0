@@ -4,18 +4,36 @@ from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
     Integer, Float, DateTime, ForeignKey, Enum as SAEnum, JSON, Text, UniqueConstraint,
+    String, inspect, event, insert
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm.attributes import get_history
 from app.database import Base
 
 
 class ShortlistStatus(str, enum.Enum):
-    PENDING = "PENDING"           # scored, not yet reviewed
-    SHORTLISTED = "SHORTLISTED"   # approved for outreach
-    REJECTED = "REJECTED"         # filtered out
-    CONTACTED = "CONTACTED"       # outreach sent
-    INTERESTED = "INTERESTED"     # candidate replied yes
+    PENDING = "PENDING"
+    NEW_LEAD = "NEW_LEAD"
+    CONTACTED = "CONTACTED"
+    INTERESTED = "INTERESTED"
+    RESUME_REQUESTED = "RESUME_REQUESTED"
+    RESUME_RECEIVED = "RESUME_RECEIVED"
+    DETAILS_REQUESTED = "DETAILS_REQUESTED"
+    DETAILS_PENDING = "DETAILS_PENDING"
+    DETAILS_RECEIVED = "DETAILS_RECEIVED"
+    QUERY_PENDING = "QUERY_PENDING"
+    SHORTLISTED = "SHORTLISTED"
+    NOT_SUITABLE = "NOT_SUITABLE"
+    INTERVIEW_PENDING = "INTERVIEW_PENDING"
+    INTERVIEW_CONFIRMED = "INTERVIEW_CONFIRMED"
+    INTERVIEW_COMPLETED = "INTERVIEW_COMPLETED"
+    SELECTED = "SELECTED"
+    REJECTED = "REJECTED"
+    OFFER_SENT = "OFFER_SENT"
+    JOINED = "JOINED"
     NOT_INTERESTED = "NOT_INTERESTED"
+    NO_RESPONSE = "NO_RESPONSE"
+    # Legacy fallbacks
     INTERVIEW_SCHEDULED = "INTERVIEW_SCHEDULED"
     HIRED = "HIRED"
     DROPPED = "DROPPED"
@@ -25,14 +43,29 @@ class ShortlistStatus(str, enum.Enum):
 # de-duplicating (most-advanced wins) and to decide safe status transitions
 # (never auto-move a candidate backwards past review). Higher = further along.
 STATUS_RANK: dict[ShortlistStatus, int] = {
-    ShortlistStatus.HIRED: 7,
+    ShortlistStatus.HIRED: 9,
+    ShortlistStatus.JOINED: 9,
+    ShortlistStatus.SELECTED: 8,
+    ShortlistStatus.OFFER_SENT: 8,
+    ShortlistStatus.INTERVIEW_COMPLETED: 7,
     ShortlistStatus.INTERVIEW_SCHEDULED: 6,
-    ShortlistStatus.INTERESTED: 5,
-    ShortlistStatus.CONTACTED: 4,
-    ShortlistStatus.SHORTLISTED: 3,
-    ShortlistStatus.PENDING: 2,
-    ShortlistStatus.REJECTED: 1,
-    ShortlistStatus.NOT_INTERESTED: 1,
+    ShortlistStatus.INTERVIEW_CONFIRMED: 6,
+    ShortlistStatus.INTERVIEW_PENDING: 6,
+    ShortlistStatus.DETAILS_RECEIVED: 5,
+    ShortlistStatus.DETAILS_PENDING: 4,
+    ShortlistStatus.DETAILS_REQUESTED: 4,
+    ShortlistStatus.RESUME_RECEIVED: 4,
+    ShortlistStatus.RESUME_REQUESTED: 3,
+    ShortlistStatus.INTERESTED: 3,
+    ShortlistStatus.CONTACTED: 2,
+    ShortlistStatus.SHORTLISTED: 2,
+    ShortlistStatus.PENDING: 1,
+    ShortlistStatus.NEW_LEAD: 1,
+    ShortlistStatus.QUERY_PENDING: 1,
+    ShortlistStatus.REJECTED: 0,
+    ShortlistStatus.NOT_SUITABLE: 0,
+    ShortlistStatus.NOT_INTERESTED: 0,
+    ShortlistStatus.NO_RESPONSE: 0,
     ShortlistStatus.DROPPED: 0,
 }
 
@@ -40,7 +73,18 @@ STATUS_RANK: dict[ShortlistStatus, int] = {
 ADVANCED_STATUSES = frozenset({
     ShortlistStatus.CONTACTED,
     ShortlistStatus.INTERESTED,
+    ShortlistStatus.RESUME_REQUESTED,
+    ShortlistStatus.RESUME_RECEIVED,
+    ShortlistStatus.DETAILS_REQUESTED,
+    ShortlistStatus.DETAILS_PENDING,
+    ShortlistStatus.DETAILS_RECEIVED,
+    ShortlistStatus.INTERVIEW_PENDING,
+    ShortlistStatus.INTERVIEW_CONFIRMED,
     ShortlistStatus.INTERVIEW_SCHEDULED,
+    ShortlistStatus.INTERVIEW_COMPLETED,
+    ShortlistStatus.SELECTED,
+    ShortlistStatus.OFFER_SENT,
+    ShortlistStatus.JOINED,
     ShortlistStatus.HIRED,
 })
 
@@ -74,3 +118,68 @@ class ShortlistEntry(Base):
             f"<ShortlistEntry id={self.id} job={self.job_id} "
             f"candidate={self.candidate_id} score={self.score:.1f} status={self.status}>"
         )
+
+
+class ShortlistStatusHistory(Base):
+    __tablename__ = "shortlist_status_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    shortlist_entry_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("shortlist.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_status: Mapped[Optional[ShortlistStatus]] = mapped_column(
+        SAEnum(ShortlistStatus), nullable=True
+    )
+    to_status: Mapped[ShortlistStatus] = mapped_column(
+        SAEnum(ShortlistStatus), nullable=False
+    )
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    actor: Mapped[Optional[str]] = mapped_column(String(100), default="SYSTEM", nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    def __repr__(self) -> str:
+        return (
+            f"<ShortlistStatusHistory id={self.id} entry={self.shortlist_entry_id} "
+            f"from={self.from_status} to={self.to_status} changed_at={self.changed_at}>"
+        )
+
+
+@event.listens_for(ShortlistEntry, "after_insert")
+def receive_after_insert(mapper, connection, target):
+    actor = getattr(target, "_change_actor", "SYSTEM")
+    reason = getattr(target, "_change_reason", "Created entry")
+    connection.execute(
+        insert(ShortlistStatusHistory).values(
+            shortlist_entry_id=target.id,
+            from_status=None,
+            to_status=target.status,
+            actor=actor,
+            reason=reason,
+            changed_at=datetime.utcnow(),
+        )
+    )
+
+
+@event.listens_for(ShortlistEntry, "before_update")
+def receive_before_update(mapper, connection, target):
+    # get_history(obj, key) — the documented, version-stable API. The former
+    # inspect(target).attrs.status.history path hit "InstanceState.get_history()
+    # missing 1 required positional argument: 'passive'" on some SQLAlchemy builds.
+    history = get_history(target, "status")
+    if history.has_changes():
+        old_status = history.deleted[0] if history.deleted else None
+        new_status = history.added[0] if history.added else None
+        if old_status != new_status:
+            actor = getattr(target, "_change_actor", "SYSTEM")
+            reason = getattr(target, "_change_reason", None)
+            connection.execute(
+                insert(ShortlistStatusHistory).values(
+                    shortlist_entry_id=target.id,
+                    from_status=old_status,
+                    to_status=new_status,
+                    actor=actor,
+                    reason=reason,
+                    changed_at=datetime.utcnow(),
+                )
+            )
+
