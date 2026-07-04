@@ -9,6 +9,7 @@ from app.database import Base
 
 class InterviewRound(str, enum.Enum):
     SCREENING = "SCREENING"
+    FACE_TO_FACE = "FACE_TO_FACE"
     TECHNICAL = "TECHNICAL"
     HR = "HR"
     FINAL = "FINAL"
@@ -33,7 +34,7 @@ class Interview(Base):
     job_id: Mapped[int] = mapped_column(Integer, ForeignKey("jobs.id"), nullable=False, index=True)
 
     round: Mapped[InterviewRound] = mapped_column(
-        SAEnum(InterviewRound), default=InterviewRound.SCREENING
+        SAEnum(InterviewRound), default=InterviewRound.FACE_TO_FACE
     )
     status: Mapped[InterviewStatus] = mapped_column(
         SAEnum(InterviewStatus), default=InterviewStatus.PROPOSED, nullable=False
@@ -50,6 +51,10 @@ class Interview(Base):
 
     reminder_sent: Mapped[bool] = mapped_column(Boolean, default=False)
     notes: Mapped[Optional[str]] = mapped_column(Text)
+    # Recruiter's submitted result (HIRED / NEXT_ROUND / REJECTED / NO_SHOW).
+    # NULL = outcome not yet logged — the workflow fact "action still pending";
+    # status alone can't express this because COMPLETED is terminal.
+    outcome: Mapped[Optional[str]] = mapped_column(String(20))
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(

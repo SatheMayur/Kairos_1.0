@@ -31,3 +31,54 @@ def is_face_to_face_calendar_event(event: dict) -> bool:
         or "face to face" in title
         or "face-toface" in title
     )
+
+
+# ── "Needs your attention" business rules — pure workflow state, no dates ──────
+
+# An interview that still occupies the pipeline (recruiter/candidate mid-flow).
+OPEN_INTERVIEW_STATUSES = {
+    InterviewStatus.PROPOSED,
+    InterviewStatus.CONFIRMED,
+    InterviewStatus.RESCHEDULED,
+}
+
+# Pipeline states where the recruiter has already decided — nothing to act on.
+_CLOSED_PIPELINE = {
+    "SELECTED", "REJECTED", "OFFER_SENT", "HIRED", "JOINED",
+    "NOT_INTERESTED", "NOT_SUITABLE", "DROPPED",
+}
+
+
+def _status_value(status) -> str:
+    return str(getattr(status, "value", status) or "").upper()
+
+
+def interview_outcome_pending(interview, *, pipeline_status=None, job_status=None) -> bool:
+    """TRUE only while the recruiter still owes an outcome for this interview.
+
+    State-based, never date-based:
+      - interview COMPLETED and outcome NOT submitted (interview.outcome is NULL)
+      - the candidate's pipeline hasn't already been decided elsewhere
+        (selected/rejected/hired/joined/dropped → nothing left to act on)
+      - the job is still active (closed/paused jobs need no action)
+    """
+    if interview.status != InterviewStatus.COMPLETED:
+        return False
+    if getattr(interview, "outcome", None):
+        return False
+    if pipeline_status is not None and _status_value(pipeline_status) in _CLOSED_PIPELINE:
+        return False
+    if job_status is not None and _status_value(job_status) != "ACTIVE":
+        return False
+    return True
+
+
+def needs_interview_scheduling(entry_status, pair_interviews, job_status=None) -> bool:
+    """TRUE while the recruiter still needs to get this candidate an interview:
+    candidate said yes (INTERESTED), no open/scheduled interview exists for the
+    pair yet, and the job is still active."""
+    if _status_value(entry_status) != "INTERESTED":
+        return False
+    if job_status is not None and _status_value(job_status) != "ACTIVE":
+        return False
+    return not any(i.status in OPEN_INTERVIEW_STATUSES for i in (pair_interviews or []))

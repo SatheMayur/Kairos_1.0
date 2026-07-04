@@ -132,6 +132,7 @@ async def run_sync(db: AsyncSession) -> dict:
     from app.models.conversation import Conversation
     from app.models.candidate import Candidate
     from app.models.job import Job, JobStatus
+    from app.services.interview_calendar import is_face_to_face_interview
 
     now = datetime.utcnow()
     meta = await get_memory(db, "sync", "meta") or {}
@@ -171,15 +172,14 @@ async def run_sync(db: AsyncSession) -> dict:
     for e in entries:
         pipeline[e.status.value] = pipeline.get(e.status.value, 0) + 1
 
-    # Interviews coming up (confirmed, future) = the calendar branch.
+    # Calendar branch: actual face-to-face interviews only. Screening calls stay
+    # in Interviews, but do not appear as calendar events.
     ivs = (await db.execute(select(Interview))).scalars().all()
     upcoming = sorted(
-        [i for i in ivs if i.status == InterviewStatus.CONFIRMED
-         and i.scheduled_at and i.scheduled_at >= now],
+        [i for i in ivs if is_face_to_face_interview(i) and i.scheduled_at >= now],
         key=lambda i: i.scheduled_at,
     )
-    overdue = sum(1 for i in ivs if i.status == InterviewStatus.CONFIRMED
-                  and i.scheduled_at and i.scheduled_at < now)
+    overdue = sum(1 for i in ivs if is_face_to_face_interview(i) and i.scheduled_at < now)
 
     snapshot = {
         "at": now.isoformat(),
@@ -226,6 +226,10 @@ async def build_morning_brief(db: AsyncSession, hours: int = 16) -> dict:
     from app.models.conversation import Conversation
     from app.models.candidate import Candidate
     from app.models.job import Job
+    from app.services.interview_calendar import (
+        is_face_to_face_calendar_event,
+        is_face_to_face_interview,
+    )
 
     now = datetime.utcnow()
     since = now - timedelta(hours=hours)
@@ -248,30 +252,73 @@ async def build_morning_brief(db: AsyncSession, hours: int = 16) -> dict:
     bounced = [l for l in logs if l.channel == OutreachChannel.EMAIL
                and l.status == OutreachStatus.BOUNCED]
 
-    # Calendar = interviews today + upcoming confirmed
+    # Calendar = confirmed face-to-face interviews only. Screening calls remain
+    # visible in Interviews, but not in calendar-facing surfaces.
     ivs = (await db.execute(select(Interview))).scalars().all()
     today = now.date()
-    todays = [i for i in ivs if i.status == InterviewStatus.CONFIRMED
-              and i.scheduled_at and i.scheduled_at.date() == today]
-    upcoming = sorted([i for i in ivs if i.status == InterviewStatus.CONFIRMED
-                       and i.scheduled_at and i.scheduled_at > now],
+    todays = [i for i in ivs if is_face_to_face_interview(i)
+              and i.scheduled_at.date() == today]
+    upcoming = sorted([i for i in ivs if is_face_to_face_interview(i)
+                       and i.scheduled_at > now],
                       key=lambda i: i.scheduled_at)[:5]
     for i in todays + upcoming:
         cand_ids.add(i.candidate_id)
 
-    # Warm leads: candidates who said yes (INTERESTED) needing a slot
+    # ── "Needs your attention" — pure workflow state, no dates ────────────────
+    # The section answers ONE question: what does the recruiter need to do
+    # RIGHT NOW? Once the workflow moves past a state (interview scheduled,
+    # outcome submitted, candidate decided, job closed) the row disappears.
+    from app.services.interview_calendar import (
+        interview_outcome_pending,
+        needs_interview_scheduling,
+    )
+
+    jobs = {j.id: j for j in (await db.execute(select(Job))).scalars().all()}
     entries = (await db.execute(select(ShortlistEntry))).scalars().all()
-    interested = [e for e in entries if e.status == ShortlistStatus.INTERESTED]
-    for e in interested:
+
+    ivs_by_pair: dict[tuple[int, int], list] = {}
+    for i in ivs:
+        ivs_by_pair.setdefault((i.candidate_id, i.job_id), []).append(i)
+    sl_status_by_pair = {(e.candidate_id, e.job_id): e.status for e in entries}
+
+    # Waiting for interview: INTERESTED + no open interview + job active.
+    # Deduped per candidate so one person never shows twice.
+    interested, _seen_cand = [], set()
+    for e in entries:
+        j = jobs.get(e.job_id)
+        if not needs_interview_scheduling(
+            e.status, ivs_by_pair.get((e.candidate_id, e.job_id)),
+            job_status=j.status if j else None,
+        ):
+            continue
+        if e.candidate_id in _seen_cand:
+            continue
+        _seen_cand.add(e.candidate_id)
+        interested.append(e)
         cand_ids.add(e.candidate_id)
-    completed_need_outcome = sum(1 for i in ivs if i.status == InterviewStatus.COMPLETED)
+
+    # Outcome pending: COMPLETED + outcome NOT submitted + pipeline undecided
+    # + job active. Deduped per (candidate, job) pair.
+    pending_outcomes, _seen_pair = [], set()
+    for i in ivs:
+        key = (i.candidate_id, i.job_id)
+        j = jobs.get(i.job_id)
+        if key in _seen_pair:
+            continue
+        if interview_outcome_pending(
+            i, pipeline_status=sl_status_by_pair.get(key),
+            job_status=j.status if j else None,
+        ):
+            _seen_pair.add(key)
+            pending_outcomes.append(i)
+            cand_ids.add(i.candidate_id)
+    completed_need_outcome = len(pending_outcomes)
 
     # Resolve candidate names
     names: dict[int, str] = {}
     if cand_ids:
         cr = await db.execute(select(Candidate).where(Candidate.id.in_(list(cand_ids))))
         names = {c.id: c.name for c in cr.scalars().all()}
-    jobs = {j.id: j for j in (await db.execute(select(Job))).scalars().all()}
 
     def _iv(i):
         return {"candidate": names.get(i.candidate_id, f"#{i.candidate_id}"),
@@ -313,11 +360,13 @@ async def build_morning_brief(db: AsyncSession, hours: int = 16) -> dict:
         "upcoming": [_iv(i) for i in upcoming],
     }
     if ext_cal.get("items") is not None:
-        calendar_section["google_events"] = ext_cal.get("items") or []
+        calendar_section["google_events"] = [
+            e for e in (ext_cal.get("items") or []) if is_face_to_face_calendar_event(e)
+        ]
         calendar_section["fetched_at"] = ext_cal.get("fetched_at")
-        calendar_section["note"] = "Includes a live Google Calendar snapshot + scheduled interviews."
+        calendar_section["note"] = "Includes face-to-face Google Calendar events + scheduled face-to-face interviews."
     else:
-        calendar_section["note"] = "Built from scheduled interviews; live Google Calendar sync needs credentials."
+        calendar_section["note"] = "Built from scheduled face-to-face interviews; live Google Calendar sync needs credentials."
 
     return {
         "generated_at": now.isoformat(),
@@ -335,6 +384,12 @@ async def build_morning_brief(db: AsyncSession, hours: int = 16) -> dict:
                                         "candidate_id": e.candidate_id}
                                        for e in interested[:15]],
             "interviews_to_log_outcome": completed_need_outcome,
+            "interviews_to_log_outcome_items": [
+                {"candidate": names.get(i.candidate_id, f"#{i.candidate_id}"),
+                 "candidate_id": i.candidate_id,
+                 "role": jobs[i.job_id].title if i.job_id in jobs else ""}
+                for i in pending_outcomes[:15]
+            ],
         },
         "learned_insights": {"intent_counts": insights},
         "last_sync_at": sync_meta.get("last_sync_at"),

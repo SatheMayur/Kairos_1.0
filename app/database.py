@@ -340,22 +340,33 @@ async def ensure_schema() -> None:
 
         if not _is_postgres:
             # SQLite: add new columns to existing tables (create_all won't add them)
-            _sqlite_alters = [
-                "ALTER TABLE wa_connection ADD COLUMN pair_phone VARCHAR(20)",
-                "ALTER TABLE wa_connection ADD COLUMN pair_code VARCHAR(20)",
-            ]
+            _sqlite_alters_by_table = {
+                "wa_connection": [
+                    "ALTER TABLE wa_connection ADD COLUMN pair_phone VARCHAR(20)",
+                    "ALTER TABLE wa_connection ADD COLUMN pair_code VARCHAR(20)",
+                ],
+                "wa_queue": [
+                    "ALTER TABLE wa_queue ADD COLUMN wa_msg_id VARCHAR(160)",
+                    "ALTER TABLE wa_queue ADD COLUMN delivered_at TIMESTAMP",
+                    "ALTER TABLE wa_queue ADD COLUMN read_at TIMESTAMP",
+                ],
+                "interviews": [
+                    "ALTER TABLE interviews ADD COLUMN outcome VARCHAR(20)",
+                ],
+            }
             try:
                 async with engine.connect() as conn:
-                    existing = {
-                        row[1]
-                        for row in (await conn.exec_driver_sql(
-                            "PRAGMA table_info(wa_connection)"
-                        )).fetchall()
-                    }
-                    for stmt in _sqlite_alters:
-                        col_name = stmt.split("ADD COLUMN ")[1].split()[0]
-                        if col_name not in existing:
-                            await conn.exec_driver_sql(stmt)
+                    for table, stmts in _sqlite_alters_by_table.items():
+                        existing = {
+                            row[1]
+                            for row in (await conn.exec_driver_sql(
+                                f"PRAGMA table_info({table})"
+                            )).fetchall()
+                        }
+                        for stmt in stmts:
+                            col_name = stmt.split("ADD COLUMN ")[1].split()[0]
+                            if col_name not in existing:
+                                await conn.exec_driver_sql(stmt)
                     await conn.commit()
             except Exception:
                 pass

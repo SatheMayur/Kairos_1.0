@@ -112,7 +112,8 @@ async function loadBrief(){
       ${(act.interested_to_schedule&&act.interested_to_schedule.length)?`
         <div style="font-size:12.5px;margin-bottom:8px"><strong>${act.interested_to_schedule.length}</strong> interested candidate(s) waiting for an interview slot:</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${act.interested_to_schedule.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-green" style="cursor:pointer">${esc(c.candidate)}</a>`).join('')}</div>`:''}
-      ${act.interviews_to_log_outcome?`<div style="font-size:12.5px">📝 <strong>${act.interviews_to_log_outcome}</strong> completed interview(s) need an outcome logged — <a href="/ui/interviews" style="color:var(--accent)">open Interviews</a>.</div>`:''}
+      ${act.interviews_to_log_outcome?`<div style="font-size:12.5px">📝 <strong>${act.interviews_to_log_outcome}</strong> completed interview(s) need an outcome logged — <a href="/ui/interviews" style="color:var(--accent)">open Interviews</a>.</div>
+        ${(act.interviews_to_log_outcome_items&&act.interviews_to_log_outcome_items.length)?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${act.interviews_to_log_outcome_items.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-yellow" style="cursor:pointer" title="${esc(c.role||'')}">${esc(c.candidate)}</a>`).join('')}</div>`:''}`:''}
       ${(!(act.interested_to_schedule||[]).length && !act.interviews_to_log_outcome)?'<p class="text-muted" style="font-size:12.5px">Nothing urgent. 🎉</p>':''}
       <p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(em.note||'')}</p>
     </div></div>`;

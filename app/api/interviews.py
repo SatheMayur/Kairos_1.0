@@ -172,6 +172,7 @@ async def log_interview_outcome(
         raise HTTPException(status_code=404, detail="Interview not found")
 
     interview.status = InterviewStatus.COMPLETED
+    interview.outcome = payload.outcome   # the fact "recruiter submitted a result"
     if payload.notes:
         interview.notes = payload.notes
 
