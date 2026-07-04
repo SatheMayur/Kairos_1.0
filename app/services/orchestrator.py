@@ -21,6 +21,7 @@ from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
 from app.models.wa_connection import WaConnection
 from app.models.daily_plan import DailyPlan
+from app.services.interview_calendar import is_face_to_face_interview
 
 logger = logging.getLogger(__name__)
 
@@ -43,20 +44,21 @@ async def build_situation(db: AsyncSession) -> dict:
         if e.status == ShortlistStatus.CONTACTED and e.updated_at and e.updated_at <= three_days_ago
     )
 
-    todays_interviews = (await db.execute(
-        select(func.count()).select_from(Interview).where(
-            Interview.status.in_([InterviewStatus.CONFIRMED, InterviewStatus.PROPOSED]),
+    todays_interview_rows = (await db.execute(
+        select(Interview).where(
             Interview.scheduled_at >= today_start,
             Interview.scheduled_at < today_end,
         )
-    )).scalar() or 0
+    )).scalars().all()
+    todays_interviews = sum(1 for i in todays_interview_rows if is_face_to_face_interview(i))
 
-    awaiting_outcome = (await db.execute(
-        select(func.count()).select_from(Interview).where(
+    awaiting_outcome_rows = (await db.execute(
+        select(Interview).where(
             Interview.status == InterviewStatus.CONFIRMED,
             Interview.scheduled_at < now,
         )
-    )).scalar() or 0
+    )).scalars().all()
+    awaiting_outcome = sum(1 for i in awaiting_outcome_rows if is_face_to_face_interview(i))
 
     new_candidates = (await db.execute(
         select(func.count()).select_from(Candidate).where(Candidate.created_at >= yesterday)
@@ -137,13 +139,13 @@ def _fallback_plan(s: dict) -> dict:
         p.append({
             "title": f"Fix {s['urgent_record_problems']} candidate(s) you can't contact",
             "why": "If there's no working email or phone, you can't reach them at all.",
-            "action": "Open Needs Fixing.",
+            "action": "Open Candidates and update the contact details.",
         })
     if s["pending_review"]:
         p.append({
             "title": f"Review {s['pending_review']} candidate(s) waiting for a decision",
             "why": "Clearing the review pile keeps good candidates from going cold.",
-            "action": "Open Quick Review.",
+            "action": "Open Shortlist.",
         })
     if not s["whatsapp_online"]:
         p.append({

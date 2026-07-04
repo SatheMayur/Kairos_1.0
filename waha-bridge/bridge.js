@@ -66,8 +66,10 @@ const headers = { 'x-bridge-key': BRIDGE_KEY, 'Content-Type': 'application/json'
 let sock = null;
 let isConnected = false;
 let pollTimer = null;
+let qrCommandTimer = null;
 let reconnectCount = 0;
 let messagesSentToday = 0;
+let waitingForQR = false;
 
 const logger = pino({ level: 'silent' });
 
@@ -94,7 +96,7 @@ setInterval(() => {
 const MEMORY_SYNC_MS = 20 * 60 * 1000;
 async function memorySync() {
   try {
-    const { data } = await axios.post(`${VERCEL}/api/v1/memory/sync`, {}, { timeout: 15000 });
+    const { data } = await axios.post(`${VERCEL}/api/v1/memory/sync`, {}, { headers, timeout: 15000 });
     console.log(`[MEMORY] synced — replies:${data.new_replies} wa:${data.whatsapp_sent} email:${data.email_sent} interested:${data.interested_now}`);
   } catch (e) {
     console.log('[MEMORY] sync failed (will retry in 20 min):', e.message);
@@ -130,11 +132,27 @@ async function doRelink() {
   setTimeout(() => { relinking = false; connectToWhatsApp().catch(console.error); }, 1500);
 }
 
-// ── Check Vercel for one-shot commands (e.g. RELINK) ───────────────────────
+// ── Phone number pairing (alternative to QR scan) ─────────────────────────
+async function doPairWithPhone(phone) {
+  if (!sock) { console.log('[PAIR] No socket — cannot pair'); return; }
+  try {
+    console.log(`[PAIR] Requesting pairing code for ${phone}…`);
+    const code = await sock.requestPairingCode(phone);
+    console.log(`[PAIR] ✅ Code: ${code} — enter this on your phone`);
+    await axios.post(`${VERCEL}/api/v1/wa/pair-code`, { code }, { headers, timeout: 8000 });
+  } catch (err) {
+    console.error('[PAIR ERR]', err.message);
+    await axios.post(`${VERCEL}/api/v1/wa/pair-code`, { error: err.message }, { headers, timeout: 8000 }).catch(() => {});
+  }
+}
+
+// ── Check backend for one-shot commands (RELINK, PAIR) ────────────────────
 async function checkCommand() {
   try {
     const { data } = await axios.get(`${VERCEL}/api/v1/wa/command`, { headers, timeout: 8000 });
-    if (data && data.command === 'RELINK') await doRelink();
+    if (!data || !data.command) return;
+    if (data.command === 'RELINK') await doRelink();
+    if (data.command === 'PAIR' && data.phone) await doPairWithPhone(data.phone);
   } catch (err) {
     if (err.response?.status !== 401) console.error('[CMD ERR]', err.message);
   }
@@ -200,33 +218,72 @@ async function connectToWhatsApp() {
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
+      waitingForQR = true;
       console.log('\n[WA] QR code ready — open your dashboard to scan:');
-      console.log('     https://kgirdharlal-recruitment.vercel.app/ui/whatsapp\n');
+      console.log('     http://127.0.0.1:8000/ui/whatsapp');
+      console.log('     (or use "Link with phone number" on the dashboard)\n');
       qrcode.generate(qr, { small: true });
       axios.post(`${VERCEL}/api/v1/wa/qr`, { qr }, { headers, timeout: 8000 })
         .then(() => console.log('[QR] Pushed to dashboard ✓'))
         .catch(e => console.error('[QR PUSH]', e.message));
+
+      // Poll for PAIR command while waiting for QR scan
+      if (!qrCommandTimer) {
+        qrCommandTimer = setInterval(checkCommand, 3000);
+      }
     }
 
     if (connection === 'open') {
       isConnected = true;
+      waitingForQR = false;
       reconnectCount++;
+      if (qrCommandTimer) { clearInterval(qrCommandTimer); qrCommandTimer = null; }
       console.log(`[WA] ✅ Connected to WhatsApp — starting poll loop (connection #${reconnectCount})`);
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = setInterval(pollAndSend, POLL_INTERVAL_MS);
 
-      // Notify Vercel: connected (clears QR from dashboard)
+      // Notify backend: connected (clears QR from dashboard)
       axios.post(`${VERCEL}/api/v1/wa/qr`, { status: 'CONNECTED' }, { headers }).catch(() => {});
 
     } else if (connection === 'close') {
       isConnected = false;
+      waitingForQR = false;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      console.log('[WA] Disconnected. Reconnecting:', shouldReconnect);
+      if (qrCommandTimer) { clearInterval(qrCommandTimer); qrCommandTimer = null; }
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const loggedOut = statusCode === DisconnectReason.loggedOut;
+      console.log('[WA] Disconnected. Status:', statusCode, 'LoggedOut:', loggedOut);
       axios.post(`${VERCEL}/api/v1/wa/disconnect`, {}, { headers }).catch(() => {});
-      if (shouldReconnect) {
+      if (loggedOut) {
+        // Session expired or device unlinked — clear creds and reconnect for fresh QR
+        console.log('[WA] Logged out — clearing session for fresh QR…');
+        try { if (fs.existsSync(SESSION_DIR)) fs.rmSync(SESSION_DIR, { recursive: true, force: true }); } catch (e) {}
+        setTimeout(() => connectToWhatsApp().catch(console.error), 3000);
+      } else {
         console.log('[BRIDGE] Restarting in 5 seconds…');
         setTimeout(() => connectToWhatsApp().catch(console.error), 5000);
+      }
+    }
+  });
+
+  // ── Delivery/read receipts → backend ───────────────────────────────────
+  // Baileys reports status per message: 3 = delivered to device, 4/5 = read.
+  // Only REAL receipts are forwarded — the dashboard never fabricates ticks.
+  sock.ev.on('messages.update', async (updates) => {
+    const receipts = [];
+    for (const u of updates) {
+      if (!u.key?.fromMe || !u.key?.id) continue;
+      const s = u.update?.status;
+      if (s === 3) receipts.push({ msg_id: u.key.id, type: 'delivered' });
+      else if (s === 4 || s === 5) receipts.push({ msg_id: u.key.id, type: 'read' });
+    }
+    if (!receipts.length) return;
+    try {
+      await axios.post(`${VERCEL}/api/v1/wa/receipt`, { receipts }, { headers, timeout: 8000 });
+      console.log(`[RECEIPT] forwarded ${receipts.length} status update(s)`);
+    } catch (err) {
+      if (err.response?.status !== 401 && err.response?.status !== 404) {
+        console.error('[RECEIPT ERR]', err.message);
       }
     }
   });
@@ -274,7 +331,7 @@ async function connectToWhatsApp() {
             fd.append('source', 'WHATSAPP');
             fd.append('from_contact', from);
             await axios.post(`${VERCEL}/api/v1/resumes/ingest`, fd, {
-              headers: fd.getHeaders(), timeout: 30000,
+              headers: { ...fd.getHeaders(), 'x-bridge-key': BRIDGE_KEY }, timeout: 30000,
             });
             console.log(`[CV] ← ${from}: ${fname} → Resume Bank`);
           } catch (err) {

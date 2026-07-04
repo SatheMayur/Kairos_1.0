@@ -4,15 +4,16 @@
 <div class="topbar">
   <div class="topbar-left">
     <h1>Jobs</h1>
-    <p class="text-muted text-sm">Manage active requisitions &amp; candidate pipeline</p>
+    <p class="text-muted text-sm">Manage active requisitions, opening details &amp; candidate pipeline</p>
   </div>
   <button class="btn btn-primary" onclick="showModal('create-modal')">＋ New Job</button>
 </div>
 
 <!-- KPI strip -->
-<div class="kpi-grid" id="kpi-strip" style="grid-template-columns:repeat(4,1fr)">
+<div class="kpi-grid" id="kpi-strip" style="grid-template-columns:repeat(5,1fr)">
   <div class="kpi blue"><div class="kpi-label">Total Jobs</div><div class="kpi-value" id="kpi-total">–</div></div>
   <div class="kpi green"><div class="kpi-label">Active</div><div class="kpi-value" id="kpi-active">–</div></div>
+  <div class="kpi" style="--kpi-accent:var(--text-muted)"><div class="kpi-label">Non-Active</div><div class="kpi-value" id="kpi-inactive">–</div></div>
   <div class="kpi yellow"><div class="kpi-label">Total Candidates</div><div class="kpi-value" id="kpi-cands">–</div></div>
   <div class="kpi purple"><div class="kpi-label">Reached shortlist</div><div class="kpi-value" id="kpi-shortlisted">–</div></div>
 </div>
@@ -26,9 +27,11 @@
         <div style="display:flex;gap:8px;align-items:center">
           <select id="status-filter" class="filter-select" onchange="loadJobs()">
             <option value="">All statuses</option>
-            <option value="ACTIVE">Active</option>
+            <option value="ACTIVE" selected>Active</option>
+            <option value="NON_ACTIVE">Non-Active</option>
             <option value="PAUSED">Paused</option>
             <option value="CLOSED">Closed</option>
+            <option value="DRAFT">Draft</option>
           </select>
         </div>
       </div>
@@ -43,8 +46,10 @@
     <div class="card" style="margin-bottom:0">
       <div class="card-header">
         <span class="card-title" id="panel-title">Candidates</span>
+        <button class="btn btn-secondary btn-sm" id="panel-edit-job" onclick="openEditJobModal()" style="display:none;margin-left:auto">Edit</button>
         <button class="btn btn-ghost btn-sm" onclick="closePanel()" title="Close">✕</button>
       </div>
+      <div id="panel-opening" style="padding:12px 16px;border-bottom:1px solid var(--border-subtle)"></div>
       <!-- Pipeline summary pills -->
       <div id="panel-pipeline" style="padding:10px 16px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--border-subtle)"></div>
       <!-- Filter bar -->
@@ -69,7 +74,6 @@
       <div style="padding:10px 16px;border-top:1px solid var(--border-subtle);display:flex;gap:8px">
         <a id="panel-link-discover" href="#" class="btn btn-primary btn-sm" style="font-size:11px">◎ Find Candidates ↗</a>
         <a id="panel-link-shortlist" href="#" class="btn btn-secondary btn-sm" style="font-size:11px">Shortlist ↗</a>
-        <a id="panel-link-triage" href="#" class="btn btn-secondary btn-sm" style="font-size:11px">Quick Review ↗</a>
       </div>
     </div>
   </div>
@@ -147,10 +151,96 @@
       </div>
       <div class="form-group"><label>Required Skills (comma-separated)</label><input type="text" id="m-skills" placeholder="Fusion 360, SolidWorks, AutoCAD"></div>
       <div class="form-group"><label>Education</label><input type="text" id="m-education" placeholder="B.E. Mechanical"></div>
+      <div class="form-group"><label>Job Description</label><textarea id="m-description" placeholder="Paste the role summary, responsibilities, requirements or full JD here" style="min-height:100px"></textarea></div>
       <div style="display:flex;gap:10px;margin-top:4px">
         <button class="btn btn-primary" onclick="createManual()">＋ Create Job</button>
         <button class="btn btn-secondary" onclick="hideModal('create-modal')">Cancel</button>
       </div>
+    </div>
+  </div>
+</div>
+<!-- Edit Job Modal -->
+<div id="edit-job-modal" class="modal-overlay">
+  <div class="modal-box modal-lg">
+    <div class="modal-header">
+      <span class="modal-title">Edit Opening Details</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('edit-job-modal')">Close</button>
+    </div>
+    <input type="hidden" id="e-job-id">
+    <div class="grid-2">
+      <div class="form-group"><label>Job Title *</label><input type="text" id="e-title" oninput="schedulePreviewKeywords()"></div>
+      <div class="form-group"><label>Company</label><input type="text" id="e-company"></div>
+      <div class="form-group"><label>Location</label><input type="text" id="e-location" oninput="schedulePreviewKeywords()"></div>
+      <div class="form-group"><label>Job Type</label>
+        <select id="e-jobtype">
+          <option value="">Select...</option>
+          <option value="full-time">Full-time</option>
+          <option value="part-time">Part-time</option>
+          <option value="contract">Contract</option>
+          <option value="internship">Internship</option>
+          <option value="remote">Remote</option>
+        </select>
+      </div>
+      <div class="form-group"><label>Min Experience (yrs)</label><input type="number" id="e-expmin" step="0.5"></div>
+      <div class="form-group"><label>Max Experience (yrs)</label><input type="number" id="e-expmax" step="0.5"></div>
+      <div class="form-group"><label>Salary Min</label><input type="number" id="e-salmin"></div>
+      <div class="form-group"><label>Salary Max</label><input type="number" id="e-salmax"></div>
+    </div>
+    <div class="form-group"><label>Required Skills (comma-separated)</label><input type="text" id="e-skills" oninput="schedulePreviewKeywords()"></div>
+    <div class="form-group"><label>Education</label><input type="text" id="e-education"></div>
+    <div class="form-group"><label>Job Description / JD</label><textarea id="e-description" style="min-height:180px" oninput="schedulePreviewKeywords()"></textarea></div>
+    <!-- System-extracted keywords preview. Updates live as the JD/title/skills change so
+         the recruiter sees what will be sent to Apna BEFORE saving. -->
+    <div class="form-group" id="kw-preview-wrap" style="background:var(--bg-surface);border-radius:6px;padding:10px 12px;margin-top:4px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <strong style="font-size:12px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px">Auto-extracted Apna keywords</strong>
+        <span id="kw-preview-status" style="font-size:11px;color:var(--text-muted)"></span>
+      </div>
+      <div id="kw-preview-chips" style="display:flex;flex-wrap:wrap;gap:6px"><span style="font-size:12px;color:var(--text-muted)">Edit any field — preview updates automatically.</span></div>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:4px;align-items:center">
+      <button class="btn btn-primary" id="btn-save-job-edit" onclick="saveJobEdit()">Save & Re-source</button>
+      <button class="btn btn-secondary" onclick="hideModal('edit-job-modal')">Cancel</button>
+      <span style="font-size:11px;color:var(--text-muted);margin-left:auto">Saving JD-affecting changes kicks off an Apna search automatically.</span>
+    </div>
+  </div>
+</div>
+
+<!-- Deactivation Reason Modal -->
+<div id="deactivate-modal" class="modal-overlay">
+  <div class="modal-box" style="max-width:420px">
+    <div class="modal-header">
+      <span class="modal-title">Deactivate Job</span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('deactivate-modal')">✕</button>
+    </div>
+    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px" id="deactivate-job-label"></p>
+    <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">
+      Non-Active jobs stop sourcing, outreach, and scheduling. Existing conversations continue.
+    </p>
+    <div class="form-group">
+      <label style="font-weight:600;font-size:12px">Why are you deactivating?</label>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+        <label class="reason-option" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);cursor:pointer;transition:all 0.15s">
+          <input type="radio" name="deactivation-reason" value="PAUSED" style="accent-color:var(--blue)">
+          <div><div style="font-weight:600;font-size:12.5px">Paused</div><div style="font-size:11px;color:var(--text-muted)">Temporarily on hold — can be resumed anytime</div></div>
+        </label>
+        <label class="reason-option" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);cursor:pointer;transition:all 0.15s">
+          <input type="radio" name="deactivation-reason" value="CLOSED" style="accent-color:var(--blue)">
+          <div><div style="font-weight:600;font-size:12.5px">Closed</div><div style="font-size:11px;color:var(--text-muted)">Position filled or hiring complete</div></div>
+        </label>
+        <label class="reason-option" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);cursor:pointer;transition:all 0.15s">
+          <input type="radio" name="deactivation-reason" value="TESTING" style="accent-color:var(--blue)">
+          <div><div style="font-weight:600;font-size:12.5px">Testing</div><div style="font-size:11px;color:var(--text-muted)">Test opening — not a real vacancy</div></div>
+        </label>
+        <label class="reason-option" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);cursor:pointer;transition:all 0.15s">
+          <input type="radio" name="deactivation-reason" value="NO_LONGER_NEEDED" style="accent-color:var(--blue)">
+          <div><div style="font-weight:600;font-size:12.5px">No Longer Needed</div><div style="font-size:11px;color:var(--text-muted)">Requirement cancelled or role eliminated</div></div>
+        </label>
+      </div>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:16px">
+      <button class="btn btn-danger" id="btn-confirm-deactivate" onclick="confirmDeactivate()">Deactivate</button>
+      <button class="btn btn-secondary" onclick="hideModal('deactivate-modal')">Cancel</button>
     </div>
   </div>
 </div>
@@ -161,8 +251,11 @@
 // ── state ──
 let _allJobs = [];
 let _panelJobId = null;
+let _panelJobDetail = null;
 let _panelEntries = [];   // raw shortlist entries for current panel job
 let _panelCands = {};     // candidate_id → candidate object (enriched)
+let _lastUploadAnalysis = null;
+let _deactivateJobId = null;
 
 // ── status badge colours ──
 const STATUS_CLASS = {
@@ -174,6 +267,9 @@ const STATUS_LABEL = {
   PENDING:'Pending', SHORTLISTED:'Shortlisted', REJECTED:'Rejected',
   CONTACTED:'Contacted', INTERESTED:'Interested', NOT_INTERESTED:'Not Interested',
   INTERVIEW_SCHEDULED:'Interview', HIRED:'Hired', DROPPED:'Dropped',
+};
+const DEACTIVATION_LABEL = {
+  PAUSED:'Paused', CLOSED:'Closed', TESTING:'Testing', NO_LONGER_NEEDED:'No Longer Needed',
 };
 
 function switchTab(tab){
@@ -210,6 +306,7 @@ function onJdFile(input){
 
 function clearJdFile(){
   _jdFile = null;
+  _lastUploadAnalysis = null;
   document.getElementById('jd-file').value = '';
   document.getElementById('jd-file-info').style.display = 'none';
   document.getElementById('btn-upload-analyze').disabled = true;
@@ -231,6 +328,7 @@ async function analyzeUploadedJD(){
     clearInterval(tick);
     if(!r.ok){ let m; try{ m=(await r.json()).detail; }catch(_){ m=await r.text(); } throw new Error(m||('HTTP '+r.status)); }
     const a=await r.json();
+    _lastUploadAnalysis = a;
     // Show an EDITABLE review form right here in the Upload tab — no switching to Manual Entry.
     const jt=(v)=>['','full-time','part-time','contract','internship','remote']
       .map(o=>`<option value="${o}"${o===(a.job_type||'')?' selected':''}>${o?o.replace(/(^|-)\w/g,m=>m.toUpperCase()):'Select…'}</option>`).join('');
@@ -248,6 +346,7 @@ async function analyzeUploadedJD(){
       </div>
       <div class="form-group"><label>Required Skills (comma-separated)</label><input id="u-skills" value="${esc((a.skills||[]).join(', '))}"></div>
       <div class="form-group"><label>Education</label><input id="u-education" value="${esc(a.education||'')}"></div>
+      <div class="form-group"><label>Job Description</label><textarea id="u-description" style="min-height:100px">${esc(a.description||'')}</textarea></div>
       <div style="display:flex;gap:10px;margin-top:4px">
         <button class="btn btn-primary" onclick="createFromUpload()">＋ Create Job</button>
         <button class="btn btn-secondary" onclick="clearJdFile()">Start over</button>
@@ -272,12 +371,15 @@ async function createFromUpload(){
     title, company:v('u-company'), location:v('u-location'), job_type:v('u-jobtype'),
     experience_min:n('u-expmin'), experience_max:n('u-expmax'),
     salary_min:n('u-salmin'), salary_max:n('u-salmax'), education:v('u-education'),
+    notice_period_days:_lastUploadAnalysis ? _lastUploadAnalysis.notice_period_days : undefined,
+    description:v('u-description'),
+    raw_jd:_lastUploadAnalysis ? (_lastUploadAnalysis.raw_jd || _lastUploadAnalysis.description) : v('u-description'),
     skills:(document.getElementById('u-skills').value||'').split(',').map(s=>s.trim()).filter(Boolean),
   };
   try{
     await api('/api/v1/jobs',{method:'POST', body});
     showToast('Job created ✓','success');
-    hideModal('create-modal'); clearJdFile(); loadJobs();
+    hideModal('create-modal'); clearJdFile(); _lastUploadAnalysis=null; loadJobs();
   }catch(e){ showToast('Create failed: '+(e.message||e),'error'); }
 }
 
@@ -302,15 +404,29 @@ async function fetchJobCounts(jobIds) {
 }
 
 async function loadJobs(){
-  const status = document.getElementById('status-filter').value;
-  const url = '/api/v1/jobs?limit=100' + (status ? '&status=' + status : '');
-  const jobs = await api(url);
+  const filterVal = document.getElementById('status-filter').value;
+
+  // NON_ACTIVE is a virtual filter — fetch all then filter client-side
+  let url = '/api/v1/jobs?limit=100';
+  if (filterVal && filterVal !== 'NON_ACTIVE') {
+    url += '&status=' + filterVal;
+  }
+  let jobs = await api(url);
+  if (filterVal === 'NON_ACTIVE') {
+    jobs = jobs.filter(j => j.status !== 'ACTIVE');
+  }
   _allJobs = jobs;
 
-  // Update KPIs
-  const active = jobs.filter(j => j.status === 'ACTIVE').length;
-  document.getElementById('kpi-total').textContent = jobs.length;
+  // Update KPIs — always fetch full list for accurate counts
+  let allJobs = jobs;
+  if (filterVal) {
+    allJobs = await api('/api/v1/jobs?limit=100');
+  }
+  const active = allJobs.filter(j => j.status === 'ACTIVE').length;
+  const inactive = allJobs.filter(j => j.status !== 'ACTIVE').length;
+  document.getElementById('kpi-total').textContent = allJobs.length;
   document.getElementById('kpi-active').textContent = active;
+  document.getElementById('kpi-inactive').textContent = inactive;
 
   const body = document.getElementById('jobs-table-body');
   if (!jobs.length) {
@@ -337,15 +453,24 @@ function renderJobTable(jobs, counts) {
   const body = document.getElementById('jobs-table-body');
   body.innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
-      <th>Role</th><th>Skills</th><th>Exp</th><th>Salary</th>
-      <th>Candidates</th><th>Reached shortlist</th><th>Status</th><th class="tr-action">Actions</th>
+      <th>Role / Opening</th><th>Skills</th><th>Exp</th><th>Salary</th>
+      <th>Candidates</th><th>Reached shortlist</th><th style="text-align:center">Active</th><th class="tr-action">Actions</th>
     </tr></thead>
     <tbody>${jobs.map(j => {
       const c = counts[j.id] || { total: '…', shortlisted: '…' };
       const isSelected = _panelJobId === j.id;
-      return `<tr style="cursor:pointer${isSelected ? ';background:var(--bg-overlay)' : ''}" onclick="openPanel(${j.id})" data-job-id="${j.id}">
+      const openingPreview = (j.description || '').trim();
+      const statusDate = statusDateLabel(j);
+      const isActive = j.is_active || j.status === 'ACTIVE';
+      const reasonLabel = j.deactivation_reason ? (DEACTIVATION_LABEL[j.deactivation_reason] || j.deactivation_reason) : '';
+      return `<tr style="cursor:pointer${isSelected ? ';background:var(--bg-overlay)' : ''}${!isActive ? ';opacity:0.7' : ''}" onclick="openPanel(${j.id})" data-job-id="${j.id}">
         <td>
           <div style="font-weight:600;font-size:12.5px">${esc(j.title)}</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:2px">Opened: ${formatDate(j.opened_at || j.created_at)}</div>
+          ${statusDate ? `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${statusDate}</div>` : ''}
+          <div style="margin-top:5px;font-size:11px;color:${openingPreview?'var(--text-secondary)':'var(--text-muted)'};line-height:1.35;max-width:520px">
+            <strong>Opening:</strong> ${openingPreview ? esc(openingPreview.slice(0, 140)) + (openingPreview.length > 140 ? '...' : '') : 'No JD text saved yet'}
+          </div>
           <div style="font-size:11px;color:var(--text-muted)">${esc(j.company||'')}${j.location?' · '+esc(j.location):''}</div>
         </td>
         <td>${(j.skills||[]).slice(0,4).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:10px">${esc(s)}</span>`).join('')}${(j.skills||[]).length>4?`<span style="font-size:10.5px;color:var(--text-muted)"> +${j.skills.length-4}</span>`:''}</td>
@@ -353,15 +478,20 @@ function renderJobTable(jobs, counts) {
         <td style="font-size:12px;color:var(--text-secondary)">${j.salary_min?'₹'+(j.salary_min/100000).toFixed(1)+'–'+(j.salary_max/100000).toFixed(1)+'L':'–'}</td>
         <td style="font-size:13px;font-weight:600;color:var(--blue)">${c.total}</td>
         <td style="font-size:13px;font-weight:600;color:var(--accent)">${c.shortlisted}</td>
-        <td><span class="badge ${j.status==='ACTIVE'?'badge-green':j.status==='PAUSED'?'badge-yellow':'badge-grey'}">${j.status}</span></td>
+        <td style="text-align:center" onclick="event.stopPropagation()">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+            <label class="toggle-switch" title="${isActive ? 'Active — click to deactivate' : 'Non-Active — click to activate'}">
+              <input type="checkbox" ${isActive ? 'checked' : ''} onchange="handleToggleActive(${j.id}, this.checked, this)">
+              <span class="toggle-slider"></span>
+            </label>
+            <span style="font-size:10px;font-weight:600;color:${isActive ? 'var(--accent)' : 'var(--text-muted)'}">${isActive ? 'Active' : reasonLabel || 'Non-Active'}</span>
+          </div>
+        </td>
         <td class="tr-action" onclick="event.stopPropagation()">
           <div class="flex gap-2">
-            <button class="btn btn-secondary btn-sm" onclick="triggerSourcing(${j.id},this)" title="Find candidates">⚡ Source</button>
-            <button class="btn btn-secondary btn-sm" onclick="updateStatus(${j.id},'${j.status==='ACTIVE'?'PAUSED':'ACTIVE'}',this)" title="${j.status==='ACTIVE'?'Pause hiring':'Resume hiring'}">${j.status==='ACTIVE'?'⏸':'▶'}</button>
-            ${j.status==='CLOSED'
-              ? `<button class="btn btn-primary btn-sm" onclick="reopenJob(${j.id},this)" title="Reopen">↻</button>`
-              : `<button class="btn btn-secondary btn-sm" onclick="archiveJob(${j.id},this)" title="Archive (hide, keep history)">🗄</button>`}
-            <button class="btn btn-danger btn-sm" onclick="deleteJob(${j.id},this)" title="Delete">🗑</button>
+            <button class="btn btn-secondary btn-sm" onclick="triggerSourcing(${j.id},this)" title="Source from Apna only" ${!isActive ? 'disabled' : ''}>⚡ Apna</button>
+            <button class="btn btn-secondary btn-sm" onclick="triggerMixedSourcing(${j.id},this)" title="Source from Apna + Naukri combined" ${!isActive ? 'disabled' : ''} style="background:var(--bg-surface);border:1px solid var(--border)">⚡ Both</button>
+            ${canDelete() ? `<button class="btn btn-danger btn-sm" onclick="deleteJob(${j.id},this)" title="Delete">🗑</button>` : ''}
           </div>
         </td>
       </tr>`;
@@ -369,9 +499,269 @@ function renderJobTable(jobs, counts) {
   </table></div>`;
 }
 
+function formatDate(value) {
+  if (!value) return 'Not available';
+  const raw = String(value);
+  const utcValue = /(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : raw + 'Z';
+  const d = new Date(utcValue);
+  if (Number.isNaN(d.getTime())) return 'Not available';
+  return d.toLocaleString('en-IN', {
+    timeZone:'Asia/Kolkata',
+    day:'2-digit',
+    month:'short',
+    year:'numeric',
+    hour:'2-digit',
+    minute:'2-digit',
+  });
+}
+
+function statusDateLabel(job) {
+  if (!job) return '';
+  if (job.status === 'ACTIVE' && job.reopened_at) return 'Reopened: ' + formatDate(job.reopened_at);
+  if (job.status === 'ACTIVE') return '';
+  if (job.status === 'PAUSED') return 'Paused: ' + formatDate(job.paused_at || job.updated_at);
+  if (job.status === 'CLOSED') return 'Closed: ' + formatDate(job.closed_at || job.updated_at);
+  return 'Status updated: ' + formatDate(job.updated_at);
+}
+
+function formatJobRange(min, max, unit) {
+  if (min == null && max == null) return 'Not set';
+  if (min != null && max != null) return `${min}-${max} ${unit}`;
+  if (min != null) return `${min}+ ${unit}`;
+  return `Up to ${max} ${unit}`;
+}
+
+function formatSalary(min, max) {
+  if (!min && !max) return 'Not set';
+  const f = (v) => v >= 100000 ? '₹' + (v / 100000).toFixed(1) + 'L' : '₹' + Math.round(v).toLocaleString('en-IN');
+  if (min && max) return f(min) + '-' + f(max);
+  return f(min || max);
+}
+
+function renderJobOpening(job) {
+  const skills = (job.skills || []).map(s =>
+    `<span class="badge badge-grey" style="margin:1px;font-size:10px">${esc(s)}</span>`
+  ).join('') || '<span style="font-size:11.5px;color:var(--text-muted)">No skills set</span>';
+  const desc = (job.description || job.raw_jd || '').trim();
+  const statusDate = statusDateLabel(job);
+  document.getElementById('panel-opening').innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;font-size:11.5px">
+      <div><span style="color:var(--text-muted)">Company</span><br><strong>${esc(job.company || 'K. Girdharlal International')}</strong></div>
+      <div><span style="color:var(--text-muted)">Location</span><br><strong>${esc(job.location || 'Not set')}</strong></div>
+      <div><span style="color:var(--text-muted)">Experience</span><br><strong>${formatJobRange(job.experience_min, job.experience_max, 'yrs')}</strong></div>
+      <div><span style="color:var(--text-muted)">Salary</span><br><strong>${formatSalary(job.salary_min, job.salary_max)}</strong></div>
+      <div><span style="color:var(--text-muted)">Type</span><br><strong>${esc(job.job_type || 'Not set')}</strong></div>
+      <div><span style="color:var(--text-muted)">Education</span><br><strong>${esc(job.education || 'Not set')}</strong></div>
+      <div><span style="color:var(--text-muted)">Opened</span><br><strong>${formatDate(job.opened_at || job.created_at)}</strong></div>
+      <div><span style="color:var(--text-muted)">Last updated</span><br><strong>${formatDate(job.updated_at)}</strong></div>
+      ${statusDate ? `<div><span style="color:var(--text-muted)">Status date</span><br><strong>${statusDate}</strong></div>` : ''}
+    </div>
+    <div style="margin-top:10px">${skills}</div>
+    ${desc ? `<div style="margin-top:10px;font-size:11.5px;color:var(--text-secondary);line-height:1.5;max-height:120px;overflow:auto;white-space:pre-wrap">${esc(desc)}</div>` : ''}
+  `;
+}
+
 // ── Detail panel ──
+function editValue(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.value = value == null ? '' : value;
+}
+
+function editNumber(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.value = value == null ? '' : value;
+}
+
+async function openEditJobModal() {
+  if (!_panelJobId) return;
+  let job = _panelJobDetail;
+  if (!job || job.id !== _panelJobId) {
+    job = await api('/api/v1/jobs/' + _panelJobId);
+    _panelJobDetail = job;
+  }
+  editValue('e-job-id', job.id);
+  editValue('e-title', job.title);
+  editValue('e-company', job.company);
+  editValue('e-location', job.location);
+  editValue('e-jobtype', job.job_type);
+  editNumber('e-expmin', job.experience_min);
+  editNumber('e-expmax', job.experience_max);
+  editNumber('e-salmin', job.salary_min);
+  editNumber('e-salmax', job.salary_max);
+  editValue('e-skills', (job.skills || []).join(', '));
+  editValue('e-education', job.education);
+  editValue('e-description', job.description || job.raw_jd || '');
+  // Snapshot original JD-affecting fields so we can decide on save whether a
+  // re-source is needed (skip the extra API call when nothing relevant changed).
+  window._editJobSnapshot = {
+    title: (job.title || '').trim().toLowerCase(),
+    description: (job.description || '').trim().toLowerCase(),
+    skills: (job.skills || []).map(s => (s || '').trim().toLowerCase()).sort().join('|'),
+    location: (job.location || '').trim().toLowerCase(),
+  };
+  // Initial keyword preview (from server — same logic that will run on Source).
+  renderKeywordPreview({ keywords: [], city: '', skills: [] }, 'Loading…');
+  try {
+    const preview = await api('/api/v1/jobs/' + job.id + '/keyword-preview');
+    renderKeywordPreview(preview, '');
+  } catch (e) { renderKeywordPreview(null, 'preview unavailable'); }
+  showModal('edit-job-modal');
+}
+
+function renderKeywordPreview(preview, statusText) {
+  const wrap = document.getElementById('kw-preview-chips');
+  const status = document.getElementById('kw-preview-status');
+  if (status) status.textContent = statusText || '';
+  if (!wrap) return;
+  if (!preview || !preview.keywords || !preview.keywords.length) {
+    wrap.innerHTML = '<span style="font-size:12px;color:var(--text-muted)">No keywords extracted yet — add a title or JD with a role phrase.</span>';
+    return;
+  }
+  const chip = (text, accent) => `<span style="background:${accent ? 'var(--accent)' : 'var(--bg-card)'};color:${accent ? '#fff' : 'var(--text)'};border-radius:12px;padding:3px 10px;font-size:12px;border:1px solid var(--border)">${esc(text)}</span>`;
+  const parts = preview.keywords.map(k => chip(k, true));
+  if (preview.city) parts.push(chip('📍 ' + preview.city, false));
+  wrap.innerHTML = parts.join('');
+}
+
+// Live preview — debounce so we don't hammer the server while the user types.
+let _kwPreviewTimer = null;
+function schedulePreviewKeywords() {
+  if (_kwPreviewTimer) clearTimeout(_kwPreviewTimer);
+  document.getElementById('kw-preview-status').textContent = '…';
+  _kwPreviewTimer = setTimeout(refreshKeywordPreview, 500);
+}
+
+async function refreshKeywordPreview() {
+  // Build the same preview client-side from the current form fields by sending
+  // a transient PATCH preview — we use the keyword-preview endpoint with the
+  // unsaved values via query params, but to keep things simple we PATCH a copy
+  // of the values into a /preview helper. Simpler: call keyword-preview with
+  // a transient body via POST — but easier still is to just pre-save? No.
+  // Cleanest: compute client-side approximation here. The server is the
+  // source of truth on save; this is just a UX hint.
+  const title = (document.getElementById('e-title').value || '').trim();
+  const desc = (document.getElementById('e-description').value || '').trim();
+  const skills = (document.getElementById('e-skills').value || '')
+    .split(',').map(s => s.trim()).filter(Boolean).slice(0, 2);
+  const loc = (document.getElementById('e-location').value || '').trim();
+  const city = loc.split(',')[0].trim();
+  // Client-side mirror of jd_to_search_keywords — same role patterns, same
+  // priority order. Kept intentionally small; the server runs the canonical
+  // version when sourcing actually fires.
+  const PATTERNS = [
+    /\b(ai|ml|machine learning|artificial intelligence)\s+(engineer|developer|specialist|lead)\b/i,
+    /\b(data|backend|frontend|full[\s-]?stack|software|devops|cloud|mobile|ios|android)\s+(engineer|developer)\b/i,
+    /\b(product|project|engineering|operations|marketing|sales|hr|recruitment)\s+(manager|lead|head)\b/i,
+    /\b(business|data|financial|marketing|sales)\s+(analyst|associate)\b/i,
+    /\b(react|node|python|java|django|flask|fastapi|react native|flutter)\s+(developer|engineer)\b/i,
+    /\b(process|workflow|rpa|test|qa|automation)\s+(automation|engineer|developer|specialist|tester)\b/i,
+    /\b(ui|ux|product|graphic|web)\s+(designer|design lead)\b/i,
+  ];
+  const UPPER = new Set(['ai','ml','ui','ux','qa','rpa','ca','cfo','hr','sql','seo','bd','ios']);
+  const titleCase = s => s.split(/\s+/).map(w =>
+    UPPER.has(w.toLowerCase()) ? w.toUpperCase() : (w[0]||'').toUpperCase() + w.slice(1).toLowerCase()
+  ).join(' ');
+  const out = [];
+  const seen = new Set();
+  const add = t => {
+    if (!t) return;
+    let c = t.trim().replace(/\s+/g, ' ');
+    if (!c || ['&','and','or','/'].includes(c.toLowerCase())) return;
+    if (c === c.toLowerCase()) c = titleCase(c);
+    const k = c.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k); out.push(c);
+  };
+  if (title) {
+    for (const p of PATTERNS) {
+      const m = title.match(p);
+      if (m) { add(m[0]); break; }
+    }
+    const ai = title.match(/\b(ai|ml|data|cloud|devops|backend|frontend|full[\s-]?stack)\b.*?\b(engineer|developer|specialist|analyst|manager|lead)\b/i);
+    if (ai) add(ai[1] + ' ' + ai[2]);
+  }
+  skills.forEach(add);
+  if (desc) {
+    for (const p of PATTERNS) {
+      const pg = new RegExp(p.source, 'gi');
+      let m;
+      while ((m = pg.exec(desc)) && out.length < 4) add(m[0]);
+      if (out.length >= 4) break;
+    }
+  }
+  renderKeywordPreview({ keywords: out.slice(0, 4), city, skills }, '');
+}
+
+async function saveJobEdit() {
+  const jobId = parseInt(document.getElementById('e-job-id').value, 10);
+  const title = document.getElementById('e-title').value.trim();
+  if (!jobId || !title) { showToast('Job title is required', 'error'); return; }
+
+  const textOrNull = (id) => {
+    const value = document.getElementById(id).value.trim();
+    return value ? value : null;
+  };
+  const numOrNull = (id) => {
+    const value = document.getElementById(id).value.trim();
+    if (!value) return null;
+    const parsed = parseFloat(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  };
+  const jdText = textOrNull('e-description');
+  const body = {
+    title,
+    company: textOrNull('e-company'),
+    location: textOrNull('e-location'),
+    job_type: textOrNull('e-jobtype'),
+    experience_min: numOrNull('e-expmin'),
+    experience_max: numOrNull('e-expmax'),
+    salary_min: numOrNull('e-salmin'),
+    salary_max: numOrNull('e-salmax'),
+    education: textOrNull('e-education'),
+    description: jdText,
+    raw_jd: jdText,
+    skills: document.getElementById('e-skills').value.split(',').map(s => s.trim()).filter(Boolean),
+  };
+
+  const btn = document.getElementById('btn-save-job-edit');
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  // Compare against the snapshot taken when the modal opened — if any
+  // sourcing-relevant field actually changed, tell the user a re-source is
+  // happening in the background (server triggers it inside PATCH).
+  const snap = window._editJobSnapshot || {};
+  const sourcingChanged = (
+    (body.title || '').trim().toLowerCase() !== (snap.title || '') ||
+    (body.description || '').trim().toLowerCase() !== (snap.description || '') ||
+    (body.location || '').trim().toLowerCase() !== (snap.location || '') ||
+    (body.skills || []).map(s => (s || '').trim().toLowerCase()).sort().join('|') !== (snap.skills || '')
+  );
+  try {
+    await api('/api/v1/jobs/' + jobId, {method:'PATCH', body});
+    const detail = await api('/api/v1/jobs/' + jobId);
+    _panelJobDetail = detail;
+    const idx = _allJobs.findIndex(j => j.id === jobId);
+    if (idx >= 0) _allJobs[idx] = Object.assign({}, _allJobs[idx], detail);
+    document.getElementById('panel-title').textContent = 'Opening Details - ' + detail.title;
+    renderJobOpening(detail);
+    hideModal('edit-job-modal');
+    if (sourcingChanged) {
+      showToast('Saved — re-sourcing Apna candidates with new keywords in the background', 'success');
+    } else {
+      showToast('Opening details updated', 'success');
+    }
+    loadJobs();
+  } catch(e) {
+    showToast('Update failed: ' + (e.message || e), 'error');
+  }
+  btn.disabled = false;
+  btn.textContent = originalText;
+}
+
 async function openPanel(jobId) {
   _panelJobId = jobId;
+  _panelJobDetail = null;
   const job = _allJobs.find(j => j.id === jobId) || { title: 'Job #' + jobId };
 
   // Highlight selected row
@@ -381,10 +771,11 @@ async function openPanel(jobId) {
 
   const panel = document.getElementById('detail-panel');
   panel.style.display = 'block';
-  document.getElementById('panel-title').textContent = esc(job.title);
+  document.getElementById('panel-title').textContent = 'Opening Details - ' + job.title;
+  document.getElementById('panel-edit-job').style.display = 'inline-flex';
   document.getElementById('panel-link-discover').href = '/ui/discover?job_id=' + jobId;
   document.getElementById('panel-link-shortlist').href = '/ui/shortlist?job_id=' + jobId;
-  document.getElementById('panel-link-triage').href = '/ui/triage?job_id=' + jobId;
+  document.getElementById('panel-opening').innerHTML = '<div style="font-size:11.5px;color:var(--text-muted)">Loading opening details...</div>';
   document.getElementById('panel-pipeline').innerHTML = '';
   document.getElementById('panel-candidates').innerHTML =
     '<div style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>';
@@ -392,6 +783,10 @@ async function openPanel(jobId) {
   document.getElementById('panel-search').value = '';
 
   try {
+    const detail = await api('/api/v1/jobs/' + jobId);
+    _panelJobDetail = detail;
+    renderJobOpening(detail);
+
     // Fetch shortlist entries for this job
     const entries = await api('/api/v1/shortlist?job_id=' + jobId + '&limit=200');
     _panelEntries = entries;
@@ -478,40 +873,149 @@ function renderPanelCandidates() {
 
 function closePanel() {
   _panelJobId = null;
+  _panelJobDetail = null;
   document.getElementById('detail-panel').style.display = 'none';
+  document.getElementById('panel-edit-job').style.display = 'none';
   document.querySelectorAll('[data-job-id]').forEach(r => r.style.background = '');
 }
 
 async function triggerSourcing(jobId, btn){
-  btn.disabled=true; btn.textContent='Sourcing…';
+  btn.disabled=true;
+  const originalText = btn.textContent;
+
+  // Animate through step labels so user sees real progress
+  const labels = [
+    '1/4 Searching Apna…',
+    '2/4 Retrying broader…',
+    '3/4 No location filter…',
+    '4/4 Final attempt…',
+    'Approaching found candidates…',
+  ];
+  let labelIdx = 0;
+  btn.textContent = labels[0];
+  const ticker = setInterval(() => {
+    if (labelIdx < labels.length - 1) {
+      labelIdx++;
+      btn.textContent = labels[labelIdx];
+    }
+  }, 4500);
+
   try {
     const res = await api('/api/v1/jobs/' + jobId + '/source', {method:'POST'});
-    showToast(`Sourced ${res.sourced||0} candidates`, 'success');
-  } catch(e) { showToast('Sourcing failed: ' + e.message, 'error'); }
-  btn.disabled=false; btn.textContent='⚡ Source';
+    clearInterval(ticker);
+
+    const diag = res.diagnostic || res.source_diagnostic || {};
+
+    if (diag === 'no_token' || res.diagnostic === 'no_token') {
+      showToast('No Apna token — go to Import page to connect.', 'error', 10000);
+    } else if (diag === 'token_expired' || res.diagnostic === 'token_expired') {
+      showToast('Apna token expired — refresh it on the Import page.', 'error', 10000);
+    } else if ((res.sourced || 0) > 0 && (res.approached || 0) > 0) {
+      showToast(
+        `Found ${res.sourced} candidates, approached ${res.approached} via ${res.channel||'?'}. ${res.skipped_unreachable ? res.skipped_unreachable+' skipped (no contact).' : ''}`,
+        'success', 6000
+      );
+    } else if ((res.sourced || 0) > 0) {
+      showToast(
+        `Found ${res.sourced} candidates but none reachable — all missing phone/email. Check Import page.`,
+        'info', 8000
+      );
+    } else {
+      showToast(res.message || 'No candidates found. Check Apna token on Import page.', 'info', 8000);
+    }
+  } catch(e) {
+    clearInterval(ticker);
+    showToast('Source & approach failed: ' + e.message, 'error');
+  }
+  btn.disabled=false; btn.textContent=originalText;
   loadJobs();
 }
 
-async function updateStatus(jobId, newStatus, btn){
-  btn.disabled=true;
+async function triggerMixedSourcing(jobId, btn) {
+  btn.disabled = true;
+  const originalText = btn.textContent;
+
+  const labels = [
+    '⚡ Searching Apna…',
+    '⚡ Searching Naukri…',
+    '⚡ Combining results…',
+    '⚡ Approaching…',
+  ];
+  let idx = 0;
+  btn.textContent = labels[0];
+  const ticker = setInterval(() => {
+    if (idx < labels.length - 1) btn.textContent = labels[++idx];
+  }, 4000);
+
   try {
-    await api('/api/v1/jobs/' + jobId, {method:'PATCH', body:{status:newStatus}});
-    showToast('Status → ' + newStatus, 'success');
+    const res = await api('/api/v1/jobs/' + jobId + '/source-mixed', { method: 'POST' });
+    clearInterval(ticker);
+
+    const apna   = res.apna_found   || 0;
+    const naukri = res.naukri_found || 0;
+    const total  = res.sourced      || 0;
+    const approached = res.approached || 0;
+
+    if (total > 0 && approached > 0) {
+      showToast(
+        `Found ${total} (Apna: ${apna}, Naukri: ${naukri}) → approached ${approached} via ${res.channel || '?'}.`,
+        'success', 7000
+      );
+    } else if (total > 0) {
+      showToast(
+        `Found ${total} (Apna: ${apna}, Naukri: ${naukri}) but none reachable — missing phone/email.`,
+        'info', 7000
+      );
+    } else {
+      showToast(res.message || `No candidates found (Apna: ${apna}, Naukri: ${naukri}).`, 'info', 8000);
+    }
+  } catch (e) {
+    clearInterval(ticker);
+    showToast('Mixed source failed: ' + e.message, 'error');
+  }
+
+  btn.disabled = false;
+  btn.textContent = originalText;
+  loadJobs();
+}
+
+function handleToggleActive(jobId, isChecked, checkbox) {
+  if (isChecked) {
+    // Activating — no reason needed, call directly
+    checkbox.disabled = true;
+    api('/api/v1/jobs/' + jobId + '/toggle-active', {method:'POST', body:{active:true}})
+      .then(() => { showToast('Job activated — sourcing & outreach will resume', 'success'); loadJobs(); })
+      .catch(e => { showToast('Failed: ' + (e.message||e), 'error'); checkbox.checked = false; checkbox.disabled = false; });
+  } else {
+    // Deactivating — show reason modal
+    checkbox.checked = true;  // revert until confirmed
+    _deactivateJobId = jobId;
+    const job = _allJobs.find(j => j.id === jobId);
+    document.getElementById('deactivate-job-label').textContent =
+      'Deactivating: ' + (job ? job.title : 'Job #' + jobId);
+    document.querySelectorAll('input[name="deactivation-reason"]').forEach(r => r.checked = false);
+    showModal('deactivate-modal');
+  }
+}
+
+async function confirmDeactivate() {
+  const reason = document.querySelector('input[name="deactivation-reason"]:checked');
+  if (!reason) { showToast('Please select a reason', 'error'); return; }
+  const btn = document.getElementById('btn-confirm-deactivate');
+  btn.disabled = true; btn.textContent = 'Deactivating…';
+  try {
+    await api('/api/v1/jobs/' + _deactivateJobId + '/toggle-active', {
+      method: 'POST', body: { active: false, reason: reason.value }
+    });
+    const label = DEACTIVATION_LABEL[reason.value] || reason.value;
+    showToast('Job deactivated (' + label + ') — sourcing & outreach stopped', 'success');
+    hideModal('deactivate-modal');
     loadJobs();
-  } catch(e) { showToast('Update failed', 'error'); btn.disabled=false; }
-}
-
-async function archiveJob(jobId, btn){
-  if(!confirm('Archive this job? It will be hidden from active lists but all candidates and history are kept. You can reopen it anytime.')) return;
-  btn.disabled=true;
-  try{ await api('/api/v1/jobs/'+jobId+'/archive',{method:'POST'}); showToast('Job archived','success'); loadJobs(); }
-  catch(e){ showToast('Failed: '+e.message,'error'); btn.disabled=false; }
-}
-
-async function reopenJob(jobId, btn){
-  btn.disabled=true;
-  try{ await api('/api/v1/jobs/'+jobId+'/reopen',{method:'POST'}); showToast('Job reopened','success'); loadJobs(); }
-  catch(e){ showToast('Failed: '+e.message,'error'); btn.disabled=false; }
+  } catch(e) {
+    showToast('Failed: ' + (e.message||e), 'error');
+  }
+  btn.disabled = false; btn.textContent = 'Deactivate';
+  _deactivateJobId = null;
 }
 
 async function deleteJob(jobId, btn){
@@ -568,6 +1072,8 @@ async function createManual(){
     salary_min: parseFloat(document.getElementById('m-salmin').value) || undefined,
     salary_max: parseFloat(document.getElementById('m-salmax').value) || undefined,
     education: document.getElementById('m-education').value || undefined,
+    description: document.getElementById('m-description').value || undefined,
+    raw_jd: document.getElementById('m-description').value || undefined,
     skills,
   };
   try {

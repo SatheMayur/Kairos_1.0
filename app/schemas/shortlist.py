@@ -15,6 +15,7 @@ class ShortlistEntryCreate(BaseModel):
 class ShortlistEntryUpdate(BaseModel):
     status: Optional[ShortlistStatus] = None
     recruiter_notes: Optional[str] = None
+    change_reason: Optional[str] = None
 
 
 class ShortlistEntryRead(BaseModel):
@@ -32,3 +33,16 @@ class ShortlistEntryRead(BaseModel):
     # True when we have a real way to reach this candidate (valid email or mobile).
     # Computed per-request from the linked Candidate; not stored in the DB.
     reachable: Optional[bool] = None
+
+
+class ShortlistStatusHistoryRead(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    shortlist_entry_id: int
+    from_status: Optional[ShortlistStatus]
+    to_status: ShortlistStatus
+    changed_at: datetime
+    actor: Optional[str]
+    reason: Optional[str]
+

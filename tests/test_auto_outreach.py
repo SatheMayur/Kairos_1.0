@@ -60,7 +60,7 @@ async def test_unreachable_is_skipped_not_contacted(db_session):
     assert res["sent"] == 0
     assert res["contacted"] == 0
     assert res["skipped_unreachable"] == 1
-    # Must remain SHORTLISTED (surfaced in Needs Fixing), never falsely contacted.
+    # Must remain SHORTLISTED (surfaced in data-quality checks), never falsely contacted.
     assert e.status == ShortlistStatus.SHORTLISTED
 
 

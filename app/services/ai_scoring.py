@@ -88,12 +88,68 @@ async def ai_generate_outreach(
     if llm_provider() == "none":
         return "", ""  # caller uses default template
 
-    channel_note = "email (professional tone)" if channel == "EMAIL" else "WhatsApp (conversational, concise, under 200 words)"
+    is_sourced = getattr(candidate, "source", None) in (
+        "NAUKRI", "LINKEDIN", "INDEED", "APNA", "WORKINDIA", "FOUNDIT"
+    )
+    source_val = getattr(candidate.source, "value", str(candidate.source)) if hasattr(candidate, "source") else ""
+    source_label = {
+        "NAUKRI": "Naukri.com",
+        "LINKEDIN": "LinkedIn",
+        "INDEED": "Indeed",
+        "APNA": "Apna",
+        "WORKINDIA": "WorkIndia",
+        "FOUNDIT": "Foundit",
+    }.get(source_val.upper(), "job portal")
+
+    channel_note = "email (professional tone)" if channel == "EMAIL" else "WhatsApp (conversational, friendly, under 120 words)"
+
+    jd = (job.raw_jd or job.description or "").strip()
+    if not jd:
+        jd = (
+            f"Opening: {job.title}\n"
+            f"Location: {job.location or 'Ichchhapor, Surat'}\n"
+            f"Experience: {job.experience_min or 1}-{job.experience_max or 3} years"
+        )
+
+    if is_sourced:
+        source_context = f"The candidate has NOT applied yet. This is a first-contact outbound approach because we found their profile on {source_label}."
+        rules_str = f"""Rules:
+- You MUST include the Job Description in the message. Example structure:
+  Greetings, Kirti Chand here from K. Girdharlal International Pvt. Ltd.
+  We are hiring for {job.title}.
+
+  Job Description:
+  {jd}
+
+  If you are looking for a better opportunity, kindly share your updated resume.
+- Mention that we found their profile on {source_label} because of their background as a {candidate.current_role or 'professional'}.
+- Do NOT ask for screening details (CTC, notice period, location) yet in the first WhatsApp message. Keep it short and ask if they are open to new opportunities.
+- Sign off as: Kirti Chand | HR Manager | K. Girdharlal International
+- For email: include a professional subject line."""
+    else:
+        source_context = "The candidate HAS applied for this job opening (inbound lead)."
+        rules_str = f"""Rules:
+- Acknowledge and thank them for their application for this position.
+- You MUST include the Job Description:
+  Job Description:
+  {jd}
+- Ask 3-4 screening questions (current CTC, expected CTC, notice period, location comfort).
+- Sign off as: Kirti Chand | HR Manager | K. Girdharlal International | Ph: 9033410606
+- For email: include a professional subject line."""
 
     prompt = f"""Write a personalized {channel_note} outreach to this candidate for a job opening.
 
-JOB: {job.title} at {job.company or 'K. Girdharlal International'}, {job.location or 'Surat'}
-Salary: No bar for right candidate | Experience: {job.experience_min or 1}–{job.experience_max or 3} yrs
+CONTEXT:
+{source_context}
+
+JOB:
+Title: {job.title}
+Company: {job.company or 'K. Girdharlal International'}
+Location: {job.location or 'Surat, Gujarat'}
+Salary info: No bar for right candidate
+Experience Required: {job.experience_min or 1}-{job.experience_max or 3} yrs
+Job Description (JD):
+{jd}
 
 CANDIDATE:
 Name: {candidate.name}
@@ -102,11 +158,7 @@ Skills: {', '.join((candidate.skills or [])[:5])}
 Experience: {candidate.experience_years or ''} years
 Location: {candidate.location or ''}
 
-Rules:
-- Reference 1-2 specific aspects of their background
-- Ask 3-4 screening questions (CTC, notice period, location, experience)
-- Sign off as: Kirti Chand | HR Manager | K. Girdharlal International | Ph: 9033410606
-- For email: include subject line
+{rules_str}
 
 Return JSON only:
 {{"subject": "<email subject or empty for WhatsApp>", "body": "<full message>"}}"""
@@ -130,7 +182,7 @@ async def ai_classify_reply(
     Returns dict with keys:
       intent: INTERESTED | NOT_INTERESTED | SALARY_QUERY | SCHEDULE_QUERY |
               MORE_INFO | WITHDRAWAL | GENERAL
-      confidence: 0.0–1.0
+      confidence: 0.0-1.0
       auto_response: ready-to-send WhatsApp reply (plain language, under 120 words)
       needs_human: True if Kirti should review manually
     Falls back to keyword-based classification if no AI provider is set.

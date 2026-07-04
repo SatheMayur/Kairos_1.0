@@ -75,7 +75,7 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
         job = j_res.scalar_one_or_none()
 
         if candidate and job:
-            dashboard = f"{settings.interview_confirmation_base_url}/ui/interviews"
+            dashboard = f"{settings.interview_confirmation_base_url_resolved}/ui/interviews"
             scheduled_str = interview.scheduled_at.strftime("%d %b %Y, %I:%M %p IST")
             await queue_email_direct(
                 to=RECRUITER_EMAIL,
@@ -144,7 +144,7 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
             slots = []
         slot_lines = "\n".join(f"  • {s}" for s in slots) or "  (see previous email)"
         confirm_url = (
-            f"{settings.interview_confirmation_base_url}"
+            f"{settings.interview_confirmation_base_url_resolved}"
             f"/api/v1/interviews/confirm/{interview.confirmation_token}"
         )
 

@@ -15,7 +15,7 @@
 <div id="dup-warning" class="alert alert-warn" style="display:none;margin-bottom:20px"></div>
 
 <!-- No-contact warning (shown when there's no email/phone/whatsapp) -->
-<div id="nocontact-warning" class="alert" style="display:none;margin-bottom:20px;background:rgba(245,158,11,.12);border-left:3px solid #f59e0b;color:#f59e0b">
+<div id="nocontact-warning" class="alert alert-warn" style="display:none;margin-bottom:20px">
   ⚠ <strong>Needs contact info.</strong> This person has no email, phone, or WhatsApp — so they can't be contacted yet and are kept out of outreach.
   Add a number/email below, or (if from Apna) unlock their contact on Apna.
 </div>
@@ -272,9 +272,9 @@ function renderProfile(d) {
   if (withAI) {
     document.getElementById('c-ai-card').style.display = 'block';
     const sEl = document.getElementById('c-strengths');
-    sEl.innerHTML = withAI.ai_strengths.map(s=>`<div style="font-size:12px;color:#34d399">✓ ${esc(s)}</div>`).join('') || '<span class="text-muted text-sm">–</span>';
+    sEl.innerHTML = withAI.ai_strengths.map(s=>`<div style="font-size:12px;color:var(--accent)">✓ ${esc(s)}</div>`).join('') || '<span class="text-muted text-sm">–</span>';
     const cEl = document.getElementById('c-concerns');
-    cEl.innerHTML = withAI.ai_concerns.map(c=>`<div style="font-size:12px;color:#f87171">⚠ ${esc(c)}</div>`).join('') || '<span class="text-muted text-sm">None</span>';
+    cEl.innerHTML = withAI.ai_concerns.map(c=>`<div style="font-size:12px;color:var(--red)">⚠ ${esc(c)}</div>`).join('') || '<span class="text-muted text-sm">None</span>';
     if (withAI.ai_reasoning) {
       const r = document.getElementById('c-reasoning');
       r.textContent = withAI.ai_reasoning;
@@ -303,18 +303,22 @@ function renderJobs(entries) {
       <td style="font-weight:600">${esc(e.job_title)}</td>
       <td class="text-muted text-sm">${esc(e.job_company || '–')}</td>
       <td>
-        <div style="font-size:18px;font-weight:700;color:${(e.score||0)>=65?'#34d399':(e.score||0)>=40?'#fbbf24':'#f87171'}">${e.score!=null?Math.round(e.score):'–'}</div>
+        <div style="font-size:18px;font-weight:700;color:${(e.score||0)>=65?'var(--accent)':(e.score||0)>=40?'var(--yellow)':'var(--red)'}">${e.score!=null?Math.round(e.score):'–'}</div>
       </td>
       <td>
         <select class="badge ${SL_STATUS_COLORS[e.status]||'badge-grey'}"
           onchange="updateStatus(${e.id},this.value)"
           style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
-          ${Object.keys(SL_STATUS_LABELS).map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:#27272a;color:#e4e4e7">${SL_STATUS_LABELS[s]}</option>`).join('')}
+          ${Object.keys(SL_STATUS_LABELS).map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:var(--bg-surface);color:var(--text-primary)">${SL_STATUS_LABELS[s]}</option>`).join('')}
         </select>
       </td>
       <td>
         <div class="flex gap-2">
           <a href="/ui/shortlist?job=${e.job_id}" class="btn btn-secondary btn-sm">View Pipeline</a>
+          ${(e.status === 'SHORTLISTED' || e.status === 'PENDING') ? `
+            <button class="btn btn-primary btn-sm" onclick="sendWhatsApp(${e.job_id})" title="Send WhatsApp Introductory Message">💬 WA Outreach</button>
+            <button class="btn btn-secondary btn-sm" onclick="sendEmail(${e.job_id})" title="Send Email Introductory Message">✉ Email</button>
+          ` : ''}
         </div>
       </td>
     </tr>`).join('')}</tbody>
@@ -325,11 +329,11 @@ function renderJobs(entries) {
 const CH_LABELS = { EMAIL:'Email', WHATSAPP:'WhatsApp', SMS:'SMS', CALL:'Call', PLATFORM_MESSAGE:'Job portal message', UNREACHABLE:'No way to contact' };
 // How each send status reads to the owner, with a colour.
 const OUTREACH_STATUS = {
-  SENT:      { text:'Sent successfully', color:'#34d399' },
-  DELIVERED: { text:'Delivered',         color:'#34d399' },
-  REPLIED:   { text:'Replied',           color:'#34d399' },
-  FAILED:    { text:'Failed',            color:'#f87171' },
-  BOUNCED:   { text:'Bounced',           color:'#f87171' },
+  SENT:      { text:'Sent successfully', color:'var(--accent)' },
+  DELIVERED: { text:'Delivered',         color:'var(--accent)' },
+  REPLIED:   { text:'Replied',           color:'var(--accent)' },
+  FAILED:    { text:'Failed',            color:'var(--red)' },
+  BOUNCED:   { text:'Bounced',           color:'var(--red)' },
   QUEUED:    { text:'Queued',            color:'var(--text-muted)' },
   PENDING:   { text:'Queued',            color:'var(--text-muted)' },
 };
@@ -341,8 +345,8 @@ function renderTimeline(items) {
     const ts = item.ts ? tIST(item.ts,{day:'2-digit'}) : '–';
     let icon, label, color;
     if (item.type === 'reply') {
-      icon = '💬'; color = '#34d399';
-      label = `<strong style="color:#34d399">Replied:</strong> ${esc((item.detail||'').substring(0,100))}`;
+      icon = '💬'; color = 'var(--accent)';
+      label = `<strong style="color:var(--accent)">Replied:</strong> ${esc((item.detail||'').substring(0,100))}`;
     } else if (item.type === 'outreach') {
       icon = CH_ICONS[item.channel] || '📧'; color = 'var(--text-muted)';
       const channelName = CH_LABELS[item.channel] || item.channel;
@@ -352,7 +356,7 @@ function renderTimeline(items) {
       let line = `<strong>${esc(channelName)}</strong> — <span style="color:${st.color}">${esc(statusText)}</span> — ${ts}`;
       // On a failure, show why (plain reason) so the owner knows what to fix.
       if ((item.status === 'FAILED' || item.status === 'BOUNCED') && item.failure_reason) {
-        line += `<div style="font-size:11px;color:#f87171;margin-top:3px">${esc(item.failure_reason)}</div>`;
+        line += `<div style="font-size:11px;color:var(--red);margin-top:3px">${esc(item.failure_reason)}</div>`;
       }
       // Short preview of what was sent, when we have it.
       if (item.preview) {
@@ -365,8 +369,16 @@ function renderTimeline(items) {
         <div style="flex:1"><div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5">${label}</div></div>
       </div>`;
     } else if (item.type === 'interview') {
-      icon = '📅'; color = '#60a5fa';
-      label = `<strong style="color:#60a5fa">${esc(item.round)} interview</strong> — ${esc(item.status)}`;
+      icon = '📅'; color = 'var(--blue)';
+      label = `<strong style="color:var(--blue)">${esc(item.round)} interview</strong> — ${esc(item.status)}`;
+    } else if (item.type === 'status_history') {
+      icon = '🔄'; color = 'var(--blue)';
+      const fromBadge = item.from_status && item.from_status !== 'None'
+        ? `<span class="badge ${SL_STATUS_COLORS[item.from_status]||'badge-grey'}" style="font-size:9.5px;padding:1px 5px;text-transform:none">${esc(SL_STATUS_LABELS[item.from_status]||item.from_status)}</span>`
+        : `<span class="badge badge-grey" style="font-size:9.5px;padding:1px 5px;text-transform:none">None</span>`;
+      const toBadge = `<span class="badge ${SL_STATUS_COLORS[item.to_status]||'badge-grey'}" style="font-size:9.5px;padding:1px 5px;text-transform:none">${esc(SL_STATUS_LABELS[item.to_status]||item.to_status)}</span>`;
+      const reasonLine = item.reason ? `<div style="font-size:11px;color:var(--text-muted);margin-top:3px">${esc(item.reason)}</div>` : '';
+      label = `Stage change in <strong>${esc(item.job_title)}</strong>: ${fromBadge} → ${toBadge} by <strong>${esc(item.actor)}</strong>${reasonLine}`;
     } else {
       icon = '•'; color = 'var(--text-muted)';
       label = esc(item.detail || '');
@@ -409,10 +421,27 @@ async function profSendWA() {
   btn.disabled = false; btn.textContent = '📤 Send';
 }
 
+async function sendWhatsApp(jobId) {
+  try {
+    await api(`/api/v1/outreach/send?candidate_id=${CAND_ID}&job_id=${jobId}&channel=WHATSAPP&outreach_type=INITIAL_CONTACT`, {method:'POST'});
+    showToast('WhatsApp outreach queued', 'success');
+    loadProfile();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
+async function sendEmail(jobId) {
+  try {
+    await api(`/api/v1/outreach/send?candidate_id=${CAND_ID}&job_id=${jobId}&channel=EMAIL&outreach_type=INITIAL_CONTACT`, {method:'POST'});
+    showToast('Email outreach queued', 'success');
+    loadProfile();
+  } catch(e) { showToast('Failed: '+e.message, 'error'); }
+}
+
 function set(id, val) {
   const el = document.getElementById(id);
   if (el) el.textContent = val;
 }
+  
 function esc(s) {
   if (!s) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');

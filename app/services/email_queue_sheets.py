@@ -110,7 +110,11 @@ async def _queue_via_web_app(settings, payload: dict) -> bool:
 
 async def _queue_via_sheets_api(settings, payload: dict) -> bool:
     """Append a row using the Sheets REST API (requires SA or ADC credentials)."""
-    token = await _get_access_token(settings)
+    try:
+        token = await _get_access_token(settings)
+    except Exception as exc:
+        logger.warning("EmailQueue: could not get Google token, falling back to SMTP: %s", exc)
+        return False
     if not token:
         logger.warning("EmailQueue: no Google credentials — falling back to SMTP")
         return False

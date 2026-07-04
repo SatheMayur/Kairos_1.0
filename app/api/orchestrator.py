@@ -4,7 +4,8 @@ import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.services.orchestrator import generate_plan, get_latest_plan
 
 logger = logging.getLogger(__name__)
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
 
 
 @router.get("/today")
-async def orchestrator_today(db: AsyncSession = Depends(get_db)):
+async def orchestrator_today(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     """Return the most recent plan (for the dashboard). Read-only."""
     try:
         plan = await get_latest_plan(db)
@@ -23,7 +24,7 @@ async def orchestrator_today(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/plan")
-async def orchestrator_plan(db: AsyncSession = Depends(get_db)):
+async def orchestrator_plan(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     """Reason over the current state and produce a fresh plan now. No actions taken.
 
     The coordinator must always answer: if planning fails (DB hiccup, LLM stall),

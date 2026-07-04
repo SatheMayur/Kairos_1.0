@@ -154,6 +154,8 @@ async def contact_job_entries(
         lg = log_by_cand.get(c.id)
         if (lg and lg.status.value == "SENT" and lg.channel in _REAL_CHANNELS
                 and is_reachable(c)):
+            entry._change_actor = "SYSTEM"
+            entry._change_reason = f"Initial outreach sent successfully via {channel.value}"
             entry.status = ShortlistStatus.CONTACTED
             contacted += 1
 

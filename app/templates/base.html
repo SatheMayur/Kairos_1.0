@@ -68,10 +68,10 @@ button,input,select,textarea{font:inherit}
 .nav-label:not(:first-of-type){margin-top:2px}
 
 .nav-item{
-  display:flex;align-items:center;gap:9px;padding:6px 12px;margin:1px 6px;
+  display:flex;align-items:center;gap:12px;padding:6px 12px;margin:1px 6px;
   color:#9496a1;font-size:12.5px;font-weight:500;cursor:pointer;
   border-radius:5px;border:1px solid transparent;
-  transition:background .1s,color .1s;position:relative;
+  transition:background .2s,color .2s;position:relative;
 }
 .nav-item:hover{background:var(--sidebar-hover);color:#cccdd2}
 .nav-item:active{background:#252830}
@@ -84,13 +84,16 @@ button,input,select,textarea{font:inherit}
   background:var(--accent-hover);border-radius:0 2px 2px 0;
 }
 .nav-icon{
-  width:16px;height:16px;flex-shrink:0;font-size:13px;line-height:1;
+  width:18px;height:18px;flex-shrink:0;line-height:0;
   display:inline-flex;align-items:center;justify-content:center;
-  opacity:.7;
+  opacity:.7;color:currentColor;transition:opacity .2s,color .2s;
 }
+.nav-icon svg{width:100%;height:100%;display:block}
 .nav-icon::before{display:none}
 .nav-item:hover .nav-icon{opacity:.9}
 .nav-item.active .nav-icon{opacity:1}
+@media (max-width:1024px){ .nav-icon{width:17px;height:17px} }
+@media (max-width:680px){ .nav-icon{width:16px;height:16px} }
 .nav-kbd{
   margin-left:auto;font-size:9px;color:#53555e;
   background:#1c1e26;border:1px solid var(--sidebar-border);border-radius:3px;
@@ -415,84 +418,84 @@ code{background:var(--bg-base);border:1px solid var(--border-subtle);padding:1px
 
     <div class="nav-label">Main</div>
     <a href="/ui/start" class="nav-item {% if active=='start' %}active{% endif %}">
-      <span class="nav-icon">&#9670;</span> Start Here
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16.24 7.76l-2.12 6.36-6.36 2.12 2.12-6.36z"/></svg></span> Start Here
     </a>
     <a href="/ui/morning" class="nav-item {% if active=='morning' %}active{% endif %}">
-      <span class="nav-icon">&#9737;</span> Morning Briefing
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg></span> Morning Briefing
     </a>
     <a href="/ui/" class="nav-item {% if active=='dashboard' %}active{% endif %}" data-key="d">
-      <span class="nav-icon">&#9632;</span> Dashboard <span class="nav-kbd">G D</span>
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg></span> Dashboard <span class="nav-kbd">G D</span>
     </a>
     <a href="/ui/jobs" class="nav-item {% if active=='jobs' %}active{% endif %}">
-      <span class="nav-icon">&#9643;</span> Jobs <span class="nav-kbd">G J</span>
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12h.01"/><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M22 13a18.15 18.15 0 0 1-20 0"/><rect width="20" height="14" x="2" y="6" rx="2"/></svg></span> Jobs <span class="nav-kbd">G J</span>
     </a>
     {% if not user_role or user_role != 'READ_ONLY' %}
     <a href="/ui/discover" class="nav-item {% if active=='discover' %}active{% endif %}">
-      <span class="nav-icon">&#9678;</span> Find Candidates <span class="nav-kbd">G F</span>
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span> Find Candidates <span class="nav-kbd">G F</span>
     </a>
     {% endif %}
     <a href="/ui/candidates" class="nav-item {% if active=='candidates' %}active{% endif %}">
-      <span class="nav-icon">&#9673;</span> Candidates <span class="nav-kbd">G C</span>
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Candidates <span class="nav-kbd">G C</span>
     </a>
     {% if not user_role or user_role in ['ADMIN', 'HR_MANAGER'] %}
     <a href="/ui/duplicates" class="nav-item {% if active=='duplicates' %}active{% endif %}">
-      <span class="nav-icon">&#10697;</span> Duplicate Check
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 15 2 2 4-4"/><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></span> Duplicate Check
     </a>
     {% endif %}
 
     <div class="nav-label">Banks</div>
     <a href="/ui/resumes" class="nav-item {% if active=='resumes' %}active{% endif %}">
-      <span class="nav-icon">&#9636;</span> Resume Bank
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg></span> Resume Bank
     </a>
     <a href="/ui/jd-bank" class="nav-item {% if active=='jd-bank' %}active{% endif %}">
-      <span class="nav-icon">&#9638;</span> JD Bank
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/></svg></span> JD Bank
     </a>
 
     <div class="nav-label">Pipeline</div>
     <a href="/ui/pipeline" class="nav-item {% if active=='pipeline' %}active{% endif %}">
-      <span class="nav-icon">&#11041;</span> Kanban Board
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg></span> Kanban Board
     </a>
     <a href="/ui/shortlist" class="nav-item {% if active=='shortlist' %}active{% endif %}">
-      <span class="nav-icon">&#9672;</span> Shortlist
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></svg></span> Shortlist
     </a>
     <a href="/ui/outreach" class="nav-item {% if active=='outreach' %}active{% endif %}">
-      <span class="nav-icon">&#9900;</span> Outreach
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></span> Outreach
     </a>
     <a href="/ui/interviews" class="nav-item {% if active=='interviews' %}active{% endif %}">
-      <span class="nav-icon">&#9719;</span> Interviews
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg></span> Interviews
     </a>
     {% if not user_role or user_role in ['ADMIN', 'HR_MANAGER'] %}
     <a href="/ui/whatsapp" class="nav-item {% if active=='whatsapp' %}active{% endif %}">
-      <span class="nav-icon">&#9689;</span> WhatsApp
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span> WhatsApp
     </a>
     {% endif %}
     {% if not user_role or user_role != 'READ_ONLY' %}
     <a href="/ui/apna" class="nav-item {% if active=='apna' %}active{% endif %}">
-      <span class="nav-icon">&#8981;</span> Search Apna
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m13 13.5 2-2.5-2-2.5"/><path d="m21 21-4.3-4.3"/><path d="M9 8.5 7 11l2 2.5"/><circle cx="11" cy="11" r="8"/></svg></span> Search Apna
     </a>
     <a href="/ui/naukri" class="nav-item {% if active=='naukri' %}active{% endif %}">
-      <span class="nav-icon">&#9670;</span> Search Naukri
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></svg></span> Search Naukri
     </a>
     {% endif %}
 
     <div class="nav-label">Insights</div>
     <a href="/ui/analytics" class="nav-item {% if active=='analytics' %}active{% endif %}">
-      <span class="nav-icon">&#9651;</span> Analytics
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span> Analytics
     </a>
 
     {% if not user_role or user_role in ['ADMIN', 'MANAGEMENT'] %}
     <div class="nav-label">System</div>
     <a href="/ui/system" class="nav-item {% if active=='system' %}active{% endif %}">
-      <span class="nav-icon">&#9881;</span> System Status
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span> System Status
       <span id="nav-err-badge" style="display:none;margin-left:auto;background:#fef2f2;color:var(--red);font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;border:1px solid #fecaca"></span>
     </a>
     <a href="/docs" target="_blank" class="nav-item">
-      <span class="nav-icon">&#8599;</span> API Docs
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></span> API Docs
     </a>
     {% endif %}
     {% if not user_role or user_role == 'ADMIN' %}
     <a href="/ui/users" class="nav-item {% if active=='users' %}active{% endif %}">
-      <span class="nav-icon">&#9865;</span> Users
+      <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="15" r="3"/><circle cx="9" cy="7" r="4"/><path d="M10 15H6a4 4 0 0 0-4 4v2"/><path d="m21.7 16.4-.9-.3"/><path d="m15.2 13.9-.9-.3"/><path d="m16.6 18.7.3-.9"/><path d="m19.1 12.2.3-.9"/><path d="m19.6 18.7-.4-1"/><path d="m16.8 12.3-.4-1"/><path d="m14.3 16.6 1-.4"/><path d="m20.7 13.8 1-.4"/></svg></span> Users
     </a>
     {% endif %}
 

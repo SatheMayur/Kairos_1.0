@@ -233,7 +233,7 @@ def test_resolve_channel_rejects_junk_phone():
     from app.models.candidate import Candidate, CandidateSource
     from app.models.outreach import OutreachChannel
 
-    # Junk phone, no email → UNREACHABLE (surfaced in Needs Fixing, not messaged).
+    # Junk phone, no email -> UNREACHABLE (surfaced in data-quality checks, not messaged).
     c = Candidate(name="X", phone="NA", whatsapp="NA", source=CandidateSource.NAUKRI)
     ch, _ = _resolve_channel(c, OutreachChannel.WHATSAPP)
     assert ch == OutreachChannel.UNREACHABLE

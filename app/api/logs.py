@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.error_log import ErrorLog
 
 router = APIRouter(prefix="/logs", tags=["logs"])
@@ -38,6 +39,7 @@ async def list_errors(
     resolved: Optional[bool] = None,
     source: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
 ):
     q = select(ErrorLog).order_by(ErrorLog.logged_at.desc()).offset(offset).limit(limit)
     if level:
@@ -51,7 +53,7 @@ async def list_errors(
 
 
 @router.get("/errors/stats")
-async def error_stats(db: AsyncSession = Depends(get_db)):
+async def error_stats(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     total = await db.scalar(select(func.count()).select_from(ErrorLog)) or 0
     unresolved = await db.scalar(
         select(func.count()).select_from(ErrorLog).where(ErrorLog.resolved == False)
@@ -79,6 +81,7 @@ async def resolve_error(
     error_id: int,
     note: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
 ):
     entry = await db.get(ErrorLog, error_id)
     if entry:
@@ -90,7 +93,7 @@ async def resolve_error(
 
 
 @router.patch("/errors/resolve-all")
-async def resolve_all(db: AsyncSession = Depends(get_db)):
+async def resolve_all(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     result = await db.execute(
         select(ErrorLog).where(ErrorLog.resolved == False)
     )
@@ -105,6 +108,7 @@ async def resolve_all(db: AsyncSession = Depends(get_db)):
 async def clear_errors(
     older_than_days: int = Query(7, ge=0),
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN")),
 ):
     """Delete error entries older than N days. older_than_days=0 clears all."""
     cutoff = datetime.utcnow() - timedelta(days=older_than_days)

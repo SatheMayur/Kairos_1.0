@@ -19,6 +19,7 @@ from app.models.interview import Interview, InterviewStatus
 from app.models.job import Job
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
+from app.services.interview_calendar import is_face_to_face_interview
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,11 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
     # ── Today's interviews ───────────────────────────────────────────────────
     iv_res = await db.execute(
         select(Interview).where(
-            Interview.status.in_([InterviewStatus.CONFIRMED, InterviewStatus.PROPOSED]),
             Interview.scheduled_at >= today_start,
             Interview.scheduled_at < today_end,
         ).order_by(Interview.scheduled_at)
     )
-    todays_interviews = iv_res.scalars().all()
+    todays_interviews = [i for i in iv_res.scalars().all() if is_face_to_face_interview(i)]
 
     cand_ids = list({i.candidate_id for i in todays_interviews})
     job_ids  = list({i.job_id for i in todays_interviews})
@@ -125,7 +125,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
             Interview.scheduled_at < now,
         )
     )
-    awaiting_outcome = len(awaiting_outcome_res.scalars().all())
+    awaiting_outcome = sum(1 for i in awaiting_outcome_res.scalars().all() if is_face_to_face_interview(i))
 
     # ── Build email body ─────────────────────────────────────────────────────
     date_str = now.strftime("%A, %d %B %Y")
@@ -270,7 +270,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
     decision_rows = []
     if pipeline["pending"] > 0:
         decision_rows.append((f"{pipeline['pending']} candidate(s) waiting for your review",
-                              "Quick Review", f"{base_url}/ui/triage"))
+                              "Shortlist", f"{base_url}/ui/shortlist"))
     if awaiting_outcome > 0:
         decision_rows.append((f"{awaiting_outcome} interview(s) finished — log how they went",
                               "Interviews", f"{base_url}/ui/interviews"))
@@ -281,8 +281,8 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
                               "Duplicate Check", f"{base_url}/ui/duplicates"))
     if dq_summary["with_issues"] > 0:
         decision_rows.append((f"{dq_summary['with_issues']} candidate record(s) need fixing "
-                              f"({dq_summary['high']} urgent)",
-                              "Needs Fixing", f"{base_url}/ui/needs-fixing"))
+                               f"({dq_summary['high']} urgent)",
+                              "Candidates", f"{base_url}/ui/candidates"))
 
     if decision_rows:
         items = "".join(

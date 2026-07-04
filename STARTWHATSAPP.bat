@@ -43,7 +43,6 @@ REM --- 3) Point at the app + shared secret, then run ---
 REM Talk to the LOCAL app running on THIS PC (start it with run.bat first).
 REM To use a hosted server instead, set VERCEL_URL before running this.
 if "%VERCEL_URL%"=="" set "VERCEL_URL=http://127.0.0.1:8000"
-if "%BRIDGE_API_KEY%"=="" set "BRIDGE_API_KEY=kgirdharlal-bridge-secret"
 
 echo.
 echo ============================================================

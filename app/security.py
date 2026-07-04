@@ -46,6 +46,7 @@ _EXACT_PUBLIC_PATHS = {
     "/api/v1/wa/poll",
     "/api/v1/wa/command",
     "/api/v1/wa/ack",
+    "/api/v1/wa/receipt",
     "/api/v1/wa/inbound",
     "/api/v1/wa/status",
     "/api/v1/wa/qr",
@@ -171,36 +172,51 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
     *{{box-sizing:border-box}}
     body{{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;color:var(--ink);
       background:linear-gradient(115deg,#f6f1fb 0%,#efe6fa 38%,#e9defa 62%,#f3ecfd 100%)}}
-    .shell{{min-height:100vh;display:grid;grid-template-columns:1.2fr 1fr;width:100%;max-width:1600px;margin:0 auto;padding:36px 4vw;column-gap:3vw}}
+    .shell{{height:100vh;display:grid;grid-template-columns:1.5fr 1fr;align-items:center;width:100%;max-width:1440px;margin:0 auto;
+      padding:clamp(40px,5.5vh,56px) 48px;column-gap:clamp(32px,4vw,72px);overflow:hidden}}
+    @media (max-width:1200px){{.shell{{padding-left:32px;padding-right:32px}}}}
 
     /* ── Left showcase panel ─────────────────────────────── */
-    .showcase{{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:40px 24px;overflow:hidden}}
-    .showcase-inner{{width:100%;max-width:680px}}
-    .headline{{font-size:clamp(34px,2.6vw,44px);font-weight:800;letter-spacing:-1.2px;line-height:1.12;margin:0}}
-    .headline .grad{{background:linear-gradient(90deg,#7c3aed 0%,#2563eb 55%,#db2777 100%);-webkit-background-clip:text;background-clip:text;color:transparent}}
-    .tagline{{margin:12px 0 0;font-size:clamp(15px,1.1vw,17px);color:#4b5563;font-weight:500}}
-    .chips{{position:relative;margin-top:40px;height:clamp(400px,42vh,460px)}}
-    .hero{{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);width:clamp(560px,44vw,720px);z-index:1;pointer-events:none}}
+    .showcase{{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;padding:clamp(8px,2vh,24px) 8px 0;overflow:hidden}}
+    .showcase-inner{{width:100%;max-width:880px;height:100%;display:flex;flex-direction:column}}
+    .headline{{font-size:clamp(34px,2.9vw,50px);font-weight:800;letter-spacing:-1.3px;line-height:1.12;margin:0}}
+    .headline .grad{{background:linear-gradient(90deg,#7c3aed 0%,#2563eb 55%,#db2777 100%);-webkit-background-clip:text;background-clip:text;color:transparent;margin-left:.08em}}
+    .tagline{{margin:14px 0 0;font-size:clamp(15px,1.15vw,19px);color:#4b5563;font-weight:500}}
+    .chips{{flex:1;position:relative;margin-top:20px;min-height:340px}}
+    /* hero: bottom-anchored inside the container, floats free of the viewport edges */
+    .hero{{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:clamp(620px,44vw,880px);z-index:1;pointer-events:none;
+      animation:heroFloat 9s ease-in-out infinite}}
+    @keyframes heroFloat{{0%,100%{{transform:translateX(-50%) translateY(0)}}50%{{transform:translateX(-50%) translateY(-4px)}}}}
+    /* aura: extends the image's own bg color outward, then fades into the page —
+       the image edge always sits on its own color, so no seam can ever show */
+    .hero::before{{content:'';position:absolute;inset:-14% -18%;z-index:-1;
+      background:radial-gradient(ellipse 58% 56% at 50% 46%,rgb(232,221,250) 55%,rgba(232,221,250,0) 82%);
+      animation:auraPulse 12s ease-in-out infinite}}
+    @keyframes auraPulse{{0%,100%{{opacity:1}}50%{{opacity:.82}}}}
     .hero img{{width:100%;height:auto;display:block;
-      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);
+      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 90%,transparent 100%);
       -webkit-mask-composite:source-in;
-      mask-image:linear-gradient(90deg,transparent 0,#000 16%,#000 84%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);
+      mask-image:linear-gradient(90deg,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 90%,transparent 100%);
       mask-composite:intersect}}
-    .chip{{position:absolute;z-index:2;display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.58);
-      -webkit-backdrop-filter:blur(14px) saturate(1.6);backdrop-filter:blur(14px) saturate(1.6);
-      border:1px solid rgba(255,255,255,.75);border-radius:13px;
-      padding:9px 14px;font-size:13px;font-weight:700;color:#374151;white-space:nowrap;
-      box-shadow:0 12px 32px rgba(109,74,192,.16),inset 0 1px 0 rgba(255,255,255,.85);animation:float 6s ease-in-out infinite}}
-    .chip .ico{{width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff;flex-shrink:0}}
-    /* symmetric orbit: three aligned rows + bottom center */
-    .chip:nth-of-type(1){{top:1%;right:calc(50% + clamp(105px,7.5vw,150px));animation-delay:0s}}
-    .chip:nth-of-type(2){{top:1%;left:calc(50% + clamp(105px,7.5vw,150px));animation-delay:3s}}
-    .chip:nth-of-type(3){{top:42%;right:calc(50% + clamp(150px,12vw,240px));animation-delay:1s}}
-    .chip:nth-of-type(4){{top:42%;left:calc(50% + clamp(150px,12vw,240px));animation-delay:4s}}
-    .chip:nth-of-type(5){{top:83%;right:calc(50% + clamp(130px,9.5vw,180px));animation-delay:2s}}
-    .chip:nth-of-type(6){{top:83%;left:calc(50% + clamp(130px,9.5vw,180px));animation-delay:5s}}
-    .chip:nth-of-type(7){{top:101%;left:50%;margin-left:-72px;animation-delay:2.5s}}
-    @keyframes float{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-7px)}}}}
+    .chip{{position:absolute;z-index:2;--rot:0deg;display:inline-flex;align-items:center;gap:11px;
+      background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
+      border:1px solid rgba(255,255,255,.85);border-radius:13px;
+      padding:8px 14px;white-space:nowrap;
+      box-shadow:0 14px 38px rgba(109,74,192,.15),inset 0 1px 0 rgba(255,255,255,.9);
+      animation:float 7s ease-in-out infinite}}
+    .chip .ico{{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}}
+    .chip .ct{{display:flex;flex-direction:column;line-height:1.2}}
+    .chip .ct b{{font-size:13px;font-weight:700;color:#2f3542}}
+    .chip .ct small{{font-size:10.5px;color:#8a8fa3;font-weight:500}}
+    /* mockup layout: organic stagger, tiny random rotations for a hand-placed feel */
+    .chip:nth-of-type(1){{top:4%;left:11%;--rot:-2deg;animation-delay:0s}}
+    .chip:nth-of-type(2){{top:4%;right:12%;--rot:1.5deg;animation-delay:3s}}
+    .chip:nth-of-type(3){{top:26%;left:0;--rot:1deg;animation-delay:1s}}
+    .chip:nth-of-type(4){{top:28%;right:6%;--rot:-1.5deg;animation-delay:4s}}
+    .chip:nth-of-type(5){{top:47%;left:3%;--rot:2deg;animation-delay:2s}}
+    .chip:nth-of-type(6){{top:53%;right:0;--rot:-1deg;animation-delay:5s}}
+    .chip:nth-of-type(7){{top:67%;left:0;--rot:1.5deg;animation-delay:2.5s}}
+    @keyframes float{{0%,100%{{transform:translateY(0) rotate(var(--rot))}}50%{{transform:translateY(-6px) rotate(var(--rot))}}}}
     .blob{{position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;pointer-events:none}}
     .blob.b1{{width:340px;height:340px;background:#d8c5f7;top:-60px;left:-80px}}
     .blob.b2{{width:280px;height:280px;background:#c9d8fb;bottom:-40px;right:0}}
@@ -216,25 +232,25 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
 
     /* ── Right login card ────────────────────────────────── */
     .card-wrap{{display:flex;align-items:center;justify-content:center;padding:24px 0}}
-    .card{{width:min(450px,100%);background:#fff;border-radius:16px;padding:34px 36px;box-shadow:0 30px 80px rgba(76,49,140,.16)}}
-    .brand{{display:flex;align-items:center;gap:12px;margin-bottom:28px}}
-    .mark{{width:44px;height:44px;border-radius:10px;background:#fff;border:1.5px solid #e4eaf0;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 3px 10px rgba(30,147,181,.12)}}
-    .mark img{{width:28px;height:auto;display:block}}
-    .brand-name{{font-size:19px;font-weight:800;letter-spacing:-.3px}}
-    .brand-sub{{font-size:12px;color:var(--muted);margin-top:1px}}
-    label{{display:block;margin:16px 0 7px;color:#374151;font-size:13px;font-weight:600}}
+    .card{{width:min(480px,100%);background:#fff;border-radius:24px;padding:clamp(30px,2.6vw,38px) clamp(32px,2.8vw,42px);box-shadow:0 30px 80px rgba(76,49,140,.16)}}
+    .brand{{display:flex;align-items:center;gap:14px;margin-bottom:32px}}
+    .mark{{width:54px;height:54px;border-radius:14px;background:linear-gradient(150deg,#eef7fc,#dbeff8);border:1.5px solid #cfe8f2;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 4px 14px rgba(30,147,181,.18)}}
+    .mark img{{width:34px;height:auto;display:block}}
+    .brand-name{{font-size:22px;font-weight:800;letter-spacing:-.4px}}
+    .brand-sub{{font-size:13px;color:var(--muted);margin-top:2px}}
+    label{{display:block;margin:18px 0 8px;color:#374151;font-size:14px;font-weight:600}}
     .field{{position:relative}}
-    input[type=text],input[type=password]{{width:100%;border:1.5px solid var(--border);border-radius:9px;background:#fff;color:var(--ink);padding:12px 14px;font-size:14.5px;outline:none;transition:border-color .12s,box-shadow .12s}}
-    input:focus{{border-color:var(--blue);box-shadow:0 0 0 3.5px rgba(37,99,235,.13)}}
+    input[type=text],input[type=password]{{width:100%;border:1.5px solid transparent;border-radius:11px;background:#f2f5fc;color:var(--ink);padding:15px 16px;font-size:15px;outline:none;transition:border-color .12s,box-shadow .12s,background .12s}}
+    input:focus{{background:#fff;border-color:var(--blue);box-shadow:0 0 0 3.5px rgba(37,99,235,.13)}}
     .eye{{position:absolute;right:12px;top:50%;transform:translateY(-50%);cursor:pointer;color:#9ca3af;font-size:17px;user-select:none;background:none;border:0;padding:2px;width:auto;margin:0;box-shadow:none}}
     .eye:hover{{color:#4b5563}}
-    .row{{display:flex;align-items:center;justify-content:space-between;margin-top:16px}}
-    .remember{{display:flex;align-items:center;gap:8px;font-size:13.5px;color:#374151;cursor:pointer;font-weight:500}}
-    .remember input{{width:16px;height:16px;accent-color:var(--blue);cursor:pointer}}
-    .forgot{{font-size:13.5px;color:var(--blue);font-weight:700;text-decoration:none;cursor:pointer}}
+    .row{{display:flex;align-items:center;justify-content:space-between;margin-top:20px}}
+    .remember{{display:flex;align-items:center;gap:9px;font-size:14.5px;color:#374151;cursor:pointer;font-weight:500}}
+    .remember input{{width:17px;height:17px;accent-color:var(--blue);cursor:pointer}}
+    .forgot{{font-size:14.5px;color:var(--blue);font-weight:700;text-decoration:none;cursor:pointer}}
     .forgot:hover{{text-decoration:underline}}
     .hint{{display:none;margin-top:10px;font-size:12.5px;color:#6b7280;background:#f3f4f6;border-radius:8px;padding:9px 12px;line-height:1.5}}
-    .btn{{width:100%;margin-top:22px;border:0;border-radius:10px;background:var(--blue);color:#fff;font-weight:800;font-size:15.5px;padding:13px 14px;cursor:pointer;transition:background .12s;box-shadow:0 12px 30px rgba(37,99,235,.28)}}
+    .btn{{width:100%;margin-top:28px;border:0;border-radius:14px;background:var(--blue);color:#fff;font-weight:800;font-size:17px;padding:16px 14px;cursor:pointer;transition:background .12s;box-shadow:0 12px 30px rgba(37,99,235,.28)}}
     .btn:hover{{background:var(--blue-dark)}}
     .alert{{border:1px solid #efb7bc;background:#fde9ea;color:var(--danger);padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:14px}}
     .foot{{margin-top:22px;text-align:center;font-size:12px;color:#9ca3af}}
@@ -255,14 +271,14 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
       <h1 class="headline">K. Girdharlal <span class="grad">talent hub</span></h1>
       <p class="tagline">Sourcing se hiring tak — sab kuch ek hi jagah.</p>
       <div class="chips">
-        <div class="hero"><img src="/static/login-hero-wide.jpg" alt=""></div>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" fill="white" stroke="none"/><path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z" fill="white" stroke="none"/></svg></span> AI Screening</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#22c55e,#15803d)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.6 0-3.1-.4-4.4-1.2L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></span> WhatsApp Outreach</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span> Resume Bank</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#ec4899,#be185d)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg></span> Smart Sourcing</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#f59e0b,#d97706)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span> Interviews</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#06b6d4,#0e7490)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round"><path d="M6 20v-5"/><path d="M12 20V9"/><path d="M18 20V4"/></svg></span> Analytics</span>
-        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#14b8a6,#0f766e)"><svg width="14" height="14" viewBox="0 0 24 24" fill="white" stroke="none"><rect x="3" y="3" width="5" height="18" rx="1.2"/><rect x="9.5" y="3" width="5" height="12" rx="1.2"/><rect x="16" y="3" width="5" height="7" rx="1.2"/></svg></span> Pipeline Kanban</span>
+        <div class="hero"><img src="/static/login-hero-v2.jpg" alt=""></div>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" fill="white" stroke="none"/><path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z" fill="white" stroke="none"/></svg></span><span class="ct"><b>AI Screening</b><small>Smart AI screening</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#22c55e,#15803d)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.6 0-3.1-.4-4.4-1.2L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></span><span class="ct"><b>WhatsApp Outreach</b><small>Automated outreach</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span><span class="ct"><b>Resume Bank</b><small>Organized resumes</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#ec4899,#be185d)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg></span><span class="ct"><b>Smart Sourcing</b><small>Find best candidates</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#f59e0b,#d97706)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><span class="ct"><b>Interviews</b><small>Schedule interviews</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#06b6d4,#0e7490)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round"><path d="M6 20v-5"/><path d="M12 20V9"/><path d="M18 20V4"/></svg></span><span class="ct"><b>Analytics</b><small>Data driven insights</small></span></span>
+        <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#14b8a6,#0f766e)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M15 3v12"/></svg></span><span class="ct"><b>Pipeline Kanban</b><small>Track hiring pipeline</small></span></span>
       </div>
       </div>
     </div>

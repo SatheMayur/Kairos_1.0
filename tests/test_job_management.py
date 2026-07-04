@@ -64,7 +64,24 @@ async def test_archive_then_reopen(client, db_session):
     await db_session.commit()
     a = await client.post(f"/api/v1/jobs/{job.id}/archive")
     assert a.status_code == 200
-    assert a.json()["status"] == "CLOSED"
+    archived = a.json()
+    assert archived["status"] == "CLOSED"
+    assert archived["closed_at"] is not None
     rr = await client.post(f"/api/v1/jobs/{job.id}/reopen")
     assert rr.status_code == 200
-    assert rr.json()["status"] == "ACTIVE"
+    reopened = rr.json()
+    assert reopened["status"] == "ACTIVE"
+    assert reopened["reopened_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_pause_job_sets_paused_at(client, db_session):
+    job = Job(title="Pause Me")
+    db_session.add(job); await db_session.flush()
+    await db_session.commit()
+
+    r = await client.patch(f"/api/v1/jobs/{job.id}", json={"status": "PAUSED"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] == "PAUSED"
+    assert data["paused_at"] is not None

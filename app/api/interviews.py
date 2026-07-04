@@ -50,7 +50,7 @@ async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = D
     from app.services.calendar_invite import send_face_to_face_calendar_invite
     candidate = await _get_candidate(payload.candidate_id, db)
     job = await _get_job(payload.job_id, db)
-    await send_face_to_face_calendar_invite(iv, candidate, job)
+    await send_face_to_face_calendar_invite(iv, candidate, job, db=db)
     return iv
 
 
@@ -84,12 +84,45 @@ async def confirm_slot(token: str, slot: int = 0, db: AsyncSession = Depends(get
     from app.services.calendar_invite import send_face_to_face_calendar_invite
     candidate = await _get_candidate(interview.candidate_id, db)
     job = await _get_job(interview.job_id, db)
-    await send_face_to_face_calendar_invite(interview, candidate, job)
+    await send_face_to_face_calendar_invite(interview, candidate, job, db=db)
     return {
         "message": "Interview confirmed!",
         "scheduled_at": interview.scheduled_at,
         "location": interview.location,
     }
+
+
+class CalendarSettingsRequest(BaseModel):
+    url: str
+
+
+@router.get("/calendar-settings", summary="Google Calendar (Apps Script) connection status")
+async def get_calendar_settings(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER"))):
+    from app.services.app_settings import get_setting
+    from app.config import get_settings
+    url = (await get_setting(db, "apps_script_web_app_url")) or get_settings().apps_script_web_app_url or ""
+    preview = (url[:45] + "…" + url[-10:]) if len(url) > 60 else url
+    return {"configured": bool(url), "url_preview": preview}
+
+
+@router.post("/calendar-settings", summary="Save the KairosCalendar Apps Script /exec URL")
+async def save_calendar_settings(payload: CalendarSettingsRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER"))):
+    url = (payload.url or "").strip()
+    if not (url.startswith("https://script.google.com/") and "/exec" in url):
+        raise HTTPException(
+            status_code=422,
+            detail="Yeh Apps Script /exec URL nahi lag raha — https://script.google.com/macros/s/…/exec jaisa hona chahiye.",
+        )
+    from app.services.app_settings import set_setting
+    await set_setting(db, "apps_script_web_app_url", url)
+    await db.commit()
+    return {"saved": True}
+
+
+@router.post("/calendar-settings/test", summary="Create a test event on Google Calendar via Apps Script")
+async def test_calendar_settings(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER"))):
+    from app.services.calendar_invite import send_test_calendar_event
+    return await send_test_calendar_event(db)
 
 
 @router.post("/reminders", summary="Trigger reminder dispatch (normally run by scheduler)")

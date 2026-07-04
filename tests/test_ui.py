@@ -65,3 +65,17 @@ async def test_static_js_served(client):
     r = await client.get("/static/app.js")
     assert r.status_code == 200
     assert "function api(" in r.text
+
+
+@pytest.mark.asyncio
+async def test_removed_review_pages_are_not_exposed(client):
+    removed_labels = ("Quick Review", "Compare Top", "Needs Fixing")
+    for path in ("/ui/triage", "/ui/compare", "/ui/needs-fixing"):
+        r = await client.get(path)
+        assert r.status_code == 404
+
+    for path in ("/ui/", "/ui/jobs"):
+        r = await client.get(path)
+        assert r.status_code == 200
+        for label in removed_labels:
+            assert label not in r.text

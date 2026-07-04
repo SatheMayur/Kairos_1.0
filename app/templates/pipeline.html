@@ -14,7 +14,7 @@
       <input type="checkbox" id="hide-nocontact" checked onchange="renderKanban()">
       Hide candidates with no contact info
     </label>
-    <select id="pipe-job-filter" onchange="loadPipeline()" style="padding:5px 10px;font-size:12px">
+    <select id="pipe-job-filter" onchange="loadPipeline()" class="filter-select">
       <option value="">All Jobs</option>
     </select>
     <button class="btn btn-secondary btn-sm" onclick="loadPipeline()">↺ Refresh</button>
@@ -54,14 +54,14 @@
 {% block scripts %}
 <script>
 const STAGES = [
-  { key: 'PENDING',            label: 'Pending Review',      color: '#a1a1aa', badge: 'badge-grey'   },
-  { key: 'SHORTLISTED',        label: 'Shortlisted',         color: '#60a5fa', badge: 'badge-blue'   },
-  { key: 'CONTACTED',          label: 'Contacted',           color: '#fbbf24', badge: 'badge-yellow' },
-  { key: 'INTERESTED',         label: 'Interested',          color: '#a78bfa', badge: 'badge-purple' },
-  { key: 'INTERVIEW_SCHEDULED',label: 'Interview Scheduled', color: '#34d399', badge: 'badge-green'  },
-  { key: 'HIRED',              label: 'Hired ✓',             color: '#10b981', badge: 'badge-green'  },
-  { key: 'REJECTED',           label: 'Rejected',            color: '#f87171', badge: 'badge-red'    },
-  { key: 'NOT_INTERESTED',     label: 'Not Interested',      color: '#f87171', badge: 'badge-red'    },
+  { key: 'PENDING',            label: 'Pending Review',      color: 'var(--text-muted)', badge: 'badge-grey'   },
+  { key: 'SHORTLISTED',        label: 'Shortlisted',         color: 'var(--blue)', badge: 'badge-blue'   },
+  { key: 'CONTACTED',          label: 'Contacted',           color: 'var(--yellow)', badge: 'badge-yellow' },
+  { key: 'INTERESTED',         label: 'Interested',          color: 'var(--purple,#a78bfa)', badge: 'badge-purple' },
+  { key: 'INTERVIEW_SCHEDULED',label: 'Interview Scheduled', color: 'var(--accent)', badge: 'badge-green'  },
+  { key: 'HIRED',              label: 'Hired ✓',             color: 'var(--accent)', badge: 'badge-green'  },
+  { key: 'REJECTED',           label: 'Rejected',            color: 'var(--red)', badge: 'badge-red'    },
+  { key: 'NOT_INTERESTED',     label: 'Not Interested',      color: 'var(--red)', badge: 'badge-red'    },
 ];
 
 let allEntries = [];
@@ -150,7 +150,7 @@ function renderCard(e, stage) {
   const role = c ? esc(c.current_role || c.location || '') : '';
   const job = j ? esc(j.title) : '';
   const score = e.score != null ? Math.round(e.score) : null;
-  const scoreColor = score >= 65 ? '#34d399' : score >= 40 ? '#fbbf24' : '#f87171';
+  const scoreColor = score >= 65 ? 'var(--accent)' : score >= 40 ? 'var(--yellow)' : 'var(--red)';
 
   return `<div style="background:var(--bg-elevated);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:12px;cursor:pointer;transition:border-color .15s"
     onmouseover="this.style.borderColor='${stage.color}'" onmouseout="this.style.borderColor='var(--border-default)'"

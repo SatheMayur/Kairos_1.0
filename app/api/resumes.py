@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role, require_role_or_bridge
+from app.security import SessionUser
 from app.models.candidate import Candidate
 from app.models.resume_doc import ResumeDoc
 from app.models.jd_doc import JDDoc
@@ -58,6 +59,7 @@ async def ingest(
     source: str = Form("UPLOAD"),
     from_contact: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser | None = Depends(require_role_or_bridge("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Upload a CV (PDF / DOC / DOCX / TXT). We read the text and file it."""
     content = await file.read()
@@ -92,6 +94,7 @@ async def list_resumes(
     q: Optional[str] = None,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     """List Resume Bank entries (newest first). `q` filters by name or text."""
     limit = max(1, min(limit, 500))
@@ -122,7 +125,7 @@ async def list_resumes(
 
 
 @router.get("/{resume_id}")
-async def get_resume(resume_id: int, db: AsyncSession = Depends(get_db)):
+async def get_resume(resume_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Full Resume Bank record including the extracted text and candidate basics."""
     doc = (await db.execute(
         select(ResumeDoc).where(ResumeDoc.id == resume_id)
@@ -161,7 +164,7 @@ jd_router = APIRouter(prefix="/jd-bank", tags=["jd-bank"])
 
 
 @jd_router.get("")
-async def list_jds(q: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+async def list_jds(q: Optional[str] = None, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """List stored job descriptions (newest first). `q` filters by title or text."""
     stmt = select(JDDoc).order_by(JDDoc.created_at.desc())
     if q:

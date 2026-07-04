@@ -110,8 +110,8 @@ async function naukriSearch() {
     window._naukriSid     = data.sid || 0;
     renderResults(data);
     document.getElementById('nk-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    // Auto-fetch all contacts immediately — no clicking needed
-    autoFetchAllContacts();
+    // NOTE: phone/email are NEVER fetched automatically — that spends Naukri view quota.
+    // Each row shows a "Get contact" button; contacts load only when YOU click it.
   } catch (e) {
     const msg = e.message || 'Search failed';
     const isCaptcha = msg.toLowerCase().includes('captcha');
@@ -156,13 +156,16 @@ function renderResults(data) {
       </td>
       <td>${c.experience_years != null ? c.experience_years + ' yrs' : '—'}</td>
       <td>${esc(c.location || '—')}</td>
+      <td>${recencyBadge(c.recency_days)}</td>
       <td style="max-width:150px">${skillHtml || '<span class="text-muted">—</span>'}</td>
       <td>${ctc}</td>
       <td>${notice}</td>
       <td id="contact-cell-${i}" style="min-width:140px;white-space:nowrap">
-        ${hasKey
-          ? `<span style="color:var(--text-muted);font-size:11px" id="contact-loading-${i}">⏳ loading…</span>`
-          : '<span style="color:var(--text-muted);font-size:11px">—</span>'
+        ${(c.phone || c.email)
+          ? contactHtml(c.phone, c.email)
+          : (hasKey
+              ? `<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px" onclick="fetchContact(${i}, '${esc(c.source_ref)}')">📞 Get contact</button>`
+              : '<span style="color:var(--text-muted);font-size:11px">—</span>')
         }
       </td>
     </tr>`;
@@ -170,7 +173,7 @@ function renderResults(data) {
 
   document.getElementById('nk-results').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-      <div style="font-size:13px;color:var(--text-muted)" id="nk-count-label">${cands.length} candidate${cands.length !== 1 ? 's' : ''} found — fetching contacts…</div>
+      <div style="font-size:13px;color:var(--text-muted)" id="nk-count-label">${cands.length} candidate${cands.length !== 1 ? 's' : ''} found — click "Get contact" on a row to load phone/email</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-secondary btn-sm" onclick="nkSelectAll(true)">Select All</button>
         <button class="btn btn-secondary btn-sm" onclick="nkSelectAll(false)">Deselect All</button>
@@ -181,7 +184,7 @@ function renderResults(data) {
       <table>
         <tr>
           <th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th>
-          <th>Location</th><th>Top Skills</th><th>Expected CTC</th><th>Notice</th><th>Phone / Email</th>
+          <th>Location</th><th>Active</th><th>Top Skills</th><th>Expected CTC</th><th>Notice</th><th>Phone / Email</th>
         </tr>
         ${rows}
       </table>
@@ -189,19 +192,46 @@ function renderResults(data) {
     <div id="nk-save-result" style="margin-top:12px"></div>`;
 }
 
-// ── Auto-fetch all contacts after search ──────────────────────────────────────
+// ── Recency badge (how recently the candidate was active) ─────────────────────
+function recencyBadge(days) {
+  if (days == 7) {
+    return '<span title="Active in the last 7 days" style="background:#dcfce7;color:#15803d;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;white-space:nowrap">🟢 ≤7 days</span>';
+  }
+  if (days == 15) {
+    return '<span title="Active in the last 8-15 days" style="background:#fef3c7;color:#92400e;border-radius:10px;padding:2px 8px;font-size:11px;font-weight:600;white-space:nowrap">🟡 8-15 days</span>';
+  }
+  return '<span style="color:var(--text-muted);font-size:11px">—</span>';
+}
+
+// ── Contact cell HTML (shared) ────────────────────────────────────────────────
+function contactHtml(phone, email) {
+  if (!phone && !email) return `<span style="color:var(--text-muted);font-size:11px">No contact</span>`;
+  return [
+    phone ? `<div style="font-size:12px;font-weight:600">📞 <a href="tel:${esc(phone)}" style="color:var(--accent)">${esc(phone)}</a></div>` : '',
+    email ? `<div style="font-size:11px">✉ <a href="mailto:${esc(email)}" style="color:var(--accent)">${esc(email)}</a></div>` : '',
+  ].filter(Boolean).join('');
+}
+
+// ── Auto-fetch contacts after search (only for rows the relay didn't already fill) ──
 async function autoFetchAllContacts() {
   const cands = window._naukriResults || [];
-  let done = 0;
-  const total = cands.filter(c => (c.source_ref || '').split(':')[2]).length;
+  // Relay-served results already carry phone/email — nothing to fetch.
+  const needsFetch = cands
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => !c.phone && !c.email && (c.source_ref || '').split(':')[2]);
 
-  for (let i = 0; i < cands.length; i++) {
-    const c = cands[i];
-    if (!(c.source_ref || '').split(':')[2]) continue;
+  if (!needsFetch.length) {
+    const lbl = document.getElementById('nk-count-label');
+    if (lbl) lbl.textContent = `${cands.length} candidate${cands.length !== 1 ? 's' : ''} found`;
+    return;
+  }
+
+  let done = 0;
+  for (const { c, i } of needsFetch) {
     await fetchContact(i, c.source_ref);
     done++;
     const lbl = document.getElementById('nk-count-label');
-    if (lbl) lbl.textContent = `${cands.length} candidates — contacts ${done}/${total}`;
+    if (lbl) lbl.textContent = `${cands.length} candidates — contacts ${done}/${needsFetch.length}`;
     await new Promise(r => setTimeout(r, 250));
   }
 
@@ -311,19 +341,29 @@ async function init() {
     document.getElementById('nk-job').innerHTML = '<option value="">Could not load jobs</option>';
   }
 
+  // Badge reflects whether the Naukri RELAY is running (the reliable search engine).
   try {
-    const qr = await fetch('/api/v1/sourcing/naukri-resdex/quota');
-    const qd = await qr.json();
-    if (qr.ok) {
-      const rem = qd.view != null ? ` — ${qd.view} views left` : '';
-      setBadge('live', 'Auto-managed by extension' + rem);
+    const rr = await fetch('/api/v1/sourcing/naukri-resdex/relay-status');
+    const rd = await rr.json();
+    if (rr.ok && rd.alive) {
+      setBadge('live', 'Relay running — search works');
     } else {
-      setBadge('expired', 'Open Naukri in Chrome — extension will auto-push session');
+      setBadge('expired', 'Relay not running — start relay_service.bat (auto-starts at login)');
     }
   } catch (_) {
     setBadge('NOT SET', '');
   }
 }
+
+// Keep the badge fresh — the relay may start/stop while the page is open.
+setInterval(async () => {
+  try {
+    const rr = await fetch('/api/v1/sourcing/naukri-resdex/relay-status');
+    const rd = await rr.json();
+    if (rr.ok && rd.alive) setBadge('live', 'Relay running — search works');
+    else setBadge('expired', 'Relay not running — start relay_service.bat');
+  } catch (_) {}
+}, 8000);
 
 document.addEventListener('DOMContentLoaded', init);
 </script>

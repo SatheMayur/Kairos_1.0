@@ -57,3 +57,22 @@ SCOUT_README.md
 .scout_cdp_profile/
 .apna_connector_key
 *.docx
+
+# Local runtime artifacts, browser profiles, session logs — never commit
+.playwright_naukri_profile/
+.claude/
+.naukri_cookies.txt
+.naukri_search_template.json
+*.log
+uvicorn_*.txt
+server.err.log
+scout_capture_log.json
+scout_live.log
+scout_results.json
+scout_search_dom.html
+ui_test_screenshot.py
+test_naukri_resdex_live.py
+
+# App static assets are real source — override the global image ignores above
+!app/static/*.png
+!app/static/*.jpg

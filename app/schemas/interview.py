@@ -7,7 +7,7 @@ from app.models.interview import InterviewRound, InterviewStatus
 class InterviewCreate(BaseModel):
     candidate_id: int
     job_id: int
-    round: InterviewRound = InterviewRound.SCREENING
+    round: InterviewRound = InterviewRound.FACE_TO_FACE
     duration_minutes: int = 30
     interviewer_name: Optional[str] = None
     interviewer_email: Optional[str] = None

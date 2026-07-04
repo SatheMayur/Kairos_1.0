@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.app_settings import get_setting
 from app.services import agent_memory
 from app.services.agent_memory import _is_applicant_email
+from app.services.interview_calendar import is_face_to_face_calendar_event
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -116,7 +117,9 @@ async def sync_google(db: AsyncSession) -> dict:
             evs = []
             for e in cr.json().get("items", []):
                 start = (e.get("start") or {}).get("dateTime") or (e.get("start") or {}).get("date")
-                evs.append({"title": e.get("summary", ""), "start": start, "location": e.get("location", "")})
+                item = {"title": e.get("summary", ""), "start": start, "location": e.get("location", "")}
+                if is_face_to_face_calendar_event(item):
+                    evs.append(item)
             await agent_memory.set_memory(db, "external", "calendar",
                                           {"fetched_at": datetime.utcnow().isoformat(), "items": evs})
             out["calendar"] = len(evs)

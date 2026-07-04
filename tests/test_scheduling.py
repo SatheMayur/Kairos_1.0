@@ -4,7 +4,7 @@ import pytest_asyncio
 from datetime import datetime, timedelta
 from app.models.candidate import Candidate, CandidateSource
 from app.models.job import Job
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import Interview, InterviewRound, InterviewStatus
 from app.services.scheduling import (
     propose_interview_slots,
     confirm_interview_slot,
@@ -52,6 +52,7 @@ async def test_propose_creates_interview(candidate, job, db_session):
         db=db_session,
     )
     assert interview.id is not None
+    assert interview.round == InterviewRound.FACE_TO_FACE
     assert interview.status == InterviewStatus.PROPOSED
     assert interview.confirmation_token is not None
     assert interview.proposed_slots is not None

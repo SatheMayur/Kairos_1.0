@@ -3,7 +3,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.outreach import OutreachLog, OutreachChannel, OutreachType
 from app.models.candidate import Candidate
 from app.models.job import Job
@@ -26,6 +27,7 @@ async def send_single(
     channel: OutreachChannel,
     outreach_type: OutreachType = OutreachType.INITIAL_CONTACT,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Send a single outreach message to one candidate."""
     candidate = await _get_candidate(candidate_id, db)
@@ -46,6 +48,7 @@ async def bulk_outreach(
     channel: OutreachChannel = OutreachChannel.EMAIL,
     include_contacted: bool = False,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Contact all SHORTLISTED candidates for a job who have not yet been contacted.
 
@@ -85,7 +88,8 @@ async def bulk_outreach(
         channel=channel,
         outreach_type=OutreachType.INITIAL_CONTACT,
         db=db,
-        delay_seconds=settings.outreach_delay_seconds,
+        delay_min=settings.outreach_delay_min,
+        delay_max=settings.outreach_delay_max,
     )
 
     # Mark CONTACTED only where a real channel actually sent (not phone-less
@@ -106,7 +110,7 @@ async def bulk_outreach(
 
 
 @router.post("/run-all", summary="WhatsApp every un-contacted candidate (with a phone) across all jobs")
-async def run_all_outreach(db: AsyncSession = Depends(get_db)):
+async def run_all_outreach(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """One-click 'approach everyone': contact every candidate who is shortlisted OR
     pending review and HAS a phone, who hasn't been contacted yet — preferring
     WhatsApp (falls back to email if the bridge is offline). Candidates with no
@@ -153,7 +157,8 @@ async def run_all_outreach(db: AsyncSession = Depends(get_db)):
         logs = await send_bulk_outreach(
             candidates=reachable, job=job, channel=channel,
             outreach_type=OutreachType.INITIAL_CONTACT, db=db,
-            delay_seconds=settings.outreach_delay_seconds,
+            delay_min=settings.outreach_delay_min,
+        delay_max=settings.outreach_delay_max,
         )
         log_by_cand = {lg.candidate_id: lg for lg in logs}
         for e in job_entries:
@@ -180,7 +185,7 @@ class DirectEmailRequest(BaseModel):
 
 
 @router.post("/queue-direct", summary="Queue a one-off email without a DB candidate record")
-async def queue_direct(req: DirectEmailRequest):
+async def queue_direct(req: DirectEmailRequest, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Push any email straight into the Google Sheets Email Queue.
 
     Useful for acknowledgements, one-off replies, and admin messages.
@@ -214,6 +219,7 @@ async def list_outreach(
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     query = (
         select(OutreachLog)

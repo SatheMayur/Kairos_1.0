@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% block title %}User Management{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>User Management</h1>
+    <p class="text-muted text-sm">Team members and their access levels. Only admins can see this page.</p>
+  </div>
+  <div class="topbar-right">
+    <button class="btn btn-primary" onclick="openCreateModal()">+ Add User</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Last Login</th><th></th></tr>
+      </thead>
+      <tbody id="user-rows">
+        <tr><td colspan="7" style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Create / Edit modal -->
+<div class="modal-overlay" id="user-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title" id="user-modal-title">Add User</div>
+      <button class="btn btn-ghost btn-sm" onclick="closeUserModal()">✕</button>
+    </div>
+    <div id="user-modal-alert"></div>
+    <input type="hidden" id="u-id">
+    <div class="form-group">
+      <label>Full name</label>
+      <input type="text" id="u-display-name" placeholder="e.g. Priya Sharma">
+    </div>
+    <div class="form-group" id="u-username-group">
+      <label>Username (used to sign in)</label>
+      <input type="text" id="u-username" placeholder="e.g. priya" autocomplete="off">
+    </div>
+    <div class="form-group">
+      <label>Email (optional)</label>
+      <input type="email" id="u-email" placeholder="e.g. priya@kgirdharlal.com">
+    </div>
+    <div class="form-group" id="u-password-group">
+      <label>Password</label>
+      <input type="password" id="u-password" placeholder="Minimum 6 characters" autocomplete="new-password">
+    </div>
+    <div class="form-group">
+      <label>Role</label>
+      <select id="u-role">
+        <option value="ADMIN">Admin — full access, manages users</option>
+        <option value="MANAGEMENT">Management — everything except deletes & user admin</option>
+        <option value="HR_MANAGER">HR Manager — full recruiting incl. deletes</option>
+        <option value="TEAM_LEADER">Team Leader — full recruiting, no deletes</option>
+        <option value="RECRUITER" selected>Recruiter — full recruiting, no deletes</option>
+        <option value="READ_ONLY">Read-Only — view everything, change nothing</option>
+      </select>
+    </div>
+    <div class="form-group" id="u-active-group" style="display:none">
+      <label>Status</label>
+      <select id="u-active">
+        <option value="true">Active — can sign in</option>
+        <option value="false">Disabled — sign-in blocked</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <button class="btn btn-ghost" onclick="closeUserModal()">Cancel</button>
+      <button class="btn btn-primary" id="u-save-btn" onclick="saveUser()">Create User</button>
+    </div>
+  </div>
+</div>
+
+<!-- Reset password modal -->
+<div class="modal-overlay" id="pw-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title">Reset Password</div>
+      <button class="btn btn-ghost btn-sm" onclick="document.getElementById('pw-modal').style.display='none'">✕</button>
+    </div>
+    <div id="pw-modal-alert"></div>
+    <p class="text-muted text-sm" id="pw-modal-who" style="margin-bottom:12px"></p>
+    <input type="hidden" id="pw-user-id">
+    <div class="form-group">
+      <label>New password</label>
+      <input type="password" id="pw-new" placeholder="Minimum 6 characters" autocomplete="new-password">
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <button class="btn btn-ghost" onclick="document.getElementById('pw-modal').style.display='none'">Cancel</button>
+      <button class="btn btn-primary" onclick="resetPassword()">Set Password</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ROLE_BADGE = {
+  ADMIN:'badge-purple', MANAGEMENT:'badge-blue', HR_MANAGER:'badge-green',
+  TEAM_LEADER:'badge-orange', RECRUITER:'badge-grey', READ_ONLY:'badge-grey'
+};
+const ROLE_LABEL = {
+  ADMIN:'Admin', MANAGEMENT:'Management', HR_MANAGER:'HR Manager',
+  TEAM_LEADER:'Team Leader', RECRUITER:'Recruiter', READ_ONLY:'Read-Only'
+};
+let USER_CACHE = {};
+
+async function loadUsers(){
+  const tbody = document.getElementById('user-rows');
+  try{
+    const rows = await api('/api/v1/users');
+    USER_CACHE = {};
+    if(!rows.length){
+      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><p>No users yet.</p></div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(u=>{
+      USER_CACHE[u.id] = u;
+      return `<tr>
+        <td style="font-weight:600">${esc(u.display_name)}</td>
+        <td class="text-muted">${esc(u.username)}</td>
+        <td class="text-muted text-sm">${esc(u.email||'—')}</td>
+        <td><span class="badge ${ROLE_BADGE[u.role]||'badge-grey'}">${ROLE_LABEL[u.role]||esc(u.role)}</span></td>
+        <td>${u.is_active?'<span class="badge badge-green">Active</span>':'<span class="badge badge-red">Disabled</span>'}</td>
+        <td class="text-muted text-sm">${u.last_login_at?tIST(u.last_login_at):'Never'}</td>
+        <td style="text-align:right;white-space:nowrap">
+          <button class="btn btn-ghost btn-sm" onclick="openEditModal(${u.id})">Edit</button>
+          <button class="btn btn-ghost btn-sm" onclick="openPwModal(${u.id})">Reset password</button>
+        </td>
+      </tr>`;
+    }).join('');
+  }catch(e){
+    tbody.innerHTML = `<tr><td colspan="7"><div class="alert alert-error">${esc(e.message)}</div></td></tr>`;
+  }
+}
+
+function openCreateModal(){
+  document.getElementById('user-modal-title').textContent = 'Add User';
+  document.getElementById('u-save-btn').textContent = 'Create User';
+  document.getElementById('u-id').value = '';
+  document.getElementById('u-display-name').value = '';
+  document.getElementById('u-username').value = '';
+  document.getElementById('u-email').value = '';
+  document.getElementById('u-password').value = '';
+  document.getElementById('u-role').value = 'RECRUITER';
+  document.getElementById('u-username-group').style.display = '';
+  document.getElementById('u-password-group').style.display = '';
+  document.getElementById('u-active-group').style.display = 'none';
+  document.getElementById('user-modal-alert').innerHTML = '';
+  document.getElementById('user-modal').style.display = 'block';
+}
+
+function openEditModal(id){
+  const u = USER_CACHE[id];
+  if(!u) return;
+  document.getElementById('user-modal-title').textContent = 'Edit User';
+  document.getElementById('u-save-btn').textContent = 'Save Changes';
+  document.getElementById('u-id').value = u.id;
+  document.getElementById('u-display-name').value = u.display_name;
+  document.getElementById('u-email').value = u.email||'';
+  document.getElementById('u-role').value = u.role;
+  document.getElementById('u-active').value = String(u.is_active);
+  document.getElementById('u-username-group').style.display = 'none';
+  document.getElementById('u-password-group').style.display = 'none';
+  document.getElementById('u-active-group').style.display = '';
+  document.getElementById('user-modal-alert').innerHTML = '';
+  document.getElementById('user-modal').style.display = 'block';
+}
+
+function closeUserModal(){ document.getElementById('user-modal').style.display='none'; }
+
+async function saveUser(){
+  const id = document.getElementById('u-id').value;
+  const alertBox = document.getElementById('user-modal-alert');
+  try{
+    if(id){
+      await api('/api/v1/users/'+id, {method:'PUT', body:JSON.stringify({
+        display_name: document.getElementById('u-display-name').value.trim(),
+        email: document.getElementById('u-email').value.trim()||null,
+        role: document.getElementById('u-role').value,
+        is_active: document.getElementById('u-active').value==='true',
+      })});
+      toast('User updated');
+    }else{
+      await api('/api/v1/users', {method:'POST', body:JSON.stringify({
+        username: document.getElementById('u-username').value.trim(),
+        display_name: document.getElementById('u-display-name').value.trim(),
+        email: document.getElementById('u-email').value.trim()||null,
+        password: document.getElementById('u-password').value,
+        role: document.getElementById('u-role').value,
+      })});
+      toast('User created');
+    }
+    closeUserModal();
+    loadUsers();
+  }catch(e){
+    alertBox.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+function openPwModal(id){
+  const u = USER_CACHE[id];
+  if(!u) return;
+  document.getElementById('pw-user-id').value = id;
+  document.getElementById('pw-modal-who').textContent = `Set a new password for ${u.display_name} (${u.username}).`;
+  document.getElementById('pw-new').value = '';
+  document.getElementById('pw-modal-alert').innerHTML = '';
+  document.getElementById('pw-modal').style.display = 'block';
+}
+
+async function resetPassword(){
+  const id = document.getElementById('pw-user-id').value;
+  const alertBox = document.getElementById('pw-modal-alert');
+  try{
+    await api('/api/v1/users/'+id+'/reset-password', {method:'POST', body:JSON.stringify({
+      new_password: document.getElementById('pw-new').value,
+    })});
+    document.getElementById('pw-modal').style.display='none';
+    toast('Password updated');
+  }catch(e){
+    alertBox.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+loadUsers();
+</script>
+{% endblock %}

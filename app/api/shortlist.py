@@ -1,13 +1,16 @@
 """Shortlist API — manage pipeline status for job-candidate pairs."""
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.api.deps import get_db
-from app.models.shortlist import ShortlistEntry, ShortlistStatus
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
+from app.models.shortlist import ShortlistEntry, ShortlistStatus, ShortlistStatusHistory
 from app.models.candidate import Candidate
 from app.models.job import Job
-from app.schemas.shortlist import ShortlistEntryCreate, ShortlistEntryRead, ShortlistEntryUpdate
+from app.schemas.shortlist import (
+    ShortlistEntryCreate, ShortlistEntryRead, ShortlistEntryUpdate, ShortlistStatusHistoryRead
+)
 from app.services.scoring import score_candidate
 from app.utils.logging import get_logger
 
@@ -16,7 +19,7 @@ logger = get_logger(__name__)
 
 
 @router.post("", response_model=ShortlistEntryRead, status_code=status.HTTP_201_CREATED)
-async def create_entry(payload: ShortlistEntryCreate, db: AsyncSession = Depends(get_db)):
+async def create_entry(payload: ShortlistEntryCreate, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     entry = ShortlistEntry(**payload.model_dump())
     db.add(entry)
     await db.flush()
@@ -32,6 +35,7 @@ async def list_entries(
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     query = (
         select(ShortlistEntry)
@@ -73,6 +77,7 @@ async def get_triage_candidates(
     job_id: int,
     limit: int = 50,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     """Return PENDING candidates for rapid triage review, enriched with full candidate data."""
     job = await db.get(Job, job_id)
@@ -133,6 +138,7 @@ async def compare_candidates(
     job_id: int,
     limit: int = 5,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     """Top candidates for a job, side by side — for making the final call."""
     job = await db.get(Job, job_id)
@@ -196,22 +202,50 @@ async def compare_candidates(
 
 
 @router.get("/{entry_id}", response_model=ShortlistEntryRead)
-async def get_entry(entry_id: int, db: AsyncSession = Depends(get_db)):
+async def get_entry(entry_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     return await _get_or_404(entry_id, db)
 
 
 @router.patch("/{entry_id}", response_model=ShortlistEntryRead)
 async def update_entry(
-    entry_id: int, payload: ShortlistEntryUpdate, db: AsyncSession = Depends(get_db)
+    entry_id: int,
+    payload: ShortlistEntryUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     entry = await _get_or_404(entry_id, db)
-    for field, value in payload.model_dump(exclude_none=True).items():
+
+    # Extract actor from session cookie
+    from app.security import SESSION_COOKIE
+    cookie_val = request.cookies.get(SESSION_COOKIE, "")
+    actor = "SYSTEM"
+    if cookie_val:
+        try:
+            from app.security import _unb64
+            payload_b64, _ = cookie_val.split(".", 1)
+            payload_data = _unb64(payload_b64).decode("utf-8")
+            username, _ = payload_data.rsplit("|", 1)
+            actor = username
+        except Exception:
+            pass
+
+    entry._change_actor = actor
+    if payload.change_reason:
+        entry._change_reason = payload.change_reason
+
+    update_data = payload.model_dump(exclude_none=True)
+    update_data.pop("change_reason", None)
+
+    for field, value in update_data.items():
         setattr(entry, field, value)
+
+    await db.flush()
     return entry
 
 
 @router.post("/score/{job_id}/{candidate_id}", response_model=ShortlistEntryRead)
-async def score_and_add(job_id: int, candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def score_and_add(job_id: int, candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Score a specific candidate against a job and create/update the shortlist entry."""
     job_result = await db.execute(select(Job).where(Job.id == job_id))
     job = job_result.scalar_one_or_none()
@@ -274,3 +308,18 @@ async def _get_or_404(entry_id: int, db: AsyncSession) -> ShortlistEntry:
     if not obj:
         raise HTTPException(status_code=404, detail=f"ShortlistEntry {entry_id} not found")
     return obj
+
+
+@router.get("/{entry_id}/history", response_model=list[ShortlistStatusHistoryRead])
+async def get_entry_history(entry_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
+    """Retrieve status history for a shortlist entry ordered chronologically."""
+    # Ensure entry exists
+    await _get_or_404(entry_id, db)
+
+    result = await db.execute(
+        select(ShortlistStatusHistory)
+        .where(ShortlistStatusHistory.shortlist_entry_id == entry_id)
+        .order_by(ShortlistStatusHistory.changed_at.asc())
+    )
+    return result.scalars().all()
+

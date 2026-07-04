@@ -3,16 +3,16 @@
 {% block content %}
 <!-- WhatsApp offline alert — shown when WhatsApp is not connected -->
 <div id="wa-offline-banner" class="alert alert-error" style="display:none;align-items:center;gap:12px;margin-bottom:20px">
-  <span style="font-size:20px;flex-shrink:0">📵</span>
+  <span style="font-size:12px;font-weight:800;flex-shrink:0">WA</span>
   <div style="flex:1">
     <div style="font-weight:600;font-size:13px">WhatsApp is not connected</div>
     <div class="text-sm" style="margin-top:3px">
       Automatic messages are paused.
-      <a href="/ui/whatsapp" style="text-decoration:underline;color:#f87171">Go to WhatsApp page to reconnect →</a>
+      <a href="/ui/whatsapp" style="text-decoration:underline;color:var(--red)">Go to WhatsApp page to reconnect</a>
     </div>
   </div>
   <button onclick="document.getElementById('wa-offline-banner').style.display='none'"
-          style="background:none;border:none;color:#f87171;cursor:pointer;font-size:16px;padding:4px;line-height:1">✕</button>
+          style="background:none;border:none;color:var(--red);cursor:pointer;font-size:16px;padding:4px;line-height:1">✕</button>
 </div>
 
 <div class="topbar">
@@ -58,9 +58,9 @@
 </div>
 
 <!-- Today's plan (recruitment-manager agent) -->
-<div class="card" id="plan-card" style="border-color:rgba(96,165,250,.3)">
+<div class="card" id="plan-card" style="border-color:rgba(37,99,235,.2)">
   <div class="card-header">
-    <span class="card-title">🧭 Your Plan for Today</span>
+    <span class="card-title">Today&apos;s operating plan</span>
     <div class="flex gap-2 items-center">
       <span class="text-muted text-sm" id="plan-meta"></span>
       <button class="btn btn-secondary btn-sm" onclick="planMyDay()" id="plan-btn">↻ Plan my day</button>
@@ -90,7 +90,7 @@
   <!-- Priority alerts -->
   <div class="card" style="margin-bottom:0">
     <div class="card-header">
-      <span class="card-title">⚡ Action Required</span>
+      <span class="card-title">Action required</span>
       <span class="badge badge-red" id="alert-count" style="display:none">0</span>
     </div>
     <div id="priorities-body" style="padding:4px 0">
@@ -101,7 +101,7 @@
   <!-- Today's schedule -->
   <div class="card" style="margin-bottom:0">
     <div class="card-header">
-      <span class="card-title">📅 Today's Schedule</span>
+      <span class="card-title">Today&apos;s schedule</span>
       <a href="/ui/interviews" class="btn btn-secondary btn-sm">All Interviews</a>
     </div>
     <div id="upcoming-body" style="padding:4px 0">
@@ -163,15 +163,20 @@
 <script>
 const STATUSES={SHORTLISTED:'badge-green',PENDING:'badge-yellow',REJECTED:'badge-red',CONTACTED:'badge-blue',INTERESTED:'badge-green',NOT_INTERESTED:'badge-red',INTERVIEW_SCHEDULED:'badge-purple',HIRED:'badge-green',DROPPED:'badge-grey'};
 const STATUS_OPTIONS=['SHORTLISTED','PENDING','CONTACTED','INTERESTED','NOT_INTERESTED','INTERVIEW_SCHEDULED','HIRED','REJECTED','DROPPED'];
+const CALENDAR_ROUNDS=new Set(['FACE_TO_FACE','HR','FINAL']);
+
+function isCalendarInterview(i){
+  return !!(i&&i.status==='CONFIRMED'&&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round));
+}
 
 // Funnel stages in order
 const FUNNEL_STAGES=[
-  {key:'ALL',      label:'Sourced',   color:'#3f3f46'},
-  {key:'SHORTLISTED',label:'Shortlisted',color:'#60a5fa'},
-  {key:'CONTACTED', label:'Contacted',  color:'#a78bfa'},
-  {key:'INTERESTED',label:'Interested', color:'#fbbf24'},
-  {key:'INTERVIEW_SCHEDULED',label:'Interview',color:'#10b981'},
-  {key:'HIRED',    label:'Hired',     color:'#34d399'},
+  {key:'ALL',      label:'Sourced',   color:'var(--text-dim)'},
+  {key:'SHORTLISTED',label:'Shortlisted',color:'var(--blue)'},
+  {key:'CONTACTED', label:'Contacted',  color:'var(--purple,#a78bfa)'},
+  {key:'INTERESTED',label:'Interested', color:'var(--yellow)'},
+  {key:'INTERVIEW_SCHEDULED',label:'Interview',color:'var(--accent)'},
+  {key:'HIRED',    label:'Hired',     color:'var(--accent)'},
 ];
 
 let _prevKPIs={};
@@ -255,9 +260,9 @@ async function loadDashboard(){
     // PROPOSED slot the candidate hasn't accepted is NOT a scheduled interview;
     // a CONFIRMED slot whose date has passed needs wrapping up, not counting as
     // "upcoming". This is why the headline differs from the Interviews page total.
-    const ivUpcomingConfirmed=interviews.filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&toDateUTC(i.scheduled_at).getTime()>=nowMs).length;
+    const ivUpcomingConfirmed=interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()>=nowMs).length;
     const ivAwaitingConfirm=interviews.filter(i=>i.status==='PROPOSED').length;
-    const ivToWrapUp=interviews.filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&toDateUTC(i.scheduled_at).getTime()<nowMs).length;
+    const ivToWrapUp=interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()<nowMs).length;
 
     setKPI('kpi-jobs',activeJobs);
     setKPI('kpi-candidates',candidates.length);
@@ -294,7 +299,7 @@ async function loadDashboard(){
     const todayStr=new Date().toDateString();
     const todayIvw=interviews.filter(i=>{
       const d=i.scheduled_at?toDateUTC(i.scheduled_at):null;
-      return d&&d.toDateString()===todayStr&&i.status==='CONFIRMED';
+      return d&&d.toDateString()===todayStr&&isCalendarInterview(i);
     });
     if(todayIvw.length) alerts.push({level:'green',icon:'🗓',text:`${todayIvw.length} interview${todayIvw.length>1?'s':''} confirmed for today`});
     const dropped=shortlistAll.filter(s=>s.status==='DROPPED').length;
@@ -308,8 +313,8 @@ async function loadDashboard(){
     document.getElementById('priorities-body').innerHTML=alerts.length===0
       ?`<div style="padding:16px 18px;color:var(--text-muted);font-size:12.5px">All clear — no actions needed.</div>`
       :alerts.map(a=>`<div style="display:flex;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--border-subtle)">
-          <span style="font-size:16px">${a.icon}</span>
-          <span style="flex:1;font-size:12.5px;color:#d4d4d8">${esc(a.text)}</span>
+          <span style="width:8px;height:8px;border-radius:50%;background:var(--accent);flex-shrink:0"></span>
+          <span style="flex:1;font-size:12.5px;color:var(--text-secondary)">${esc(a.text)}</span>
           ${a.action?`<button class="btn btn-secondary btn-sm" onclick="${a.action.fn.toString().replace(/"/g,"'")+';event.stopPropagation()'}">${a.action.label}</button>`:''}
         </div>`).join('');
 
@@ -321,7 +326,7 @@ async function loadDashboard(){
       const d=i.scheduled_at?toDateUTC(i.scheduled_at):null;
       if(!d||isNaN(d))return false;
       const diff=d-now;
-      return diff>=0&&diff<=172800000&&['PROPOSED','CONFIRMED'].includes(i.status);
+      return diff>=0&&diff<=172800000&&isCalendarInterview(i);
     }).sort((a,b)=>toDateUTC(a.scheduled_at)-toDateUTC(b.scheduled_at));
 
     const jobMap=Object.fromEntries(jobs.map(j=>[j.id,j]));
@@ -367,7 +372,7 @@ async function loadDashboard(){
         <tbody>${sorted.map(e=>{
           const c=hrCandMap[e.candidate_id];
           const sc=e.score||0;
-          const scColor=sc>=7?'#34d399':sc>=5?'#fbbf24':'#f87171';
+          const scColor=sc>=7?'var(--accent)':sc>=5?'var(--yellow)':'var(--red)';
           return`<tr>
             <td>
               <div style="font-weight:600;font-size:12.5px">${c?esc(c.name):'#'+e.candidate_id}</div>
@@ -383,7 +388,7 @@ async function loadDashboard(){
             <td>
               <select class="badge ${STATUSES[e.status]||'badge-grey'}" onchange="updateStatus(${e.id},this.value)"
                 style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
-                ${STATUS_OPTIONS.map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:#27272a;color:#e4e4e7">${s.replace(/_/g,' ')}</option>`).join('')}
+                ${STATUS_OPTIONS.map(s=>`<option value="${s}" ${s===e.status?'selected':''} style="background:var(--bg-surface);color:var(--text-primary)">${s.replace(/_/g,' ')}</option>`).join('')}
               </select>
             </td>
             <td class="tr-action">

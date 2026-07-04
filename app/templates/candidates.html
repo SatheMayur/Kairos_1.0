@@ -107,7 +107,7 @@ function renderTable(data){
     <thead><tr><th>Name</th><th>Skills</th><th>Exp</th><th>Location</th><th>Expected ₹</th><th>Source</th><th class="tr-action">Actions</th></tr></thead>
     <tbody>${data.map(c=>`<tr>
       <td>
-        <div style="font-weight:600;font-size:12.5px">${esc(c.name)}${hasContact(c)?'':' <span class="badge" style="background:rgba(245,158,11,.15);color:#f59e0b;font-size:9.5px">⚠ No contact</span>'}</div>
+        <div style="font-weight:600;font-size:12.5px">${esc(c.name)}${hasContact(c)?'':' <span class="badge badge-orange" style="font-size:9.5px">⚠ No contact</span>'}</div>
         <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
         ${c.email?`<div style="font-size:10.5px;color:var(--text-dim)">${esc(c.email)}</div>`:''}
       </td>

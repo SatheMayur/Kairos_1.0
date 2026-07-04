@@ -145,7 +145,7 @@ def analyze_candidate(
     # A phone is present but not a usable Indian mobile (too short, a landline,
     # an 11-digit junk run, or text like "NA"). If there's no email either, this
     # person can't be reached at all — flag it as high severity so it shows up
-    # in Needs Fixing exactly like a no-contact record.
+    # in candidate data-quality checks exactly like a no-contact record.
     if phone_digits and not valid_mobile:
         short = len(phone_digits) < 10
         issues.append({

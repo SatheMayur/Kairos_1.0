@@ -141,7 +141,7 @@ function renderResume(clusters) {
         until you have personally verified who actually did the work.
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        ${cl.candidates.map(c => candCard(c, '#f87171')).join('')}
+        ${cl.candidates.map(c => candCard(c, 'var(--red)')).join('')}
       </div>
     </div>`;
   }).join('');
@@ -164,12 +164,12 @@ function renderContact(clusters) {
           ${cl.candidates.length} records with the ${esc(cl.match)}${cl.shared_email ? ' (<strong>'+esc(cl.shared_email)+'</strong>)' : ''}${cl.shared_phone ? ' (<strong>'+esc(cl.shared_phone)+'</strong>)' : ''}
         </span>
         <div class="flex gap-2">
-          <button class="btn btn-primary btn-sm" onclick='mergeCluster(${JSON.stringify(cl.candidates.map(c=>c.id))})'>⛓ Merge into one</button>
+          ${canDelete() ? `<button class="btn btn-primary btn-sm" onclick='mergeCluster(${JSON.stringify(cl.candidates.map(c=>c.id))})'>⛓ Merge into one</button>` : ''}
           <button class="btn btn-ghost btn-sm" onclick="markReviewed('${sig}')">✓ I've checked these</button>
         </div>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
-        ${cl.candidates.map(c => candCard(c, '#fbbf24')).join('')}
+        ${cl.candidates.map(c => candCard(c, 'var(--yellow)')).join('')}
       </div>
     </div>`;
   }).join('');

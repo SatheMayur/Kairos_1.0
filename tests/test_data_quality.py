@@ -1,4 +1,4 @@
-"""Tests for the data-quality scan — the 'Needs Fixing' analyzer.
+"""Tests for the candidate data-quality analyzer.
 
 Focus: candidates who are shortlisted / pending but have no phone and no email
 (especially Apna-source, where the contact details are hidden until unlocked)

@@ -36,6 +36,19 @@ class Candidate(Base):
     phone: Mapped[Optional[str]] = mapped_column(String(50))
     whatsapp: Mapped[Optional[str]] = mapped_column(String(50))
 
+    from sqlalchemy.orm import validates
+    @validates('phone', 'whatsapp')
+    def validate_phone_number(self, key, value):
+        from app.utils.phone import normalize_indian_mobile
+        if not value:
+            return None
+        mobile = normalize_indian_mobile(value)
+        if mobile:
+            return f"+91{mobile}"
+        import re
+        cleaned = re.sub(r"[^\d+]", "", str(value))
+        return cleaned if cleaned else str(value)
+
     # Profile fields
     skills: Mapped[Optional[list]] = mapped_column(JSON, default=list)
     experience_years: Mapped[Optional[float]] = mapped_column(Float)

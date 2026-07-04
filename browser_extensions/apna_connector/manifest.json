@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "K. Girdharlal Apna Connector",
+  "version": "1.0.0",
+  "description": "Connects Apna Hire to the local K. Girdharlal recruitment app.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://employer.apna.co/*",
+    "https://production.apna.co/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://employer.apna.co/*",
+        "https://production.apna.co/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "K. Girdharlal Apna Connector"
+  }
+}

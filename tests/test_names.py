@@ -31,8 +31,11 @@ def test_extract_name_from_text():
     assert extract_name_from_text("myself Priya Sharma") == "Priya Sharma"
     assert extract_name_from_text("this is amit kumar patel") == "Amit Kumar Patel"
     assert extract_name_from_text("name: Ghanshyam Borse") == "Ghanshyam Borse"
+    assert extract_name_from_text("I Hardik Gandhi am interested to apply") == "Hardik Gandhi"
+    assert extract_name_from_text("Name - Gokul H Patel\nQualification - Graduate") == "Gokul H Patel"
     # sentence fragments must NOT be mistaken for names
     assert extract_name_from_text("I am interested in this opportunity") is None
+    assert extract_name_from_text("Name: Diploma chemical engineering, M, 19 yrs") is None
     assert extract_name_from_text("please find my resume and details") is None
     assert extract_name_from_text("2") is None
     assert extract_name_from_text("Hi") is None

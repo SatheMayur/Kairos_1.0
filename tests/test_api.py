@@ -20,6 +20,8 @@ async def test_create_and_get_job(client):
         "salary_min": 800000,
         "salary_max": 1200000,
         "location": "Bangalore",
+        "description": "Build APIs for recruitment workflows.",
+        "raw_jd": "Python Developer\nBuild APIs for recruitment workflows.",
     }
     r = await client.post("/api/v1/jobs", json=payload)
     assert r.status_code == 201
@@ -30,6 +32,43 @@ async def test_create_and_get_job(client):
     r2 = await client.get(f"/api/v1/jobs/{job_id}")
     assert r2.status_code == 200
     assert r2.json()["id"] == job_id
+    assert r2.json()["raw_jd"].startswith("Python Developer")
+    assert r2.json()["description"] == "Build APIs for recruitment workflows."
+
+
+@pytest.mark.asyncio
+async def test_update_job_edits_jd_and_clears_optional_fields(client):
+    create = await client.post("/api/v1/jobs", json={
+        "title": "Automation Engineer",
+        "company": "KGL",
+        "location": "Surat",
+        "skills": ["RPA"],
+        "salary_min": 500000,
+        "description": "Old JD",
+        "raw_jd": "Old raw JD",
+    })
+    assert create.status_code == 201
+    job_id = create.json()["id"]
+
+    update = await client.patch(f"/api/v1/jobs/{job_id}", json={
+        "title": "AI & Process Automation Engineer",
+        "location": None,
+        "salary_min": None,
+        "skills": ["Python", "RPA"],
+        "description": "Updated JD text",
+        "raw_jd": "Updated JD text",
+    })
+    assert update.status_code == 200
+    data = update.json()
+    assert data["title"] == "AI & Process Automation Engineer"
+    assert data["location"] is None
+    assert data["salary_min"] is None
+    assert data["skills"] == ["Python", "RPA"]
+    assert data["description"] == "Updated JD text"
+
+    detail = await client.get(f"/api/v1/jobs/{job_id}")
+    assert detail.status_code == 200
+    assert detail.json()["raw_jd"] == "Updated JD text"
 
 
 @pytest.mark.asyncio
@@ -48,6 +87,19 @@ async def test_analyze_jd_endpoint(client):
     assert r.status_code == 200
     data = r.json()
     assert "Python" in [s for s in data["skills"]]
+
+
+@pytest.mark.asyncio
+async def test_analyze_jd_file_returns_raw_text_for_review_create(client):
+    jd = "Sales Manager\nRequired Skills:\nNegotiation\nPresentation\nExperience: 2-4 years\nLocation: Surat"
+    r = await client.post(
+        "/api/v1/jobs/analyze-jd-file",
+        files={"file": ("sales.txt", jd.encode("utf-8"), "text/plain")},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["title"] == "Sales Manager"
+    assert data["raw_jd"] == jd
 
 
 @pytest.mark.asyncio
@@ -286,7 +338,7 @@ async def test_delete_candidate_with_history(db_session):
 
 
 @pytest.mark.asyncio
-async def test_inbound_auto_reply_is_processed_inline(tmp_path, monkeypatch):
+async def test_inbound_auto_reply_is_processed_inline(monkeypatch):
     """An inbound candidate reply must produce a queued auto-reply synchronously.
 
     Regression guard: the handler used to run as a detached asyncio task and
@@ -302,8 +354,12 @@ async def test_inbound_auto_reply_is_processed_inline(tmp_path, monkeypatch):
     from app.models.wa_queue import WAQueue
     import app.api.webhook as webhook
     from app.api.wa_bridge import inbound_message
+    from pathlib import Path
+    from uuid import uuid4
 
-    db_file = tmp_path / "inbound.db"
+    tmp_dir = Path(".pytest-run2")
+    tmp_dir.mkdir(exist_ok=True)
+    db_file = tmp_dir / f"inbound-{uuid4().hex}.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -333,3 +389,217 @@ async def test_inbound_auto_reply_is_processed_inline(tmp_path, monkeypatch):
     assert len(queued) >= 1
     assert "9753124680" in queued[0].phone
 
+
+@pytest.mark.asyncio
+async def test_create_job_with_auto_source(client, db_session):
+    from app.models.candidate import Candidate, CandidateSource
+    from app.models.shortlist import ShortlistEntry, ShortlistStatus
+    from sqlalchemy import select
+
+    # Seed candidates
+    c1 = Candidate(
+        name="Candidate One",
+        email="c1@example.com",
+        phone="9876543210",
+        whatsapp="9876543210",
+        skills=["Python", "FastAPI"],
+        experience_years=3.0,
+        expected_salary=100000.0,
+        location="Surat",
+        current_role="Python Dev",
+        source=CandidateSource.MANUAL,
+    )
+    c2 = Candidate(
+        name="Candidate Two",
+        email="c2@example.com",
+        phone="9876543211",
+        whatsapp="9876543211",
+        skills=["python", "django"],
+        experience_years=4.0,
+        expected_salary=120000.0,
+        location="surat",  # lowercase location for case-insensitivity test
+        current_role="python developer",  # lowercase role for case-insensitivity test
+        source=CandidateSource.MANUAL,
+    )
+    c3 = Candidate(
+        name="Candidate Three",
+        email="c3@example.com",
+        phone="9876543212",
+        whatsapp="9876543212",
+        skills=["Java"],
+        experience_years=2.0,
+        expected_salary=90000.0,
+        location="Mumbai",
+        current_role="Java Developer",
+        source=CandidateSource.MANUAL,
+    )
+    db_session.add_all([c1, c2, c3])
+    await db_session.flush()
+
+    # Job create payload
+    payload = {
+        "title": "Python Developer",
+        "company": "K. Girdharlal",
+        "skills": ["Python"],
+        "experience_min": 2.0,
+        "experience_max": 5.0,
+        "salary_min": 800000,
+        "salary_max": 1500000,
+        "location": "Surat",
+        "description": "Python Developer role in Surat",
+        "raw_jd": "Python Developer role in Surat",
+    }
+
+    # Call endpoint
+    r = await client.post("/api/v1/jobs/create-with-auto-source", json=payload)
+    assert r.status_code == 201
+    
+    data = r.json()
+    assert "job" in data
+    assert data["job"]["title"] == "Python Developer"
+    assert data["total_shortlisted"] == 2
+    
+    candidates = data["shortlisted_candidates"]
+    assert len(candidates) == 2
+    assert all(c["score"] == 0.0 for c in candidates)
+    
+    # Assert they are candidate 1 and 2
+    cand_ids = {c["candidate_id"] for c in candidates}
+    assert c1.id in cand_ids
+    assert c2.id in cand_ids
+    assert c3.id not in cand_ids
+
+    # Assert ShortlistEntry records exist in DB
+    result = await db_session.execute(select(ShortlistEntry).where(ShortlistEntry.job_id == data["job"]["id"]))
+    entries = result.scalars().all()
+    assert len(entries) == 2
+    for e in entries:
+        assert e.status == ShortlistStatus.SHORTLISTED
+        assert e.score == 0.0
+        assert e.score_breakdown["auto_import"] is True
+
+
+@pytest.mark.asyncio
+async def test_create_job_auto_imports_related_titles_case_insensitive_location(client, db_session):
+    from app.models.candidate import Candidate, CandidateSource
+    from app.models.shortlist import ShortlistEntry, ShortlistStatus
+    from sqlalchemy import select
+
+    matched = [
+        Candidate(name="AI Engineer", location="Surat", current_role="AI Engineer", source=CandidateSource.MANUAL),
+        Candidate(name="AI Developer", location="surat", current_role="AI Developer", source=CandidateSource.MANUAL),
+        Candidate(name="Automation Engineer", location="SURAT", current_role="Automation Engineer", source=CandidateSource.MANUAL),
+        Candidate(name="ML Engineer", location="Surat, Gujarat", current_role="Machine Learning Engineer", source=CandidateSource.MANUAL),
+    ]
+    non_matches = [
+        Candidate(name="Wrong City", location="Mumbai", current_role="AI Engineer", source=CandidateSource.MANUAL),
+        Candidate(name="Wrong Role", location="Surat", current_role="Java Developer", source=CandidateSource.MANUAL),
+    ]
+    db_session.add_all([*matched, *non_matches])
+    await db_session.flush()
+
+    payload = {
+        "title": "AI & Process Automation Engineer",
+        "company": "K. Girdharlal",
+        "location": "Surat",
+        "description": "AI automation role in Surat",
+        "raw_jd": "AI automation role in Surat",
+    }
+
+    response = await client.post("/api/v1/jobs", json=payload)
+    assert response.status_code == 201
+    job_id = response.json()["id"]
+
+    result = await db_session.execute(
+        select(ShortlistEntry).where(ShortlistEntry.job_id == job_id)
+    )
+    entries = result.scalars().all()
+    imported_ids = {entry.candidate_id for entry in entries}
+
+    assert imported_ids == {candidate.id for candidate in matched}
+    assert all(entry.status == ShortlistStatus.SHORTLISTED for entry in entries)
+    assert all(entry.score == 0.0 for entry in entries)
+
+
+@pytest.mark.asyncio
+async def test_create_job_auto_import_limit_is_twenty(client, db_session):
+    from app.models.candidate import Candidate, CandidateSource
+    from app.models.shortlist import ShortlistEntry
+    from sqlalchemy import select
+
+    candidates = [
+        Candidate(
+            name=f"Candidate {index}",
+            location="Surat",
+            current_role="Python Developer",
+            source=CandidateSource.MANUAL,
+        )
+        for index in range(25)
+    ]
+    db_session.add_all(candidates)
+    await db_session.flush()
+
+    payload = {
+        "title": "Python Developer",
+        "company": "K. Girdharlal",
+        "location": "Surat",
+        "description": "Python Developer role in Surat",
+        "raw_jd": "Python Developer role in Surat",
+    }
+
+    response = await client.post("/api/v1/jobs/create-with-auto-source", json=payload)
+    assert response.status_code == 201
+    data = response.json()
+    assert data["total_shortlisted"] == 20
+
+    result = await db_session.execute(
+        select(ShortlistEntry).where(ShortlistEntry.job_id == data["job"]["id"])
+    )
+    assert len(result.scalars().all()) == 20
+
+
+@pytest.mark.asyncio
+async def test_job_source_imports_locked_live_portal_candidates(client, db_session, monkeypatch):
+    from app.adapters.base import RawCandidate
+    from app.models.candidate import Candidate, CandidateSource
+    from app.models.job import Job
+    from app.models.shortlist import ShortlistEntry, ShortlistStatus
+    from app.services.app_settings import set_setting
+    from sqlalchemy import select
+
+    job = Job(
+        title="AI & Process Automation Engineer",
+        company="K. Girdharlal",
+        location="Surat",
+    )
+    db_session.add(job)
+    await db_session.flush()
+    await set_setting(db_session, "apna_token", "eyJtoken")
+
+    live_candidate = RawCandidate(
+        name="Locked Apna Candidate",
+        source=CandidateSource.APNA,
+        location="Surat",
+        current_role="AI Automation Engineer",
+        source_ref="apna:locked-1",
+    )
+
+    async def fake_apna_search(self, **kwargs):
+        return [live_candidate]
+
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search", fake_apna_search)
+
+    response = await client.post(f"/api/v1/jobs/{job.id}/source")
+    assert response.status_code == 200
+    assert response.json()["sourced"] == 1
+
+    candidates = (await db_session.execute(select(Candidate))).scalars().all()
+    assert [candidate.name for candidate in candidates] == ["Locked Apna Candidate"]
+
+    entries = (await db_session.execute(
+        select(ShortlistEntry).where(ShortlistEntry.job_id == job.id)
+    )).scalars().all()
+    assert len(entries) == 1
+    assert entries[0].status == ShortlistStatus.SHORTLISTED
+    assert entries[0].score == 0.0
+    assert entries[0].score_breakdown["source"] == "live_portal"

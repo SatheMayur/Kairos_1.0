@@ -22,7 +22,12 @@ _PAGES = {
 
 
 def _render(request: Request, template: str, active: str) -> HTMLResponse:
-    return templates.TemplateResponse(request, template, {"active": active})
+    user = getattr(request.state, "user", None)
+    return templates.TemplateResponse(request, template, {
+        "active": active,
+        "user_display_name": user.username if user else None,
+        "user_role": user.role if user else None,
+    })
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -83,9 +88,15 @@ async def jd_bank(request: Request):
 
 @router.get("/candidate/{candidate_id}", response_class=HTMLResponse)
 async def candidate_profile(candidate_id: int, request: Request):
+    user = getattr(request.state, "user", None)
     return templates.TemplateResponse(
         request, "candidate_profile.html",
-        {"active": "candidates", "candidate_id": candidate_id}
+        {
+            "active": "candidates",
+            "candidate_id": candidate_id,
+            "user_display_name": user.username if user else None,
+            "user_role": user.role if user else None,
+        }
     )
 
 @router.get("/pipeline", response_class=HTMLResponse)
@@ -93,8 +104,10 @@ async def pipeline(request: Request):
     return _render(request, "pipeline.html", "pipeline")
 
 @router.get("/triage", response_class=HTMLResponse)
-async def triage(request: Request):
-    return _render(request, "triage.html", "triage")
+@router.get("/needs-fixing", response_class=HTMLResponse)
+@router.get("/compare", response_class=HTMLResponse)
+async def removed_review_pages(request: Request):
+    return HTMLResponse("Page not found", status_code=404)
 
 @router.get("/analytics", response_class=HTMLResponse)
 async def analytics(request: Request):
@@ -104,10 +117,14 @@ async def analytics(request: Request):
 async def duplicates(request: Request):
     return _render(request, "duplicates.html", "duplicates")
 
-@router.get("/needs-fixing", response_class=HTMLResponse)
-async def needs_fixing(request: Request):
-    return _render(request, "needs_fixing.html", "needs-fixing")
+@router.get("/users", response_class=HTMLResponse)
+async def users_page(request: Request):
+    return _render(request, "users.html", "users")
 
-@router.get("/compare", response_class=HTMLResponse)
-async def compare(request: Request):
-    return _render(request, "compare.html", "compare")
+@router.get("/apna", response_class=HTMLResponse)
+async def apna_search(request: Request):
+    return _render(request, "apna_search.html", "apna")
+
+@router.get("/naukri", response_class=HTMLResponse)
+async def naukri_search(request: Request):
+    return _render(request, "naukri_search.html", "naukri")

@@ -71,13 +71,66 @@ def build_interview_ics(interview, candidate, job, *, organizer_email: str) -> s
     ])
 
 
-async def _create_via_apps_script(interview, candidate, job) -> bool:
+async def _resolve_web_app_url(db=None) -> str:
+    """Apps Script /exec URL — the UI-saved setting wins, .env is the fallback.
+    (The System page saves it via set_setting so Kirti never edits files.)"""
+    if db is not None:
+        try:
+            from app.services.app_settings import get_setting
+            saved = await get_setting(db, "apps_script_web_app_url")
+            if saved:
+                return saved
+        except Exception:
+            pass
+    return get_settings().apps_script_web_app_url
+
+
+async def _post_event(url: str, payload: dict) -> tuple[bool, str]:
+    """POST one event payload to the Apps Script web app. Returns (ok, detail)."""
+    try:
+        import httpx
+        async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
+            r = await client.post(url, json=payload)
+            body = r.text[:300]
+            try:
+                ok = r.status_code == 200 and r.json().get("ok") is True
+            except Exception:
+                ok = False
+            return ok, body
+    except Exception as exc:
+        return False, str(exc)[:300]
+
+
+async def send_test_calendar_event(db=None) -> dict:
+    """Create/refresh a visible 'connected' test event on Kirti's calendar.
+    Stable uid — re-testing updates the same event, never duplicates."""
+    url = await _resolve_web_app_url(db)
+    if not url:
+        return {"ok": False, "error": "Apps Script URL is not saved yet."}
+    start = (datetime.utcnow() + timedelta(days=1)).replace(minute=0, second=0, microsecond=0)
+    settings = get_settings()
+    ok, detail = await _post_event(url, {
+        "secret": settings.apps_script_webhook_secret,
+        "action": "interview_event",
+        "uid": "kairos-connection-test",
+        "summary": "✅ Kairos ↔ Google Calendar connected",
+        "description": "Kairos calendar automation test event. Safe to delete — "
+                       "confirmed face-to-face interviews will now appear here automatically.",
+        "location": settings.office_address,
+        "start_iso": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "end_iso": (start + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    })
+    return {"ok": ok, "detail": detail}
+
+
+async def _create_via_apps_script(interview, candidate, job, db=None) -> bool:
     """PRIMARY path: POST the event to the KairosCalendar Apps Script web app
     (apps_script/KairosCalendar.gs), which runs as Kirti and writes straight to
     her Google Calendar. Reliable — Gmail ignores self-sent ICS invites, so the
     email path below is only a fallback."""
     settings = get_settings()
-    if not settings.apps_script_web_app_url:
+    url = await _resolve_web_app_url(db)
+    if not url:
         return False
     start = interview.scheduled_at
     end = start + timedelta(minutes=interview.duration_minutes or 30)
@@ -101,22 +154,15 @@ async def _create_via_apps_script(interview, candidate, job) -> bool:
         "start_iso": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "end_iso": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    try:
-        import httpx
-        async with httpx.AsyncClient(follow_redirects=True, timeout=20) as client:
-            r = await client.post(settings.apps_script_web_app_url, json=payload)
-            ok = r.status_code == 200 and r.json().get("ok") is True
-            if ok:
-                logger.info("Calendar event created via Apps Script for interview %d", interview.id)
-            else:
-                logger.warning("Apps Script calendar returned %s: %s", r.status_code, r.text[:200])
-            return ok
-    except Exception as exc:
-        logger.warning("Apps Script calendar failed for interview %d: %s", interview.id, exc)
-        return False
+    ok, detail = await _post_event(url, payload)
+    if ok:
+        logger.info("Calendar event created via Apps Script for interview %d", interview.id)
+    else:
+        logger.warning("Apps Script calendar failed for interview %d: %s", interview.id, detail)
+    return ok
 
 
-async def send_face_to_face_calendar_invite(interview, candidate, job) -> bool:
+async def send_face_to_face_calendar_invite(interview, candidate, job, db=None) -> bool:
     """Put a CONFIRMED face-to-face interview on Google Calendar.
 
     Primary: Apps Script web app (direct calendar write, reschedule-safe).
@@ -128,7 +174,7 @@ async def send_face_to_face_calendar_invite(interview, candidate, job) -> bool:
     if not is_face_to_face_interview(interview):
         return False
 
-    if await _create_via_apps_script(interview, candidate, job):
+    if await _create_via_apps_script(interview, candidate, job, db=db):
         return True
 
     if not settings.smtp_password:

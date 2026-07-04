@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, Field
-from app.models.job import JobStatus
+from app.models.job import JobStatus, DeactivationReason
 
 
 class JobCreate(BaseModel):
@@ -24,6 +24,7 @@ class JobCreate(BaseModel):
 class JobUpdate(BaseModel):
     title: Optional[str] = None
     company: Optional[str] = None
+    raw_jd: Optional[str] = None
     skills: Optional[list[str]] = None
     experience_min: Optional[float] = None
     experience_max: Optional[float] = None
@@ -35,6 +36,11 @@ class JobUpdate(BaseModel):
     job_type: Optional[str] = None
     description: Optional[str] = None
     status: Optional[JobStatus] = None
+
+
+class ToggleActiveRequest(BaseModel):
+    active: bool
+    reason: Optional[DeactivationReason] = None
 
 
 class JobRead(BaseModel):
@@ -54,13 +60,25 @@ class JobRead(BaseModel):
     job_type: Optional[str]
     description: Optional[str]
     status: JobStatus
+    is_active: bool
+    deactivation_reason: Optional[str] = None
+    opened_at: Optional[datetime] = None
+    paused_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
+    reopened_at: Optional[datetime] = None
+    deactivated_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
+
+
+class JobDetailRead(JobRead):
+    raw_jd: Optional[str] = None
 
 
 class JDAnalysisResult(BaseModel):
     """Structured output from the JD analyzer service."""
     title: Optional[str] = None
+    raw_jd: Optional[str] = None
     skills: list[str] = Field(default_factory=list)
     experience_min: Optional[float] = None
     experience_max: Optional[float] = None

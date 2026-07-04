@@ -5,12 +5,13 @@ Production mode (USE_MOCK_ADAPTERS=false):
   - No mock stubs in production — a portal without credentials is simply absent.
   - This prevents fake/mock candidates from appearing in real sourcing runs.
   - ApifyLinkedInAdapter registered when APIFY_API_TOKEN is set.
+  - NaukriResdexAdapter registered when NAUKRI_RESDEX_COOKIES is set.
 
 Development mode (USE_MOCK_ADAPTERS=true):
   - All portals stubbed with location-aware MockAdapter for local testing.
 
 Naukri inbound applicants come via CSV export (/ui/import).
-Apify Naukri actor scrapes job listings not candidate profiles — disabled.
+Naukri live search uses NaukriResdexAdapter (session cookies from Chrome Profile 3).
 """
 from app.adapters.base import BasePortalAdapter
 from app.adapters.mock import MockAdapter
@@ -27,7 +28,11 @@ _DEV_PORTALS = [
 ]
 
 
-def build_registry(use_mock: bool, apify_token: str = "") -> dict[str, BasePortalAdapter]:
+def build_registry(
+    use_mock: bool,
+    apify_token: str = "",
+    naukri_resdex_cookies: str = "",
+) -> dict[str, BasePortalAdapter]:
     """Return {portal_name: adapter} mapping.
 
     Production (use_mock=False): only real adapters. No mock fallback.
@@ -53,6 +58,10 @@ def build_registry(use_mock: bool, apify_token: str = "") -> dict[str, BasePorta
             search_url=getattr(s, "apify_apollo_search_url", ""),
         )
 
+    if naukri_resdex_cookies:
+        from app.adapters.naukri_resdex import NaukriResdexAdapter
+        adapters[CandidateSource.NAUKRI.value] = NaukriResdexAdapter(naukri_resdex_cookies)
+
     return adapters
 
 
@@ -66,6 +75,7 @@ def get_registry() -> dict[str, BasePortalAdapter]:
         _registry = build_registry(
             use_mock=settings.use_mock_adapters,
             apify_token=settings.apify_api_token,
+            naukri_resdex_cookies=settings.naukri_resdex_cookies,
         )
     return _registry
 

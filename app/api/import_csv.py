@@ -9,11 +9,13 @@ POST /api/v1/import/batch
 
 Both endpoints return a per-candidate summary: scored, shortlisted, outreach queued.
 """
+import hmac
 import json
+from pathlib import Path
 import re
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +23,8 @@ from app.adapters.base import RawCandidate
 from app.adapters.naukri import NaukriCSVAdapter
 from app.adapters.workindia import WorkIndiaCSVAdapter
 from app.adapters.apna import ApnaCSVAdapter
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.config import get_settings
 from app.models.candidate import CandidateSource
 from app.models.outreach import OutreachChannel, OutreachType
@@ -191,7 +194,7 @@ async def _run_import_pipeline(
         # Auto-WhatsApp every reachable candidate the moment they're imported —
         # shortlisted AND pending-review — as long as we can actually reach them
         # (a valid mobile or a real email). Phone-less ones (e.g. locked Apna
-        # profiles) are skipped here and shown in Needs Fixing to unlock; you
+        # profiles) are skipped here and shown in candidate data-quality checks; you
         # can't message a hidden number.
         from app.services.data_quality import is_reachable
         if (auto_outreach
@@ -256,6 +259,7 @@ async def import_csv(
     source: str = Form("NAUKRI", description="Portal source: NAUKRI or WORKINDIA"),
     auto_outreach: bool = Form(True, description="Queue outreach for AUTO_SHORTLIST candidates"),
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Upload a Naukri or WorkIndia CSV export."""
     src = source.upper().strip()
@@ -300,6 +304,7 @@ async def import_apna(
     company: str = Form("Bookends Hospitality", description="Company the Apna account hires for"),
     auto_outreach: bool = Form(True),
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Used by the local Apna Sync helper."""
     from sqlalchemy import select, func
@@ -356,6 +361,7 @@ async def import_batch(
     job_id: int,
     auto_outreach: bool = True,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Submit candidates as a JSON array."""
     raw: list[RawCandidate] = []
@@ -403,7 +409,7 @@ class BulkURLImportRequest(BaseModel):
 
 
 @router.post("/url")
-async def import_from_url(payload: URLImportRequest, db: AsyncSession = Depends(get_db)):
+async def import_from_url(payload: URLImportRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Scrape any candidate profile URL and import into the pipeline."""
     from app.adapters.smart_scrape import fetch_and_extract
     from app.models.candidate import CandidateSource as CS
@@ -431,7 +437,7 @@ async def import_from_url(payload: URLImportRequest, db: AsyncSession = Depends(
 
 
 @router.post("/url/bulk")
-async def import_from_urls(payload: BulkURLImportRequest, db: AsyncSession = Depends(get_db)):
+async def import_from_urls(payload: BulkURLImportRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Scrape multiple profile URLs concurrently and import all into the pipeline."""
     import asyncio
     from app.adapters.smart_scrape import fetch_and_extract
@@ -478,6 +484,7 @@ async def enrich_existing_candidates(
     job_id: int,
     limit: int = 20,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Re-scrape source_ref URLs for existing candidates to fill in missing skills/data."""
     import asyncio
@@ -555,6 +562,12 @@ class ApnaImportRequest(BaseModel):
     candidates: list[dict]
     job_id: int
     auto_outreach: bool = True
+    # Apna search-session IDs — passed back from the browser so we can unlock any
+    # candidates whose phone is still locked at import time (same flow the Source
+    # button uses).
+    search_id: str = ""
+    base_query_id: str = ""
+    sub_query_id: str = ""
 
 
 class ApnaTokenRequest(BaseModel):
@@ -562,8 +575,15 @@ class ApnaTokenRequest(BaseModel):
     org_id: Optional[str] = None
 
 
+def _apna_connector_key() -> str:
+    key_path = Path(".apna_connector_key")
+    if key_path.exists():
+        return key_path.read_text(encoding="utf-8").strip()
+    return ""
+
+
 @router.post("/apna-token")
-async def save_apna_token(payload: ApnaTokenRequest, db: AsyncSession = Depends(get_db)):
+async def save_apna_token(payload: ApnaTokenRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Save the Apna sign-in token on the server so automatic, behind-the-scenes
     candidate finding can use Apna too (not just the manual search box).
 
@@ -596,8 +616,38 @@ async def save_apna_token(payload: ApnaTokenRequest, db: AsyncSession = Depends(
     return resp
 
 
+@router.post("/apna-token-extension")
+async def save_apna_token_from_extension(
+    payload: ApnaTokenRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive an Apna login token from the local Chrome connector extension.
+
+    Public path (see security._EXACT_PUBLIC_PATHS) — the extension posts without
+    a session cookie, so no role dependency here."""
+    from app.adapters.apna import _clean_token, token_expiry, token_is_expired
+    from app.services.app_settings import set_setting
+
+    expected = _apna_connector_key()
+    provided = request.headers.get("x-apna-connector-key", "")
+    if not expected or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Apna connector is not paired with this app.")
+
+    token = _clean_token(payload.token)
+    if not token:
+        raise HTTPException(status_code=400, detail="Apna token was not found.")
+
+    await set_setting(db, "apna_token", token)
+    if payload.org_id and payload.org_id.strip():
+        await set_setting(db, "apna_org_id", payload.org_id.strip())
+    await db.commit()
+    logger.info("Apna token saved from Chrome connector")
+    return {"saved": True, "expired": token_is_expired(token), "expires_at": token_expiry(token)}
+
+
 @router.get("/apna-token")
-async def get_apna_token_status(db: AsyncSession = Depends(get_db)):
+async def get_apna_token_status(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Tell the page whether a server-side Apna token is saved — never the token itself."""
     from app.models.app_setting import AppSetting
     from app.services.app_settings import get_setting
@@ -619,7 +669,7 @@ async def get_apna_token_status(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/apna-search")
-async def apna_search(payload: ApnaSearchRequest, db: AsyncSession = Depends(get_db)):
+async def apna_search(payload: ApnaSearchRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Search Apna Hire's white-collar DB server-side (no CORS) and return preview list."""
     import httpx
     from app.adapters.apna import (
@@ -628,20 +678,22 @@ async def apna_search(payload: ApnaSearchRequest, db: AsyncSession = Depends(get
     )
     from app.services.app_settings import get_setting
 
-    # Use the token typed in the box; if that's empty, fall back to the one saved
-    # on the server (e.g. captured by the one-click bookmarklet) so Kirti can just
-    # click and search without pasting anything.
+    # Use the token typed in the box; if that's empty OR expired, fall back to
+    # the one saved on the server (e.g. captured by the Chrome extension) so
+    # Kirti can just click and search without pasting anything.
     token = _clean_token(payload.apna_token or "")
     org_id = payload.org_id
+    server_token = (await get_setting(db, "apna_token")) or ""
+    server_org = (await get_setting(db, "apna_org_id")) or org_id
     if not token:
-        token = (await get_setting(db, "apna_token")) or ""
-        org_id = (await get_setting(db, "apna_org_id")) or org_id
+        token = server_token
+        org_id = server_org
+    elif token_is_expired(token) and server_token and not token_is_expired(server_token):
+        token = server_token
+        org_id = server_org
     if not token:
         raise HTTPException(status_code=401, detail=expired_token_message())
 
-    # Catch a stale token locally — Apna JWTs are short-lived. This avoids a
-    # doomed call and gives Kirti clear, plain-English steps instead of a raw
-    # "401 invalid-token" dump.
     if token_is_expired(token):
         raise HTTPException(status_code=401, detail=expired_token_message(token))
 
@@ -667,26 +719,184 @@ async def apna_search(payload: ApnaSearchRequest, db: AsyncSession = Depends(get
 
     raw_list = _extract_live(data)
     total = _extract_total(data) or len(raw_list)
+    inner = data.get("data", data) if isinstance(data, dict) else {}
+    search_meta = {
+        "search_id": inner.get("searchId") or inner.get("search_id") or data.get("searchId") or "",
+        "base_query_id": inner.get("baseQueryId") or inner.get("base_query_id") or data.get("baseQueryId") or "",
+        "sub_query_id": inner.get("subQueryId") or inner.get("sub_query_id") or data.get("subQueryId") or "",
+    }
     return {"total": total, "page": payload.page, "size": payload.size,
-            "candidates": [to_preview(c) for c in raw_list]}
+            "candidates": [to_preview(c) for c in raw_list], **search_meta}
+
+
+class ApnaUnlockRequest(BaseModel):
+    user_ids: list[str]
+    apna_token: Optional[str] = None
+    org_id: str = "2012727"
+    search_id: str = ""
+    base_query_id: str = ""
+    sub_query_id: str = ""
+
+
+@router.post("/apna-unlock")
+async def apna_unlock(payload: ApnaUnlockRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Unlock candidate contact details (phone/email) on Apna. Costs Apna credits."""
+    import httpx
+    from app.adapters.apna import (
+        ApnaAdapter, extract_unlocked_contact,
+        token_is_expired, expired_token_message, _clean_token,
+    )
+    from app.services.app_settings import get_setting
+
+    token = _clean_token(payload.apna_token or "")
+    org_id = payload.org_id
+    server_token = (await get_setting(db, "apna_token")) or ""
+    server_org = (await get_setting(db, "apna_org_id")) or org_id
+    if not token:
+        token = server_token
+        org_id = server_org
+    elif token_is_expired(token) and server_token and not token_is_expired(server_token):
+        token = server_token
+        org_id = server_org
+    if not token:
+        raise HTTPException(status_code=401, detail=expired_token_message())
+    if token_is_expired(token):
+        raise HTTPException(status_code=401, detail=expired_token_message(token))
+
+    adapter = ApnaAdapter(token=token, org_id=org_id)
+    results = []
+    for uid in payload.user_ids[:20]:
+        try:
+            data = await adapter.unlock_candidate(
+                uid,
+                search_id=payload.search_id,
+                base_query_id=payload.base_query_id,
+                sub_query_id=payload.sub_query_id,
+            )
+            contact = extract_unlocked_contact(data)
+            results.append({"user_id": uid, "ok": True, **contact, "raw_response": data})
+        except httpx.HTTPStatusError as exc:
+            results.append({"user_id": uid, "ok": False,
+                            "error": f"Apna returned {exc.response.status_code}"})
+        except Exception as exc:
+            results.append({"user_id": uid, "ok": False, "error": str(exc)})
+
+    logger.info("Apna unlock: requested=%d succeeded=%d",
+                len(payload.user_ids), sum(1 for r in results if r.get("ok")))
+    return {"results": results}
 
 
 @router.post("/apna-import", response_model=ImportResult)
-async def apna_import(payload: ApnaImportRequest, db: AsyncSession = Depends(get_db)):
-    """Import selected Apna candidates (raw dicts from /apna-search) into the pipeline."""
-    from app.adapters.apna import _live_to_raw
+async def apna_import(payload: ApnaImportRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Import selected Apna candidates (raw dicts from /apna-search) into the pipeline.
+
+    Before converting to RawCandidate, ANY candidate whose phone is still locked
+    is unlocked via Apna's VIEW_PHONE_NUMBER endpoint — exact same flow the
+    Source button uses — so manual import behaves consistently: unlock → import
+    → auto-approach via WhatsApp/email.
+    """
+    from app.adapters.apna import (
+        _live_to_raw, _live_id, ApnaAdapter, extract_all_unlocked_contacts,
+        extract_unlocked_contact, token_is_expired,
+    )
+    from app.services.app_settings import get_setting
 
     if not payload.candidates:
         raise HTTPException(status_code=400, detail="No candidates provided")
+
+    # ── Auto-unlock locked phones before import ────────────────────────────
+    locked_pairs = []  # (apna_id, candidate_dict_index)
+    for idx, c in enumerate(payload.candidates):
+        has_phone = bool(c.get("phone") or c.get("phoneNumber") or c.get("mobile"))
+        apna_id = _live_id(c)
+        if apna_id and not has_phone:
+            locked_pairs.append((apna_id, idx))
+
+    if locked_pairs:
+        token = await get_setting(db, "apna_token")
+        org_id = await get_setting(db, "apna_org_id")
+        if token and not token_is_expired(token):
+            adapter = ApnaAdapter(token=token, org_id=org_id) if org_id else ApnaAdapter(token=token)
+            locked_ids = [aid for aid, _ in locked_pairs[:15]]
+            logger.info(
+                "Apna manual import: auto-unlocking %d locked candidate(s) for job %d. IDs=%s",
+                len(locked_ids), payload.job_id, locked_ids,
+            )
+            unlocked_map: dict[str, dict] = {}
+            try:
+                ud = await adapter.unlock_candidates_batch(
+                    locked_ids,
+                    search_id=payload.search_id,
+                    base_query_id=payload.base_query_id,
+                    sub_query_id=payload.sub_query_id,
+                )
+                unlocked_map = extract_all_unlocked_contacts(ud)
+                logger.info(
+                    "Apna manual import: batch-unlock parsed %d/%d contacts (job %d)",
+                    len(unlocked_map), len(locked_ids), payload.job_id,
+                )
+                # FORCE per-candidate unlock for every ID still missing a phone —
+                # Apna's batch endpoint only returns one new unlock per call.
+                missing_ids = [aid for aid in locked_ids
+                               if not (unlocked_map.get(aid) or {}).get("phone")]
+                if missing_ids:
+                    logger.info(
+                        "Manual import FORCE-unlock: %d IDs still locked — single-unlock per ID",
+                        len(missing_ids),
+                    )
+                    for aid in missing_ids:
+                        try:
+                            single = await adapter.unlock_candidate(
+                                aid, search_id=payload.search_id,
+                                base_query_id=payload.base_query_id,
+                                sub_query_id=payload.sub_query_id,
+                            )
+                            c2 = extract_unlocked_contact(single)
+                            if c2.get("phone") or c2.get("email"):
+                                unlocked_map[aid] = c2
+                                logger.info(
+                                    "Manual import force-unlock id=%s got phone=%s",
+                                    aid, c2.get("phone"),
+                                )
+                        except Exception as exc:
+                            logger.warning("Per-candidate unlock failed for %s: %s", aid, exc)
+            except Exception as exc:
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                body = ""
+                try:
+                    body = exc.response.text[:300] if hasattr(exc, "response") else ""
+                except Exception:
+                    pass
+                logger.error(
+                    "Apna manual import unlock FAILED for job %d: %s (status=%s body=%s)",
+                    payload.job_id, exc, status_code, body,
+                )
+
+            # Inject unlocked phone/email back into the candidate dicts
+            for aid, idx in locked_pairs[:15]:
+                info = unlocked_map.get(aid)
+                if not info:
+                    continue
+                c = payload.candidates[idx]
+                if info.get("phone") and not (c.get("phone") or c.get("phoneNumber") or c.get("mobile")):
+                    c["phone"] = info["phone"]
+                if info.get("email") and not c.get("email"):
+                    c["email"] = info["email"]
+        else:
+            logger.warning(
+                "Apna manual import: %d locked candidates but no usable token — skipping unlock",
+                len(locked_pairs),
+            )
 
     raw = [rc for rc in (_live_to_raw(c) for c in payload.candidates) if rc]
     if not raw:
         raise HTTPException(status_code=422, detail="Could not parse any candidate from the provided data")
 
-    logger.info("Apna live import: job=%d candidates=%d", payload.job_id, len(raw))
-    # Apna is kept on purpose (owner's call); exempt from the bulk-imports-off gate.
-    # The no-contact gate inside still drops locked Apna profiles, so only unlocked
-    # (contactable) candidates are added.
+    reachable = sum(1 for r in raw if r.phone or r.email)
+    logger.info(
+        "Apna live import: job=%d candidates=%d reachable=%d",
+        payload.job_id, len(raw), reachable,
+    )
     return await _run_import_pipeline(raw, payload.job_id, payload.auto_outreach, db,
                                       allow_when_disabled=True)
 
@@ -694,6 +904,7 @@ async def apna_import(payload: ApnaImportRequest, db: AsyncSession = Depends(get
 async def ai_screen_pending(
     job_id: int,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Re-run AI screening on all PENDING (manual review) candidates for a job."""
     import asyncio

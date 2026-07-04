@@ -6,9 +6,8 @@
 </div>
 
 <div class="alert alert-info" style="margin-bottom:16px">
-  <strong>🔍 Apna Live Search is on</strong> (scroll down). Searching Apna is free — but a candidate's phone &amp;
-  email stay hidden until you <em>unlock</em> them on Apna (that costs Apna credits). Only unlocked, contactable
-  candidates get added; locked ones are skipped automatically.<br>
+  <strong>🔍 Apna Live Search is on</strong> (scroll down). Searching Apna is free — click <strong>Unlock Phone</strong>
+  next to a candidate to reveal their number (costs Apna credits). You can also bulk-unlock all selected candidates.<br>
   <span style="opacity:.85">Bulk <strong>CSV / batch</strong> upload is turned off (it brought in low-value, no-contact profiles) — use Apna search, sourcing, manual add, or WhatsApp/email CVs instead.</span>
 </div>
 
@@ -58,7 +57,7 @@
         <li>Upload that CSV file here using <strong style="color:var(--text-primary)">Import & Score ←</strong></li>
       </ol>
       <div style="background:var(--bg-surface);border-radius:var(--radius-md);padding:12px;border-left:3px solid var(--accent)">
-        <p style="margin:0;font-size:12px;color:#34d399;font-weight:600">✓ What happens automatically</p>
+        <p style="margin:0;font-size:12px;color:var(--accent);font-weight:600">✓ What happens automatically</p>
         <p style="margin:4px 0 0 0;font-size:12px;color:var(--text-muted)">System scores every applicant, shortlists top candidates, and sends WhatsApp + email outreach — all in one click.</p>
       </div>
     </div>
@@ -140,24 +139,36 @@
     <span style="font-size:12px;color:var(--text-muted)">Search Apna's white-collar database and import directly</span>
   </div>
   <div class="card-body">
-    <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:flex-end;margin-bottom:14px">
-      <div class="form-group" style="margin:0">
-        <label>Apna JWT Token <span style="font-size:11px;font-weight:400;color:var(--text-muted)">— from employer.apna.co localStorage → <code>__token__</code></span></label>
-        <input type="text" id="apna-token" placeholder="Paste your Apna JWT token here…" style="width:100%;font-family:monospace;font-size:12px" oninput="apnaAutoSave(this.value)">
+    <div style="background:var(--accent-bg);border:1px solid var(--accent-border);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:12.5px">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+        <div>
+          <div style="font-weight:600;margin-bottom:6px">Apna connection</div>
+          <div id="apna-status" style="font-size:12px;font-weight:600;color:var(--text-muted)">Checking Apna connection...</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.open('https://employer.apna.co','_blank','noopener')">Open Apna</button>
+        </div>
       </div>
-      <button class="btn btn-secondary btn-sm" onclick="apnaSaveToken()" style="white-space:nowrap">💾 Save token</button>
-    </div>
-
-    <!-- One-click connect (no developer tools, no copy-paste) -->
-    <div style="background:var(--accent-dim,#13312a);border:1px solid var(--accent-border,#1f5c4a);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:12.5px">
-      <div style="font-weight:600;margin-bottom:6px">⚡ Easiest way — connect in one click (no copy-paste, no developer tools)</div>
-      <div style="color:var(--text-secondary);line-height:1.7">
-        <b>Step 1 (once):</b> drag this green button up to your browser's bookmarks bar →
-        <a id="apna-bookmarklet" href="#" onclick="return apnaConnectHelp()" title="Drag me to your bookmarks bar" class="btn btn-primary btn-sm" style="cursor:grab;padding:2px 10px">📌 Connect Apna</a><br>
-        <b>Step 2:</b> open <b>employer.apna.co</b> and log in.<br>
-        <b>Step 3:</b> click your new <b>📌 Connect Apna</b> bookmark — you'll see “Done!”. Come back here and click <b>Search Apna</b>.
-      </div>
-      <div id="apna-status" style="margin-top:8px;font-size:12px;font-weight:600"></div>
+      <div style="color:var(--text-secondary);line-height:1.6;margin-top:8px">Login on Apna once. The local Apna connector will sync the login automatically, then you can search candidates below.</div>
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;color:var(--text-muted);font-size:12px">Advanced connection options</summary>
+        <div style="color:var(--text-secondary);line-height:1.7;margin-top:10px">
+          Connector folder: <code>browser_extensions/apna_connector</code><br>
+          Backup: drag this button to your bookmarks bar:
+          <a id="apna-bookmarklet" href="#" draggable="true" ondragstart="apnaPrepareConnectorDrag()" onclick="return apnaConnectHelp()" title="Drag me to your bookmarks bar" class="btn btn-primary btn-sm" style="cursor:grab;padding:2px 10px">Connect Apna</a><br>
+          Then open <b>employer.apna.co</b>, log in, and click the saved <b>Connect Apna</b> bookmark.
+        </div>
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;color:var(--text-muted)">Advanced token entry</summary>
+          <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:flex-end;margin-top:10px">
+            <div class="form-group" style="margin:0">
+              <label>Apna login token</label>
+              <input type="password" id="apna-token" placeholder="Paste Apna login token only if setup does not work" style="width:100%;font-family:monospace;font-size:12px" oninput="apnaAutoSave(this.value)">
+            </div>
+            <button class="btn btn-secondary btn-sm" onclick="apnaSaveToken()" style="white-space:nowrap">Save token</button>
+          </div>
+        </details>
+      </details>
     </div>
     <div style="display:grid;grid-template-columns:2fr 1fr 100px 100px;gap:10px;align-items:flex-end;margin-bottom:10px">
       <div class="form-group" style="margin:0">
@@ -293,14 +304,14 @@ function showImportResult(r, jobId) {
               ${d.reasoning?`<div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;font-style:italic">${esc(d.reasoning.substring(0,100))}${d.reasoning.length>100?'…':''}</div>`:''}
             </td>
             <td>
-              <div style="font-size:18px;font-weight:700;color:${(d.score||0)>=65?'#34d399':(d.score||0)>=40?'#fbbf24':'#f87171'}">${d.score!=null?Math.round(d.score):'–'}</div>
+              <div style="font-size:18px;font-weight:700;color:${(d.score||0)>=65?'var(--accent)':(d.score||0)>=40?'var(--yellow)':'var(--red)'}">${d.score!=null?Math.round(d.score):'–'}</div>
             </td>
             <td><span class="badge ${d.result==='AUTO_SHORTLISTED'?'badge-green':d.result==='PENDING_REVIEW'?'badge-yellow':d.result==='REJECTED'?'badge-red':'badge-grey'}">${(d.result||'').replace(/_/g,' ')}</span></td>
             ${hasAI?`
-            <td class="text-sm" style="color:#34d399;max-width:180px">
+            <td class="text-sm" style="color:var(--accent);max-width:180px">
               ${(d.strengths||[]).map(s=>`<div>✓ ${esc(s)}</div>`).join('') || '<span class="text-dim">–</span>'}
             </td>
-            <td class="text-sm" style="color:#f87171;max-width:180px">
+            <td class="text-sm" style="color:var(--red);max-width:180px">
               ${(d.concerns||[]).map(c=>`<div>⚠ ${esc(c)}</div>`).join('') || '<span style="color:var(--text-dim)">–</span>'}
             </td>`:''}
           </tr>`).join('')}
@@ -342,7 +353,7 @@ async function importURL() {
       body: { url, job_id: parseInt(jobId), source, auto_outreach: autoOutreach }
     });
     const d = r.details?.[0] || {};
-    const color = r.auto_shortlisted > 0 ? '#34d399' : r.pending_review > 0 ? '#fbbf24' : '#f87171';
+    const color = r.auto_shortlisted > 0 ? 'var(--accent)' : r.pending_review > 0 ? 'var(--yellow)' : 'var(--red)';
     result.innerHTML = `<div style="padding:12px;background:var(--bg-surface);border-radius:var(--radius-md);border-left:3px solid ${color}">
       <strong>${esc(r.name || '?')}</strong> — ${esc(d.result||'').replace(/_/g,' ')}
       ${d.score != null ? `<span class="text-muted"> · Score: ${parseFloat(d.score).toFixed(0)}</span>` : ''}
@@ -410,7 +421,7 @@ async function addManual() {
     });
     const d = r.details[0];
     const result = document.getElementById('m-result');
-    result.style.color = d.result==='AUTO_SHORTLISTED'?'#34d399':d.result==='REJECTED'?'#f87171':'#fbbf24';
+    result.style.color = d.result==='AUTO_SHORTLISTED'?'var(--accent)':d.result==='REJECTED'?'var(--red)':'var(--yellow)';
     result.textContent = `✓ ${d.result.replace(/_/g,' ')} — Score: ${d.score?.toFixed(0)||'?'}`;
     showToast(name+' added — '+d.result, 'success');
   } catch(e) { showToast(e.message, 'error'); }
@@ -426,51 +437,90 @@ const APNA_TOKEN_KEY = 'apna_token';
 // origin (captured here) because the bookmarklet later runs on Apna's domain.
 function apnaBuildBookmarklet() {
   const api = location.origin + '/api/v1/import/apna-token';
+  const back = location.origin + '/ui/import';
   const code =
     "javascript:(function(){try{" +
-    "var t=localStorage.getItem('__token__');" +
+    "var R=/eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+/;" +
+    "function p(v){if(!v)return'';var m=String(v).match(R);return m?m[0]:'';}" +
+    "var t=p(localStorage.getItem('__token__')||localStorage.getItem('token')||localStorage.getItem('accessToken')||localStorage.getItem('authToken'));" +
     // Fallback: Apna may rename the key — scan ALL local/session storage for a JWT.
-    "if(!t){var S=[localStorage,sessionStorage];for(var s=0;s<S.length&&!t;s++){for(var i=0;i<S[s].length;i++){var v=S[s].getItem(S[s].key(i));if(v&&/^\"?eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\./.test(v)){t=v;break;}}}}" +
+    "if(!t){var S=[localStorage,sessionStorage];for(var s=0;s<S.length&&!t;s++){for(var i=0;i<S[s].length&&!t;i++){var k=S[s].key(i);t=p(k)||p(S[s].getItem(k));}}}" +
     "if(!t){alert('Could not find your Apna login. Make sure you are logged in at employer.apna.co (refresh the page), then click this again.');return;}" +
     "t=t.replace(/^\"|\"$/g,'').trim();" +
+    "var back='" + back + "#apna_token='+encodeURIComponent(t);" +
+    "function done(msg){alert(msg);location.href=back;}" +
     // Copy to clipboard as a backup so it works even if the auto-send is blocked.
     "try{navigator.clipboard.writeText(t);}catch(e){}" +
     "fetch('" + api + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})})" +
     ".then(function(r){return r.json();}).then(function(d){" +
-    "alert(d&&d.saved?(d.warning?('Note: '+d.warning):'Done! Your Apna login is connected. Go to your hiring system and click Search Apna.'):'Your Apna login was copied to the clipboard. Paste it into the Apna box on your hiring system and click Save token.');" +
-    "}).catch(function(e){alert('Your Apna login was copied to the clipboard. Go to your hiring system, paste it into the Apna box, and click Save token.');});" +
+    "done(d&&d.saved?(d.warning?('Note: '+d.warning):'Done! Your Apna login is connected.'):'Apna login captured. Returning to the hiring system to finish connecting.');" +
+    "}).catch(function(e){done('Apna login captured. Returning to the hiring system to finish connecting.');});" +
     "}catch(e){alert('Error: '+e);}})();";
   const a = document.getElementById('apna-bookmarklet');
-  if (a) { a.setAttribute('href', code); window._apnaBookmarkletCode = code; }
+  if (a) { a.setAttribute('href', '#'); a.dataset.connector = code; window._apnaBookmarkletCode = code; }
 }
 
-// Clicking the button ON THIS page can't read Apna's login (different website), so
-// instead of doing nothing, explain how to set it up and copy the code as a fallback.
+function apnaPrepareConnectorDrag() {
+  const a = document.getElementById('apna-bookmarklet');
+  if (a && a.dataset.connector) a.setAttribute('href', a.dataset.connector);
+}
+
+// Clicking the button on this page cannot read Apna's login because it belongs to
+// another website. Do not block the user with an alert; show concise inline help.
 function apnaConnectHelp() {
   const code = window._apnaBookmarkletCode || '';
   try { navigator.clipboard.writeText(code); } catch (e) {}
-  alert(
-    "“Connect Apna” is a one-time BOOKMARK, not a normal button.\n\n" +
-    "Easiest: DRAG the green “📌 Connect Apna” button up onto your browser's bookmarks bar (the row of bookmarks under the address bar). Then open employer.apna.co and click that new bookmark.\n\n" +
-    "Can't drag it? I've just COPIED its code to your clipboard. Right-click your bookmarks bar → “Add page…”, put any name, and paste the copied code into the URL/Address box. Then use it on employer.apna.co.\n\n" +
-    "If your bookmarks bar is hidden, press Ctrl+Shift+B to show it."
-  );
+  const el = document.getElementById('apna-status');
+  if (el) el.textContent = '';
   return false;
 }
 
 // Show whether Apna is currently connected (and when the login expires).
+// When the server already holds a valid token (e.g. synced by the Chrome
+// extension), clear any stale browser-side token so the search falls back to
+// the server's fresh copy instead of sending an old/expired one.
 async function apnaLoadStatus() {
   const el = document.getElementById('apna-status');
   if (!el) return;
   try {
     const r = await fetch('/api/v1/import/apna-token');
     const d = await r.json();
-    if (!d.has_token) { el.style.color = 'var(--text-muted)'; el.textContent = '○ Apna not connected yet — use the button above.'; return; }
-    if (d.expired)    { el.style.color = '#f87171'; el.textContent = '⚠️ Apna login expired — click 📌 Connect Apna again to refresh it.'; return; }
+    if (!d.has_token) { el.style.color = 'var(--text-muted)'; el.textContent = 'Apna is not connected yet.'; return; }
+    if (d.expired)    { el.style.color = 'var(--red)'; el.textContent = 'Apna login expired. Open setup to reconnect.'; return; }
     const exp = d.expires_at ? new Date(d.expires_at).toLocaleDateString('en-IN', {day:'2-digit',month:'short'}) : '';
-    el.style.color = '#34d399';
-    el.textContent = '✅ Apna connected' + (exp ? ' — login valid until ' + exp : '') + '. You can search now.';
+    el.style.color = 'var(--accent)';
+    el.textContent = 'Apna connected' + (exp ? ' - login valid until ' + exp : '') + '. You can search now.';
+    // Server has a valid token — drop any stale browser copy so the search
+    // uses the server's token instead of an old localStorage one.
+    const local = localStorage.getItem(APNA_TOKEN_KEY) || '';
+    if (local && local !== '__server__') {
+      localStorage.removeItem(APNA_TOKEN_KEY);
+      document.getElementById('apna-token').value = '';
+    }
   } catch (e) { el.textContent = ''; }
+}
+
+async function apnaHandleReturnToken() {
+  const hash = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const t = (hash.get('apna_token') || '').trim();
+  if (!t) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  document.getElementById('apna-token').value = t;
+  localStorage.setItem(APNA_TOKEN_KEY, t);
+  try {
+    const r = await fetch('/api/v1/import/apna-token', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: t}),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not save Apna login');
+    showToast(d.warning || 'Apna connected. You can search now.', d.warning ? 'info' : 'success', 6000);
+  } catch (e) {
+    showToast('Apna login captured, but server save failed. Click Save token once.', 'error', 7000);
+  }
+  await apnaLoadStatus();
+  return true;
 }
 
 // Auto-save the token as it's typed/pasted (referenced by the input's oninput).
@@ -482,7 +532,7 @@ function apnaAutoSave(v) {
 
 async function apnaSaveToken() {
   const t = document.getElementById('apna-token').value.trim().replace(/^['"]|['"]$/g, '').trim();
-  if (!t) { showToast('Paste your Apna JWT token first', 'error'); return; }
+  if (!t) { showToast('Paste your Apna login token first', 'error'); return; }
   localStorage.setItem(APNA_TOKEN_KEY, t);
   // Also save it on the server so the system can find Apna candidates on its own,
   // even when this page isn't open.
@@ -546,32 +596,107 @@ function apnaRenderResults(r, page, size) {
     return;
   }
   window._apnaCandidates = cands;
-  const rows = cands.map((c, i) => `<tr>
+  window._apnaSearchMeta = { search_id: r.search_id||'', base_query_id: r.base_query_id||'', sub_query_id: r.sub_query_id||'' };
+  const rows = cands.map((c, i) => {
+    const locked = !c.unlocked;
+    const phoneCol = locked
+      ? `<button class="btn btn-secondary btn-sm" onclick="apnaUnlockOne(${i})" id="apna-unlock-${i}" style="font-size:11px;white-space:nowrap">Unlock Phone</button>`
+      : `<span style="color:var(--accent);font-size:12px">Unlocked</span>`;
+    return `<tr>
     <td style="width:32px;text-align:center"><input type="checkbox" class="apna-chk" data-idx="${i}" style="width:auto"></td>
-    <td><div style="font-weight:600">${esc(c.name)}</div>${c.education?`<div style="font-size:11px;color:var(--text-muted)">${esc(c.education)}</div>`:''} ${c.active_label?`<div style="font-size:10px;color:#34d399">Active ${esc(c.active_label)}</div>`:''}</td>
+    <td><div style="font-weight:600">${esc(c.name)}</div>${c.education?`<div style="font-size:11px;color:var(--text-muted)">${esc(c.education)}</div>`:''} ${c.active_label?`<div style="font-size:10px;color:var(--accent)">Active ${esc(c.active_label)}</div>`:''}</td>
     <td><div>${esc(c.current_role||'—')}</div><div style="font-size:11px;color:var(--text-muted)">${esc(c.current_employer||'')}</div></td>
     <td>${c.experience_years!=null?c.experience_years+' yrs':'—'}</td>
     <td>${esc(c.location||'—')}</td>
     <td>${c.salary_monthly!=null?'₹'+Math.round(c.salary_monthly).toLocaleString('en-IN')+'/mo':'—'}</td>
-    <td style="max-width:160px"><div style="font-size:11px;color:var(--text-muted)">${(c.skills||[]).slice(0,5).map(s=>`<span style="background:var(--bg-surface);border-radius:4px;padding:1px 5px;margin:1px;display:inline-block">${esc(s)}</span>`).join('')}</div></td>
-  </tr>`).join('');
+    <td style="min-width:90px;text-align:center" id="apna-phone-cell-${i}">${phoneCol}</td>
+    <td style="max-width:140px"><div style="font-size:11px;color:var(--text-muted)">${(c.skills||[]).slice(0,5).map(s=>`<span style="background:var(--bg-surface);border-radius:4px;padding:1px 5px;margin:1px;display:inline-block">${esc(s)}</span>`).join('')}</div></td>
+  </tr>`;
+  }).join('');
   const pagination = totalPages > 1 ? `<div style="display:flex;gap:8px;align-items:center;margin-top:12px">
     <button class="btn btn-secondary btn-sm" onclick="apnaSearch(${page-1})" ${page<=1?'disabled':''}>← Prev</button>
     <span style="font-size:13px;color:var(--text-muted)">Page ${page} / ${totalPages} (${total} total)</span>
     <button class="btn btn-secondary btn-sm" onclick="apnaSearch(${page+1})" ${page>=totalPages?'disabled':''}>Next →</button>
   </div>` : `<div style="font-size:12px;color:var(--text-muted);margin-top:8px">${total} candidate${total!==1?'s':''} found</div>`;
   document.getElementById('apna-results').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
       <div style="display:flex;gap:8px">
         <button class="btn btn-secondary btn-sm" onclick="apnaSelectAll(true)">Select All</button>
         <button class="btn btn-secondary btn-sm" onclick="apnaSelectAll(false)">Deselect All</button>
       </div>
-      <button class="btn btn-primary btn-sm" onclick="apnaImportSelected()" id="apna-import-btn">⬇ Import Selected</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-secondary btn-sm" onclick="apnaUnlockSelected()" id="apna-unlock-btn">Unlock Selected Phones</button>
+        <button class="btn btn-primary btn-sm" onclick="apnaImportSelected()" id="apna-import-btn">⬇ Import Selected</button>
+      </div>
     </div>
     <div class="table-wrap"><table>
-      <tr><th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th><th>Location</th><th>Salary</th><th>Skills</th></tr>
+      <tr><th></th><th>Candidate</th><th>Role / Employer</th><th>Exp</th><th>Location</th><th>Salary</th><th>Phone</th><th>Skills</th></tr>
       ${rows}
     </table></div>${pagination}`;
+}
+
+async function apnaUnlockOne(idx) {
+  const c = window._apnaCandidates[idx];
+  if (!c || !c.apna_id) { showToast('No candidate ID', 'error'); return; }
+  const btn = document.getElementById('apna-unlock-' + idx);
+  if (btn) { btn.disabled = true; btn.textContent = 'Unlocking…'; }
+  try {
+    const token = apnaGetToken();
+    const meta = window._apnaSearchMeta || {};
+    const r = await api('/api/v1/import/apna-unlock', { method: 'POST',
+      body: { user_ids: [c.apna_id], apna_token: token, ...meta } });
+    const res = (r.results || [])[0];
+    const cell = document.getElementById('apna-phone-cell-' + idx);
+    if (res && res.ok && res.phone) {
+      c.raw.phone = res.phone;
+      c.raw.phoneNumber = res.phone;
+      c.unlocked = true;
+      if (cell) cell.innerHTML = `<span style="color:var(--accent);font-size:12px">${esc(res.phone)}</span>`;
+      showToast('Phone unlocked: ' + res.phone, 'success');
+    } else {
+      const err = (res && res.error) || 'Could not unlock — try on Apna directly';
+      if (cell) cell.innerHTML = `<span style="color:var(--red);font-size:11px">${esc(err)}</span>`;
+      showToast(err, 'error');
+    }
+  } catch(e) {
+    showToast('Unlock failed: ' + e.message, 'error');
+    if (btn) { btn.disabled = false; btn.textContent = 'Unlock Phone'; }
+  }
+}
+
+async function apnaUnlockSelected() {
+  const checked = [...document.querySelectorAll('.apna-chk:checked')];
+  if (!checked.length) { showToast('Select candidates to unlock', 'error'); return; }
+  const indices = checked.map(cb => parseInt(cb.dataset.idx));
+  const locked = indices.filter(i => !window._apnaCandidates[i].unlocked);
+  if (!locked.length) { showToast('All selected candidates are already unlocked', 'info'); return; }
+  const ids = locked.map(i => window._apnaCandidates[i].apna_id).filter(Boolean);
+  if (!ids.length) { showToast('No candidate IDs found', 'error'); return; }
+  const btn = document.getElementById('apna-unlock-btn');
+  btn.disabled = true; btn.textContent = `Unlocking ${ids.length}…`;
+  try {
+    const token = apnaGetToken();
+    const meta = window._apnaSearchMeta || {};
+    const r = await api('/api/v1/import/apna-unlock', { method: 'POST',
+      body: { user_ids: ids, apna_token: token, ...meta } });
+    let ok = 0;
+    for (const res of (r.results || [])) {
+      const idx = locked.find(i => window._apnaCandidates[i].apna_id === res.user_id);
+      if (idx == null) continue;
+      const cell = document.getElementById('apna-phone-cell-' + idx);
+      if (res.ok && res.phone) {
+        window._apnaCandidates[idx].raw.phone = res.phone;
+        window._apnaCandidates[idx].raw.phoneNumber = res.phone;
+        window._apnaCandidates[idx].unlocked = true;
+        if (cell) cell.innerHTML = `<span style="color:var(--accent);font-size:12px">${esc(res.phone)}</span>`;
+        ok++;
+      } else if (cell) {
+        cell.innerHTML = `<span style="color:var(--red);font-size:11px">${esc(res.error||'Failed')}</span>`;
+      }
+    }
+    showToast(`Unlocked ${ok} of ${ids.length} phones`, ok ? 'success' : 'error');
+  } catch(e) { showToast('Unlock failed: ' + e.message, 'error'); }
+  btn.disabled = false; btn.textContent = 'Unlock Selected Phones';
 }
 
 function apnaSelectAll(checked) {
@@ -587,11 +712,19 @@ async function apnaImportSelected() {
   const autoOutreach = document.getElementById('apna-outreach').checked;
   const btn = document.getElementById('apna-import-btn');
   btn.disabled = true; btn.textContent = `Importing ${candidates.length}…`;
+  // Pass search-session IDs so the server can auto-unlock any locked phones
+  // before importing (same flow the Source button uses).
+  const meta = window._apnaSearchMeta || {};
   try {
     const r = await api('/api/v1/import/apna-import', { method: 'POST',
-      body: { candidates, job_id: parseInt(jobId), auto_outreach: autoOutreach } });
+      body: {
+        candidates, job_id: parseInt(jobId), auto_outreach: autoOutreach,
+        search_id: meta.search_id || '',
+        base_query_id: meta.base_query_id || '',
+        sub_query_id: meta.sub_query_id || '',
+      } });
     showImportResult(r, parseInt(jobId));
-    showToast(`Imported ${r.inserted} — ${r.auto_shortlisted} shortlisted`, 'success');
+    showToast(`Imported ${r.inserted} — ${r.auto_shortlisted} shortlisted, ${r.outreach_queued||0} contacted`, 'success');
     document.getElementById('apna-results').innerHTML = '<div class="alert alert-success">Import complete — see Screening Results below.</div>';
   } catch(e) { showToast('Import failed: '+e.message, 'error'); }
   btn.disabled = false; btn.textContent = '⬇ Import Selected';
@@ -601,7 +734,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const saved = localStorage.getItem(APNA_TOKEN_KEY);
   if (saved) document.getElementById('apna-token').value = saved;
   apnaBuildBookmarklet();
-  apnaLoadStatus();
+  apnaHandleReturnToken().then((handled) => { if (!handled) apnaLoadStatus(); });
 });
 
 

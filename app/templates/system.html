@@ -75,6 +75,26 @@
   </div>
 </div>
 
+<!-- Google Calendar (Apps Script) connection -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header">
+    <span class="card-title">📅 Google Calendar — auto-add face-to-face interviews</span>
+    <span class="badge badge-grey" id="gcal-badge">Checking…</span>
+  </div>
+  <div class="card-body">
+    <p class="text-muted text-sm" style="margin-bottom:10px">
+      Interview confirm hote hi event Google Calendar par apne aap banta hai.
+      Ek baar <code>apps_script/KairosCalendar.gs</code> deploy karke uska <strong>/exec URL</strong> yahan paste karo (deploy steps usi file mein hain).
+    </p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input type="text" id="gcal-url" placeholder="https://script.google.com/macros/s/AKfycb…/exec" style="flex:1;min-width:320px">
+      <button class="btn btn-primary" id="gcal-save" onclick="saveGcalUrl()">Save &amp; Test</button>
+      <button class="btn btn-secondary" onclick="testGcal()">Test Only</button>
+    </div>
+    <div id="gcal-msg" class="text-sm" style="margin-top:8px;color:var(--text-muted)"></div>
+  </div>
+</div>
+
 <!-- Cron jobs -->
 <div class="card">
   <div class="card-header">
@@ -246,7 +266,7 @@
     </div>
     <div id="tb-traceback-section" style="display:none">
       <div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.8px">Technical details (share this with support if needed)</div>
-      <pre id="tb-traceback" style="font-size:11px;color:#a78bfa;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow-y:auto"></pre>
+      <pre id="tb-traceback" style="font-size:11px;color:var(--blue);background:var(--bg-surface);border:1px solid var(--border-default);border-radius:var(--radius-sm);padding:10px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;max-height:320px;overflow-y:auto"></pre>
     </div>
     <div id="tb-note-section" style="margin-top:14px">
       <div class="form-group">
@@ -278,12 +298,12 @@ async function loadSystemHealth() {
     // If 503 = email not configured; 422 = validation (means endpoint works but email rejected); 200 = works
     if (testResp.status === 200 || testResp.status === 422) {
       emailStatus.textContent = '✅ Ready';
-      emailStatus.style.color = '#34d399';
+      emailStatus.style.color = 'var(--accent)';
       emailMethod.textContent = 'Email queue or SMTP configured';
       emailKpi.style.borderColor = 'rgba(52,211,153,.3)';
     } else if (testResp.status === 503) {
       emailStatus.textContent = '❌ Not configured';
-      emailStatus.style.color = '#f87171';
+      emailStatus.style.color = 'var(--red)';
       emailMethod.textContent = 'Need SMTP_PASSWORD or APPS_SCRIPT_WEB_APP_URL';
       emailKpi.style.borderColor = 'rgba(239,68,68,.3)';
       document.getElementById('alert-area').innerHTML = `
@@ -305,19 +325,19 @@ async function loadSystemHealth() {
     const wa = await api('/api/v1/wa/connection').catch(()=>null);
     if (wa?.status === 'CONNECTED') {
       waStatus.textContent = '✅ Connected';
-      waStatus.style.color = '#34d399';
+      waStatus.style.color = 'var(--accent)';
       waMethod.textContent = 'Baileys bridge active — messages sending';
       waKpi.style.borderColor = 'rgba(52,211,153,.3)';
       document.getElementById('wa-test-panel').style.display = 'block';
       document.getElementById('wa-bulk-panel').style.display = 'block';
     } else if (wa?.status === 'QR_READY') {
       waStatus.textContent = '📱 QR Ready';
-      waStatus.style.color = '#fbbf24';
+      waStatus.style.color = 'var(--yellow)';
       waMethod.textContent = 'Scan QR on WhatsApp dashboard';
       waKpi.style.borderColor = 'rgba(251,191,36,.3)';
     } else {
       waStatus.textContent = '⚠️ Offline';
-      waStatus.style.color = '#f87171';
+      waStatus.style.color = 'var(--red)';
       waMethod.textContent = 'Run: node bridge.js on your computer';
       waKpi.style.borderColor = 'rgba(239,68,68,.3)';
     }
@@ -331,12 +351,12 @@ async function loadSystemHealth() {
   const aiMethod = document.getElementById('apify-method');
   if (status && status.ai_enabled) {
     aiStatus.textContent = '✅ Active';
-    aiStatus.style.color = '#34d399';
+    aiStatus.style.color = 'var(--accent)';
     aiMethod.textContent = (status.ai_model || 'Claude') + ' — smart plans & replies on';
     apifyKpi.style.borderColor = 'rgba(52,211,153,.3)';
   } else {
     aiStatus.textContent = '⚠️ Not switched on';
-    aiStatus.style.color = '#fbbf24';
+    aiStatus.style.color = 'var(--yellow)';
     aiMethod.textContent = 'Running on rule-based logic — add ANTHROPIC_API_KEY to enable Claude';
     apifyKpi.style.borderColor = 'rgba(251,191,36,.3)';
   }
@@ -367,24 +387,24 @@ async function loadWatchdogStatus() {
     const wdBridgeSub = document.getElementById('wd-bridge-sub');
     if (bridge.ok === false) {
       wdBridge.textContent = '⚠️ Dead';
-      wdBridge.style.color = '#f87171';
+      wdBridge.style.color = 'var(--red)';
       wdBridgeSub.textContent = bridge.reason === 'bridge_dead'
         ? `${Math.round(bridge.minutes_since)}m since last poll` : 'No poll recorded';
     } else {
       wdBridge.textContent = '✅ Live';
-      wdBridge.style.color = '#34d399';
+      wdBridge.style.color = 'var(--accent)';
       wdBridgeSub.textContent = bridge.minutes_since != null
         ? `Last poll ${Math.round(bridge.minutes_since)}m ago` : 'Active';
     }
 
     const wdStuck = document.getElementById('wd-stuck');
     wdStuck.textContent = stuck.marked_failed > 0 ? `🔧 Fixed ${stuck.marked_failed}` : '✅ Clear';
-    wdStuck.style.color = stuck.marked_failed > 0 ? '#fbbf24' : '#34d399';
+    wdStuck.style.color = stuck.marked_failed > 0 ? 'var(--yellow)' : 'var(--accent)';
     document.getElementById('wd-stuck-sub').textContent = `${stuck.marked_failed || 0} resolved`;
 
     const wdRetry = document.getElementById('wd-retry');
     wdRetry.textContent = retry.retried > 0 ? `🔄 ${retry.retried}` : '✅ None';
-    wdRetry.style.color = retry.retried > 0 ? '#fbbf24' : '#34d399';
+    wdRetry.style.color = retry.retried > 0 ? 'var(--yellow)' : 'var(--accent)';
     document.getElementById('wd-retry-sub').textContent = `${retry.total_failed || 0} total failed`;
 
     document.getElementById('wd-last').textContent = new Date().toLocaleTimeString('en-IN');
@@ -446,11 +466,11 @@ async function sendAdhocEmail() {
       role: document.getElementById('adhoc-role').value,
       priority: document.getElementById('adhoc-priority').value,
     }});
-    result.style.color = '#34d399';
+    result.style.color = 'var(--accent)';
     result.textContent = '✅ Queued for ' + to;
     showToast('Email queued', 'success');
   } catch(e) {
-    result.style.color = '#f87171';
+    result.style.color = 'var(--red)';
     result.textContent = '❌ ' + e.message;
     showToast('Failed: '+e.message, 'error');
   }
@@ -461,14 +481,14 @@ async function sendTestWA() {
   const message = document.getElementById('wa-msg').value.trim();
   const result = document.getElementById('wa-test-result');
   if (!phone) { showToast('Enter a phone number', 'error'); return; }
-  result.style.color = '#fbbf24'; result.textContent = 'Sending…';
+  result.style.color = 'var(--yellow)'; result.textContent = 'Sending…';
   try {
     const r = await api('/api/v1/webhook/whatsapp/test', {method:'POST', body:{phone, message}});
-    result.style.color = '#34d399';
+    result.style.color = 'var(--accent)';
     result.textContent = `✅ Sent! ID: ${r.msg_id}`;
     showToast('WhatsApp sent', 'success');
   } catch(e) {
-    result.style.color = '#f87171';
+    result.style.color = 'var(--red)';
     result.textContent = '❌ ' + e.message;
     showToast('Failed: ' + e.message, 'error');
   }
@@ -495,9 +515,52 @@ async function initWABulk() {
     jobs.filter(j=>j.status==='ACTIVE').map(j=>`<option value="${j.id}">${esc(j.title)}</option>`).join('');
 }
 
+// ── Google Calendar (Apps Script) connection ────────────────────────────
+async function loadGcalStatus() {
+  try {
+    const s = await api('/api/v1/interviews/calendar-settings');
+    const badge = document.getElementById('gcal-badge');
+    if (s.configured) {
+      badge.className = 'badge badge-green'; badge.textContent = 'Configured';
+      document.getElementById('gcal-url').placeholder = s.url_preview || '';
+    } else {
+      badge.className = 'badge badge-yellow'; badge.textContent = 'Not connected';
+    }
+  } catch (e) {}
+}
+async function testGcal() {
+  const msg = document.getElementById('gcal-msg');
+  msg.style.color = 'var(--text-muted)'; msg.textContent = 'Testing — creating a test event on your calendar…';
+  try {
+    const r = await api('/api/v1/interviews/calendar-settings/test', { method: 'POST' });
+    if (r.ok) {
+      msg.style.color = 'var(--accent)';
+      msg.textContent = '✅ Connected! Google Calendar par "Kairos ↔ Google Calendar connected" event ban gaya (kal ke din, delete kar sakte ho).';
+      loadGcalStatus();
+    } else {
+      msg.style.color = 'var(--red)';
+      msg.textContent = '✗ Test failed: ' + (r.error || r.detail || 'unknown error');
+    }
+  } catch (e) { msg.style.color = 'var(--red)'; msg.textContent = '✗ ' + e.message; }
+}
+async function saveGcalUrl() {
+  const url = document.getElementById('gcal-url').value.trim();
+  const msg = document.getElementById('gcal-msg');
+  if (!url) { msg.style.color = 'var(--red)'; msg.textContent = 'Pehle /exec URL paste karo.'; return; }
+  const btn = document.getElementById('gcal-save');
+  btn.disabled = true;
+  try {
+    await api('/api/v1/interviews/calendar-settings', { method: 'POST', body: { url } });
+    document.getElementById('gcal-url').value = '';
+    await testGcal();
+  } catch (e) { msg.style.color = 'var(--red)'; msg.textContent = '✗ ' + e.message; }
+  btn.disabled = false;
+}
+
 loadSystemHealth();
 initWABulk();
 loadErrorLog();
+loadGcalStatus();
 
 // ── Error Log ──────────────────────────────────────────────────────────────
 const LEVEL_COLORS = {ERROR:'badge-red', WARNING:'badge-yellow', CRITICAL:'badge-red'};

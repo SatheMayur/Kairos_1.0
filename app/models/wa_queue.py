@@ -26,3 +26,8 @@ class WAQueue(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     last_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # WhatsApp delivery tracking — real receipts reported by the Baileys bridge.
+    # Never inferred: delivered_at/read_at stay NULL until WhatsApp confirms.
+    wa_msg_id: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

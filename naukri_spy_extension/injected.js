@@ -12,6 +12,7 @@
     const url   = (input instanceof Request) ? input.url : String(input);
     const method = (init && init.method) || (input instanceof Request && input.method) || "GET";
     let body = null;
+    let reqHeaders = null;
     try {
       if (init && init.body) {
         body = typeof init.body === "string" ? init.body : JSON.stringify(init.body);
@@ -19,7 +20,30 @@
         const clone = input.clone();
         body = await clone.text().catch(() => null);
       }
+      // Capture request headers — this is how we find bswt header name
+      if (init && init.headers) {
+        reqHeaders = {};
+        if (init.headers instanceof Headers) {
+          init.headers.forEach((v, k) => { reqHeaders[k] = v; });
+        } else if (typeof init.headers === "object") {
+          Object.assign(reqHeaders, init.headers);
+        }
+      }
     } catch (_) {}
+
+    // For advSearch, store headers in window so extension can read them
+    if (url.includes("advSearch") && reqHeaders) {
+      window.__kairosLastAdvSearchHeaders = reqHeaders;
+      // Look for bswt-like values in headers
+      const bswtEntry = Object.entries(reqHeaders).find(([k]) =>
+        k.toLowerCase().includes("bswt") || k.toLowerCase().includes("bot-score") || k.toLowerCase().includes("botscore")
+      );
+      if (bswtEntry) {
+        window.__kairosBswt = bswtEntry[1];
+        window.__kairosBswtKey = bswtEntry[0];
+        console.log(TAG, "Captured bswt header:", bswtEntry[0], "=", String(bswtEntry[1]).slice(0,40));
+      }
+    }
 
     const t0 = Date.now();
     let resp;
@@ -37,10 +61,17 @@
       respBody = await clone.text();
     } catch (_) {}
 
+    // For bot-score endpoint: save token from response
+    if (url.includes("fsnet") || url.includes("bot-detection") || url.includes("botScore")) {
+      window.__kairosLastBotResp = respBody ? respBody.slice(0, 500) : null;
+      console.log(TAG, "Bot-detection endpoint:", url.slice(-60), "resp:", (respBody||"").slice(0,100));
+    }
+
     REPORT({
       type: "fetch",
       url,
       method,
+      requestHeaders: reqHeaders,
       requestBody: body,
       status: resp.status,
       responseBody: respBody,

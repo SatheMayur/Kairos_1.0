@@ -1,7 +1,10 @@
 """Tests for the WhatsApp agent's persistent memory + self-learning + morning brief."""
+from datetime import datetime, timedelta
+
 import pytest
 
 from app.models.candidate import Candidate, CandidateSource
+from app.models.interview import Interview, InterviewRound, InterviewStatus
 from app.models.job import Job, JobStatus
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.conversation import Conversation
@@ -92,6 +95,51 @@ async def test_morning_brief_inbox_shows_only_applicants(db_session):
     assert brief["email"]["inbox"]["unread"] == 1        # only the unread applicant one
 
 
+@pytest.mark.asyncio
+async def test_morning_brief_calendar_shows_only_face_to_face_interviews(db_session):
+    job = Job(title="Designer", company="K")
+    db_session.add(job)
+    await db_session.flush()
+    screening_candidate = Candidate(name="Screening Candidate", phone="9876543210", source=CandidateSource.NAUKRI)
+    face_to_face_candidate = Candidate(name="Face Candidate", phone="9876543211", source=CandidateSource.NAUKRI)
+    db_session.add_all([screening_candidate, face_to_face_candidate])
+    await db_session.flush()
+
+    when = datetime.utcnow() + timedelta(days=1)
+    db_session.add_all([
+        Interview(
+            candidate_id=screening_candidate.id,
+            job_id=job.id,
+            round=InterviewRound.SCREENING,
+            status=InterviewStatus.CONFIRMED,
+            scheduled_at=when,
+        ),
+        Interview(
+            candidate_id=face_to_face_candidate.id,
+            job_id=job.id,
+            round=InterviewRound.FACE_TO_FACE,
+            status=InterviewStatus.CONFIRMED,
+            scheduled_at=when + timedelta(hours=1),
+        ),
+    ])
+    await mem.set_memory(db_session, "external", "calendar", {
+        "fetched_at": "2026-06-21T00:00:00",
+        "items": [
+            {"title": "Screening Call Scheduled - Screening Candidate", "start": when.isoformat()},
+            {"title": "Face-to-Face Interview Scheduled - Face Candidate", "start": when.isoformat()},
+        ],
+    })
+    await db_session.flush()
+
+    brief = await mem.build_morning_brief(db_session)
+    names = {i["candidate"] for i in brief["calendar"]["upcoming"]}
+    assert "Face Candidate" in names
+    assert "Screening Candidate" not in names
+    event_titles = {e["title"] for e in brief["calendar"]["google_events"]}
+    assert "Face-to-Face Interview Scheduled - Face Candidate" in event_titles
+    assert "Screening Call Scheduled - Screening Candidate" not in event_titles
+
+
 def test_llm_provider_prefers_claude_when_key_present(monkeypatch):
     from app.services import llm
     # Simulate an Anthropic key loaded at runtime + a Gemini key in settings.
@@ -129,6 +177,16 @@ async def test_google_credentials_endpoint(client):
 async def test_memory_endpoints(client, db_session):
     assert (await client.post("/api/v1/memory/sync")).status_code == 200
     assert (await client.get("/api/v1/memory/morning-brief")).status_code == 200
+    snapshot = await client.post("/api/v1/memory/external-snapshot", json={
+        "calendar": [
+            {"title": "Screening Call Scheduled - A", "start": "2026-06-21T10:00:00"},
+            {"title": "Face-to-Face Interview Scheduled - B", "start": "2026-06-21T11:00:00"},
+        ],
+    })
+    assert snapshot.status_code == 200
+    assert snapshot.json()["saved"]["calendar"] == 1
+    stored = await mem.get_memory(db_session, "external", "calendar")
+    assert [e["title"] for e in stored["items"]] == ["Face-to-Face Interview Scheduled - B"]
     tree = await client.get("/api/v1/memory/tree")
     assert tree.status_code == 200
     # sync wrote the 'sync' branch

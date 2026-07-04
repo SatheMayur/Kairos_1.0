@@ -1,6 +1,5 @@
 """Shared pytest fixtures."""
 import asyncio
-import base64
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
@@ -34,21 +33,45 @@ async def db_session():
     await engine.dispose()
 
 
-@pytest_asyncio.fixture(scope="function")
-async def client(db_session):
+def _session_headers(username: str = "test-admin", user_id: int = 1, role: str = "ADMIN") -> dict:
+    """Session cookie header for a given role (only when auth is configured)."""
+    settings = get_settings()
+    if not (settings.owner_auth_enabled and settings.owner_password):
+        return {}
+    from app.security import SESSION_COOKIE, create_session_value
+    return {"Cookie": f"{SESSION_COOKIE}={create_session_value(username, user_id=user_id, role=role)}"}
+
+
+def _make_client(db_session, role: str, username: str, user_id: int = 1):
     async def override_get_db():
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
     transport = ASGITransport(app=app)
-    headers = {}
-    settings = get_settings()
-    if settings.owner_auth_enabled and settings.owner_password:
-        token = base64.b64encode(
-            f"{settings.owner_username}:{settings.owner_password}".encode("utf-8")
-        ).decode("ascii")
-        headers["Authorization"] = f"Basic {token}"
-    async with AsyncClient(transport=transport, base_url="http://test", headers=headers) as ac:
+    return AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers=_session_headers(username, user_id=user_id, role=role),
+    )
+
+
+@pytest_asyncio.fixture(scope="function")
+async def client(db_session):
+    async with _make_client(db_session, "ADMIN", "test-admin") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def recruiter_client(db_session):
+    async with _make_client(db_session, "RECRUITER", "test-recruiter", user_id=2) as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture(scope="function")
+async def readonly_client(db_session):
+    async with _make_client(db_session, "READ_ONLY", "test-viewer", user_id=3) as ac:
         yield ac
     app.dependency_overrides.clear()
 

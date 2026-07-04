@@ -74,9 +74,15 @@ def friendly_display_name(name: str | None, phone: str | None = None) -> str:
 
 
 # Only explicit name statements (NOT bare "i am ...", which matches "i am interested").
+_NAME_TOKEN = r"[A-Za-z](?:[A-Za-z'.\-]*[A-Za-z])?"
+_NAME_CAPTURE = rf"({_NAME_TOKEN}(?:[ \t]+{_NAME_TOKEN}){{0,3}})"
 _NAME_PAT = re.compile(
-    r"\b(?:my name is|my name's|name is|name\s*[:\-]|myself|i am called|this is)\s+"
-    r"([A-Za-z][A-Za-z'.\-]+(?:\s+[A-Za-z][A-Za-z'.\-]+){0,3})",
+    rf"\b(?:my name is|my name's|name is|name\s*[:\-]|myself|i am called|this is)\s+"
+    rf"{_NAME_CAPTURE}",
+    flags=re.IGNORECASE,
+)
+_APNA_INTRO_NAME_PAT = re.compile(
+    rf"\bI\s+{_NAME_CAPTURE}\s+am\s+interested\b",
     flags=re.IGNORECASE,
 )
 # Common words that mean the capture is a sentence, not a name.
@@ -87,6 +93,8 @@ _NOT_NAME = {
     "now", "please", "sir", "madam", "hello", "hi", "thanks", "thank", "yes", "no",
     "experienced", "fresher", "experience", "applying", "application", "job", "role",
     "want", "need", "can", "will", "would", "have", "having", "am", "is", "are",
+    "diploma", "graduate", "post", "engineering", "engineer", "mechanical", "chemical",
+    "computer", "bca", "mba", "btech", "b", "tech", "qualification",
 }
 
 
@@ -95,15 +103,35 @@ def extract_name_from_text(text: str | None) -> str | None:
     Rejects sentence fragments like 'interested in this opportunity'."""
     if not text:
         return None
-    m = _NAME_PAT.search(text)
-    if not m:
-        return None
-    cand = clean_name(m.group(1))
-    if not cand or is_placeholder_name(cand):
-        return None
-    words = cand.split()
-    if any(w.lower() in _NOT_NAME for w in words):     # any common word → not a name
-        return None
-    if not (1 <= len(words) <= 3):
-        return None
-    return " ".join(w.capitalize() for w in words)
+        
+    # Clean greeting prefixes to ensure correct word boundary matches
+    cleaned_text = re.sub(
+        r"^(?:dear\s+)?(?:sir|madam|sir/madam|team|hr|hello|hi|greetings|hlo)\b[,\s]*",
+        "",
+        text,
+        flags=re.IGNORECASE
+    ).strip()
+
+    # List of patterns to check sequentially
+    patterns = [
+        re.compile(r"\bmy[ \t]+name[ \t]+is[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bmy[ \t]+name's[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bname[ \t]*[:\-][ \t]*([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bmyself[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bthis[ \t]+is[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bi[ \t]+am[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})", re.IGNORECASE),
+        re.compile(r"\bI[ \t]+([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,3})[ \t]+am[ \t]+interested", re.IGNORECASE),
+        re.compile(r"\b([A-Za-z]+(?:[ \t]+[A-Za-z]+){1,2})[ \t]+here\b", re.IGNORECASE),
+    ]
+
+    for pat in patterns:
+        m = pat.search(cleaned_text)
+        if m:
+            cand = clean_name(m.group(1))
+            if cand and not is_placeholder_name(cand):
+                words = cand.split()
+                if not any(w.lower() in _NOT_NAME for w in words):
+                    if 1 <= len(words) <= 3:
+                        return " ".join(w.capitalize() for w in words)
+                        
+    return None

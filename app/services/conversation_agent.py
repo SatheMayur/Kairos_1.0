@@ -17,13 +17,32 @@ import re
 
 logger = logging.getLogger(__name__)
 
-COLLECT_KEYS = ("expected_ctc", "current_ctc", "notice_period", "location", "availability")
+COLLECT_KEYS = (
+    "full_name", "designation", "total_experience", "current_company",
+    "current_ctc", "expected_ctc", "notice_period", "joining_month",
+    "reason_for_change", "location", "location_comfort", "age", "availability",
+)
 
 
 def _extract_fields(text: str) -> dict:
     """Light heuristic slot-filling for the no-API-key fallback."""
     out: dict = {}
     t = text.lower()
+
+    # Age: "age 28", "28 years old", "I am 28".
+    m = re.search(
+        r"\b(?:my\s+age\s+is\s*|age\s*(?:is|:|\-)?\s*|i\s*am\s*)(1[6-9]|[2-5]\d|60)\b"
+        r"|\b(1[6-9]|[2-5]\d|60)\s*(?:years?\s*old|yrs?\s*old)\b",
+        t,
+    )
+    if m:
+        out["age"] = int(next(g for g in m.groups() if g))
+
+    if any(w in t for w in ("ichchhapor", "surat", "location", "pal rto", "auro")):
+        if any(w in t for w in ("comfortable", "ok", "okay", "yes", "fine", "ready", "agree")):
+            out["location_comfort"] = "Yes"
+        elif any(w in t for w in ("not comfortable", "cannot", "can't", "far", "not possible")):
+            out["location_comfort"] = "No"
 
     # Notice period: "30 days", "2 months", "immediate"
     if "immediate" in t or "immediately" in t:
@@ -42,7 +61,50 @@ def _extract_fields(text: str) -> dict:
         else:
             out["expected_ctc"] = val
 
+    m = re.search(r"(?:total\s*)?(?:experience|exp)\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(?:year|years|yrs?)", t)
+    if m:
+        out["total_experience"] = f"{m.group(1)} years"
+    m = re.search(r"(?:current\s*)?(?:city|location|live)\s*[:\-]?\s*([a-z .,-]{3,60})", t)
+    if m:
+        out["location"] = m.group(1).strip(" .,-").title()
+
     return out
+
+
+def required_detail_fields(collected: dict | None) -> list[str]:
+    """Fields required by the WhatsApp reply document before scheduling."""
+    c = collected or {}
+    required = [
+        ("full_name", "Full Name"),
+        ("designation", "Designation"),
+        ("total_experience", "Total Experience"),
+        ("current_company", "Current Company Name"),
+        ("current_ctc", "Current Salary"),
+        ("expected_ctc", "Expected Salary"),
+        ("notice_period", "Notice Period / Joining Period"),
+        ("joining_month", "Joining Month"),
+        ("reason_for_change", "Reason for Job Change"),
+        ("location", "Current City / Where do you live"),
+        ("location_comfort", "Comfortable with Ichchhapor, Surat job location"),
+        ("age", "Age"),
+    ]
+    return [label for key, label in required if not c.get(key)]
+
+
+def details_request_message() -> str:
+    return (
+        "Thank you for your interest. Kindly share the following details and your updated resume:\n\n"
+        "Full Name:\n"
+        "Designation:\n"
+        "Total Experience:\n"
+        "Current Company Name:\n"
+        "Current Salary:\n"
+        "Expected Salary:\n"
+        "Notice Period / Joining Period:\n"
+        "Reason for Job Change:\n"
+        "Current Location / City:\n\n"
+        "Our job location is at Ichchapore, near Auro University, Surat. Are you comfortable with this job location?"
+    )
 
 
 def _format_history(history: list, limit: int = 10) -> str:
@@ -97,6 +159,24 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
     # Objection / wrong-person / confusion — rules can't reason about these, so
     # escalate to a human rather than barrelling on to scheduling.
     if any(m in text for m in _OBJECTION_MARKERS):
+        is_sourced = getattr(candidate, "source", None) in ("NAUKRI", "LINKEDIN", "INDEED", "APNA", "WORKINDIA", "FOUNDIT")
+        source_val = getattr(candidate.source, "value", str(candidate.source)) if hasattr(candidate, "source") else ""
+        source_label = {
+            "NAUKRI": "Naukri.com",
+            "LINKEDIN": "LinkedIn",
+            "INDEED": "Indeed",
+            "APNA": "Apna",
+            "WORKINDIA": "WorkIndia",
+            "FOUNDIT": "Foundit",
+        }.get(source_val.upper(), "job portal")
+
+        if is_sourced and any(w in text for w in ("didn't apply", "didnt apply", "did not apply", "never applied", "not apply", "how did you get", "who is this")):
+            return (
+                f"Hi {first}! Yes, we found your profile on {source_label} and noticed your strong background. "
+                f"We are hiring for the *{title}* role at K. Girdharlal International in Ichchhapor, Surat, and wanted to see if you're open to new opportunities. "
+                f"If you are, please reply with *YES* and we can proceed. 😊",
+                "ask_info", collected, False
+            )
         return (
             f"Apologies for any confusion, {first} 🙏 — let me have someone from our HR team "
             f"look into this and get back to you personally. Thank you for flagging it.",
@@ -105,18 +185,9 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
 
     asked = bool(collected.get("_asked"))
     asks = int(collected.get("_asks", 0))
-    have_core = bool(collected.get("expected_ctc") or collected.get("current_ctc")) \
-        and bool(collected.get("notice_period"))
-    gave_info = bool(re.search(r"\d", text)) or any(
-        w in text for w in ("lpa", "lakh", "ctc", "notice", "immediate", "month",
-                            "surat", "relocat", "yes", "sure", "ok", "ready", "interested")
-    )
-
-    screening = (
-        f"To take this forward for the *{title}* role, could you share a few quick details:\n"
-        f"• Current CTC\n• Expected CTC\n• Notice period\n• Current location\n\n"
-        f"This helps me line up the right next step for you. 😊"
-    )
+    missing_fields = required_detail_fields(collected)
+    have_core = not missing_fields
+    screening = details_request_message()
 
     if intent == "SALARY_QUERY" and not asked:
         collected["_asked"] = True
@@ -131,12 +202,12 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
         collected["_asked"] = True
         collected["_asks"] = asks + 1
         return (
-            f"Hi {first}, wonderful to hear you're interested! 🎉\n\n{screening}",
+            screening,
             "ask_info", collected, False,
         )
 
-    # Already screened once. Only schedule if they actually gave info / agreed.
-    if have_core or gave_info:
+    # Already screened once. Only schedule if the required document fields exist.
+    if have_core:
         return (
             f"Thank you, {first} — that's really helpful! 🙌 Based on this you look like a "
             f"strong fit for the *{title}* role, so let's set up a short interview.",
@@ -145,6 +216,14 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
 
     # They replied but didn't give details and it's not an objection. Ask once
     # more; if they still don't, hand to a human rather than repeat forever.
+    if missing_fields:
+        collected["_asks"] = asks + 1
+        missing = "\n".join(f"- {field}" for field in missing_fields[:8])
+        return (
+            f"Thank you, {first}. I still need these details before we can proceed:\n\n"
+            f"{missing}\n\nPlease share them, and we will review your profile accordingly.",
+            "ask_info", collected, False,
+        )
     if asks >= 2:
         return (
             f"No problem, {first} — let me connect you with our HR team who can help you "
@@ -206,6 +285,20 @@ async def converse(
     # ── Reasoning path (Gemini or Claude) ─────────────────────────────────────
     from app.config import get_settings
     _s = get_settings()
+
+    source_val = getattr(candidate.source, "value", str(candidate.source)) if hasattr(candidate, "source") else ""
+    source_label = {
+        "NAUKRI": "Naukri.com",
+        "LINKEDIN": "LinkedIn",
+        "INDEED": "Indeed",
+        "APNA": "Apna",
+        "WORKINDIA": "WorkIndia",
+        "FOUNDIT": "Foundit",
+    }.get(source_val.upper(), "job portal")
+    
+    is_sourced = source_val.upper() in ("NAUKRI", "LINKEDIN", "INDEED", "APNA", "WORKINDIA", "FOUNDIT")
+    source_context = f"The candidate has NOT applied yet. This is a first-contact outbound approach because we found their profile on {source_label}." if is_sourced else "The candidate applied for the role."
+
     prompt = f"""You are the WhatsApp recruiting assistant for {job.company or 'K. Girdharlal International'}, \
 a diamond manufacturer in Surat. You are chatting with a candidate, {candidate.name}, about the \
 *{job.title}* role (location: {job.location or 'Surat'}; salary: {salary_info}).
@@ -217,6 +310,8 @@ you'll share it "once confirmed"):
 • Google Maps: {_s.office_maps_url}
 • Contact person: {_s.hr_contact_name}
 
+Candidate source context: {source_context}
+
 You behave like a real HR recruiter — warm, professional, and you SCREEN before scheduling.
 
 Your flow, in order:
@@ -224,12 +319,16 @@ Your flow, in order:
 2. Answer any question they ask using the role and office facts above. If they ask for the
    address / location / directions, give the full office address AND the Google Maps link above.
 3. Before scheduling an interview, make sure you have these screening details:
-   current CTC, expected CTC, notice period, current location. Ask for whatever is missing.
+   full name, designation, total experience, current company, current salary, expected salary,
+   notice/joining period, joining month, reason for job change, current city, age, and comfort
+   with the Ichchhapor, Surat job location. Ask for whatever is missing.
    Do NOT offer interview slots until you have them.
 4. Once you have those details (or they're clearly already provided), move to scheduling.
-5. If the message is confusing, emotional, off-topic, a complaint, says they did NOT apply,
-   or is something you shouldn't answer — set needs_human true, choose action "answer", and
-   reply gently that a colleague will follow up. Never push scheduling in that case.
+5. If the candidate says they did NOT apply, or asks how we got their number:
+   - If they are an outbound candidate (source is {source_val}), explain politely that we found their profile on {source_label} because of their background in {getattr(candidate, 'current_role', None) or 'professional field'} and wanted to check if they are open to new opportunities.
+   - Do NOT set needs_human=true for this natural question. Invite them to proceed if interested.
+   - Set action to "ask_info" (or "answer") and do NOT escalate unless they are angry or complain.
+6. If the message is confusing, emotional, a complaint, or something you shouldn't answer — set needs_human true, choose action "answer", and reply gently that a colleague will follow up. Never push scheduling in that case.
 
 Choose an action:
 - "ask_info"  : still missing screening details → ask for them (most common early on)
@@ -250,7 +349,7 @@ Return ONLY valid JSON:
   "intent": "<INTERESTED|NOT_INTERESTED|SALARY_QUERY|SCHEDULE_QUERY|MORE_INFO|WITHDRAWAL|GENERAL>",
   "action": "<ask_info|schedule|answer|close>",
   "reply": "<your WhatsApp reply, plain text>",
-  "collected": {{"expected_ctc": "", "current_ctc": "", "notice_period": "", "location": "", "availability": ""}},
+  "collected": {{"full_name": "", "designation": "", "total_experience": "", "current_company": "", "current_ctc": "", "expected_ctc": "", "notice_period": "", "joining_month": "", "reason_for_change": "", "location": "", "location_comfort": "", "age": "", "availability": ""}},
   "needs_human": <true|false>
 }}
 In "collected", only include keys you are confident about (merge with what we know); omit the rest."""
@@ -268,6 +367,15 @@ In "collected", only include keys you are confident about (merge with what we kn
     if action not in ("ask_info", "schedule", "answer", "close"):
         it = result.get("intent", "GENERAL")
         action = "close" if it in ("NOT_INTERESTED", "WITHDRAWAL") else "answer"
+
+    missing_after_ai = required_detail_fields(merged)
+    if action == "schedule" and missing_after_ai:
+        missing = "\n".join(f"- {field}" for field in missing_after_ai[:8])
+        action = "ask_info"
+        result["reply"] = (
+            f"Thank you, {first}. Before we confirm the next step, kindly share:\n\n"
+            f"{missing}\n\nOnce we have these details, we will review your profile accordingly."
+        )
 
     logger.info("Conversation agent (%s): candidate=%s intent=%s action=%s",
                 llm_provider(), candidate.name, result.get("intent"), action)

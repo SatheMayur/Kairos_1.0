@@ -615,7 +615,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                         logger.info("Interview %d CONFIRMED — candidate %d slot %d", interview.id, candidate.id, slot_choice + 1)
                         # Auto-add to Google Calendar (face-to-face only; never raises)
                         from app.services.calendar_invite import send_face_to_face_calendar_invite
-                        await send_face_to_face_calendar_invite(interview, candidate, job)
+                        await send_face_to_face_calendar_invite(interview, candidate, job, db=db)
                 except Exception as exc:
                     logger.error("Slot confirmation error: %s", exc)
                 await db.commit()

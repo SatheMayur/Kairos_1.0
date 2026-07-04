@@ -4,6 +4,7 @@ All channels route through send_outreach().  Channel implementations are
 self-contained; adding a new provider means adding a new _send_* function.
 """
 import asyncio
+import random
 from datetime import datetime
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,44 +21,87 @@ settings = get_settings()
 
 # ── Message templates ──────────────────────────────────────────────────────────
 
-def _render_initial_contact(candidate: Candidate, job: Job) -> tuple[str, str]:
+def _render_initial_contact(candidate: Candidate, job: Job, channel: Optional[OutreachChannel] = None) -> tuple[str, str]:
     subject = f"Exciting Opportunity: {job.title} at {job.company or 'our company'}"
-    if job.salary_min:
-        _sal = f"₹{int(job.salary_min):,}"
-        if job.salary_max:
-            _sal += f"–₹{int(job.salary_max):,}"
-        salary_line = f"{_sal}/month"
+    
+    is_sourced = getattr(candidate, "source", None) in (
+        "NAUKRI", "LINKEDIN", "INDEED", "APNA", "WORKINDIA", "FOUNDIT"
+    )
+    source_val = getattr(candidate.source, "value", str(candidate.source)) if hasattr(candidate, "source") else ""
+    source_label = {
+        "NAUKRI": "Naukri.com",
+        "LINKEDIN": "LinkedIn",
+        "INDEED": "Indeed",
+        "APNA": "Apna",
+        "WORKINDIA": "WorkIndia",
+        "FOUNDIT": "Foundit",
+    }.get(source_val.upper(), "job portal")
+
+    if channel == OutreachChannel.WHATSAPP:
+        jd = (job.raw_jd or job.description or "").strip()
+        if not jd:
+            jd = (
+                f"Opening: {job.title}\n"
+                f"Location: {job.location or 'Ichchhapor, Surat'}\n"
+                f"Experience: {job.experience_min or ''}-{job.experience_max or ''} years"
+            )
+        body = f"""Greetings, {settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+We are hiring for {job.title}.
+
+Job Description:
+{jd}
+
+If you are looking for a better opportunity, kindly share your updated resume."""
+        return "", body
+
+    jd = (job.raw_jd or job.description or "").strip()
+    if not jd:
+        jd = (
+            f"Opening: {job.title}\n"
+            f"Location: {job.location or 'Ichchhapor, Surat'}\n"
+            f"Experience: {job.experience_min or ''}-{job.experience_max or ''} years"
+        )
+
+    if is_sourced:
+        body = f"""Hi {candidate.name},
+
+Greetings!
+
+{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+
+I came across your profile on {source_label} and was impressed by your background. We are currently hiring for the position of {job.title}.
+
+If you are open to discussing this opportunity, please let us know your availability for a quick call or share your updated resume.
+
+Thank you.
+Please find the job description below:
+
+Job Description:
+{jd}
+"""
     else:
-        salary_line = "No bar for the right candidate"
-    body = f"""Hi {candidate.name},
+        body = f"""Hi {candidate.name},
 
-I hope this message finds you well.
+Greetings!
 
-We came across your profile and believe you could be a great fit for the role of
-{job.title} at {job.company or 'our company'}.
+{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
 
-Role details:
-• Position   : {job.title}
-• Location   : {job.location or 'TBD'}
-• Experience : {job.experience_min or ''}–{job.experience_max or ''} years
-• Salary     : {salary_line}
+We are currently hiring for the position of {job.title}.
 
-If you are interested or would like more details, please reply with:
-1. Current CTC & Expected CTC
-2. Notice period / availability
-3. Current location
+If you are looking for a better opportunity, kindly share your updated resume.
 
-Warm regards,
-Kirti Chand
-HR Manager | K. Girdharlal International Pvt. Ltd.
-Ph: 9033410606 | hr@kgirdharlal.com
+Thank you.
+Please find the job description below:
+
+Job Description:
+{jd}
 """
     return subject, body
 
 
 def _render_slot_proposal(candidate: Candidate, job: Job, slots: list[str], token: str) -> tuple[str, str]:
     slot_lines = "\n".join(f"  • {s}" for s in slots)
-    confirm_url = f"{settings.interview_confirmation_base_url}/confirm/{token}"
+    confirm_url = f"{settings.interview_confirmation_base_url_resolved}/confirm/{token}"
     subject = f"Interview Slots — {job.title}"
     body = f"""Hi {candidate.name},
 
@@ -217,12 +261,15 @@ async def send_outreach(
                 ai_subject, ai_body = await ai_generate_outreach(candidate, job, channel=ch_name)
                 if ai_subject and ai_body:
                     subject, body = ai_subject, ai_body
-            except Exception:
-                pass  # fall through to template
+            except Exception as exc:
+                logger.info(
+                    "AI personalization failed for candidate %d (%s), using template: %s",
+                    candidate.id, candidate.name, exc,
+                )
         # Template fallback
         if body is None:
             if outreach_type == OutreachType.INITIAL_CONTACT:
-                subject, body = _render_initial_contact(candidate, job)
+                subject, body = _render_initial_contact(candidate, job, channel)
             elif outreach_type == OutreachType.SLOT_PROPOSAL and slots and confirmation_token:
                 subject, body = _render_slot_proposal(candidate, job, slots, confirmation_token)
             elif outreach_type == OutreachType.REMINDER and scheduled_at:
@@ -250,11 +297,20 @@ async def send_outreach(
         log.channel = effective_channel
 
         if effective_channel == OutreachChannel.UNREACHABLE:
+            from app.utils.phone import normalize_indian_mobile
+            missing = []
+            if not candidate.email:
+                missing.append("no email")
+            if not normalize_indian_mobile(candidate.whatsapp or candidate.phone or ""):
+                missing.append(f"no valid phone (raw={candidate.phone or candidate.whatsapp!r})")
+            if not candidate.source_ref:
+                missing.append("no platform profile")
+            reason_str = "; ".join(missing) or "unknown"
             log.status = OutreachStatus.FAILED
-            log.error_detail = "No reachable contact — no email, phone, or platform profile"
+            log.error_detail = f"UNREACHABLE: {reason_str}"
             logger.warning(
-                "Outreach UNREACHABLE: candidate=%d (%s) job=%d",
-                candidate.id, candidate.name, log.job_id,
+                "Outreach UNREACHABLE: candidate=%d (%s) job=%d — %s",
+                candidate.id, candidate.name, log.job_id, reason_str,
             )
             return log
 
@@ -299,7 +355,7 @@ def _resolve_channel(
     A phone is only usable for WhatsApp/SMS/Call when it normalizes to a valid
     Indian mobile — junk numbers ("NA", landlines, <10 digits) are treated as
     NO phone, so the candidate falls back to email/platform or is reported
-    UNREACHABLE (surfaced in Needs Fixing) rather than messaged with garbage.
+    UNREACHABLE (surfaced in candidate data-quality checks) rather than messaged with garbage.
     """
     from app.utils.phone import normalize_indian_mobile
 
@@ -334,18 +390,24 @@ async def send_bulk_outreach(
     channel: OutreachChannel,
     outreach_type: OutreachType,
     db: AsyncSession,
-    delay_seconds: float = 2.0,
-    max_per_minute: int = 20,
+    delay_seconds: float = 0.0,        # ignored — use delay_min/delay_max instead
+    max_per_minute: int = 600,
+    delay_min: float | None = None,    # minimum pause between messages (seconds)
+    delay_max: float | None = None,    # maximum pause — actual wait is random in [min, max]
 ) -> list[OutreachLog]:
-    """Send outreach to many candidates with rate limiting.
+    """Send outreach to many candidates with a human-like random delay between messages.
 
-    Enforces max_per_minute to avoid triggering Gmail / Twilio rate limits.
-    Default 2s delay between sends = 30/min, well under Gmail's 100/min quota.
+    Defaults to settings.outreach_delay_min / outreach_delay_max (3–12 s) so sends
+    never look like an automated blast.  Pass delay_min=0 / delay_max=0 only for
+    email queue paths where the queue itself paces delivery.
     """
-    logs: list[OutreachLog] = []
-    min_delay = 60.0 / max_per_minute
-    effective_delay = max(delay_seconds, min_delay)
+    settings = get_settings()
+    lo = delay_min if delay_min is not None else settings.outreach_delay_min
+    hi = delay_max if delay_max is not None else settings.outreach_delay_max
+    # Guard: hi must be >= lo
+    hi = max(hi, lo)
 
+    logs: list[OutreachLog] = []
     for i, candidate in enumerate(candidates):
         log = await send_outreach(
             candidate=candidate,
@@ -355,8 +417,13 @@ async def send_bulk_outreach(
             db=db,
         )
         logs.append(log)
-        if effective_delay > 0 and i < len(candidates) - 1:
-            await asyncio.sleep(effective_delay)
+        if i < len(candidates) - 1 and hi > 0:
+            wait = round(random.uniform(lo, hi), 2)
+            logger.info(
+                "Outreach delay: %.1fs before next message (%d/%d)",
+                wait, i + 1, len(candidates),
+            )
+            await asyncio.sleep(wait)
     return logs
 
 

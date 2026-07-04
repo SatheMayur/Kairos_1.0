@@ -187,10 +187,23 @@ chrome.debugger.onEvent.addListener(async (source, method, params) => {
 
     // Fetch response body async
     chrome.debugger.sendCommand({ tabId }, "Network.getResponseBody", { requestId }, async (bodyResult) => {
+      // Extract key headers (bswt detection)
+      const hdrs = req.headers || {};
+      const bswtHeader = hdrs["x-bswt"] || hdrs["X-Bswt"] || hdrs["bswt"] || hdrs["Bswt"] ||
+                         hdrs["x-bot-score"] || hdrs["bot-score-token"] || null;
+      if (bswtHeader && req.url.includes("advSearch")) {
+        await chrome.storage.local.set({ lastBswt: bswtHeader, lastBswtTs: Date.now() });
+        console.log("[KairosSpy] CDP captured bswt header from advSearch:", bswtHeader.slice(0,40));
+      }
+      // For advSearch: log ALL custom headers to help identify bswt header name
+      if (req.url.includes("advSearch")) {
+        const customHdrs = Object.entries(hdrs).filter(([k]) => !["host","accept","content-type","content-length","origin","referer","user-agent","accept-encoding","accept-language","cache-control","pragma","sec-fetch-dest","sec-fetch-mode","sec-fetch-site","sec-ch-ua","sec-ch-ua-mobile","sec-ch-ua-platform","connection"].includes(k.toLowerCase()));
+        console.log("[KairosSpy] advSearch custom headers:", JSON.stringify(customHdrs.slice(0,20)));
+      }
       if (chrome.runtime.lastError) {
-        // Can't get body (binary, etc.) — still record the request
         await forwardCall({
           url: req.url, method: req.method, postData: req.postData,
+          requestHeaders: bswtHeader ? { detected_bswt: bswtHeader } : null,
           status: response.status, responseBody: null,
           source: "cdp", timestamp: new Date().toISOString(),
         });
@@ -199,6 +212,7 @@ chrome.debugger.onEvent.addListener(async (source, method, params) => {
       }
       await forwardCall({
         url: req.url, method: req.method, postData: req.postData,
+        requestHeaders: bswtHeader ? { detected_bswt: bswtHeader } : null,
         status: response.status,
         responseBody: bodyResult ? (bodyResult.body || "").slice(0, 8000) : null,
         source: "cdp", timestamp: new Date().toISOString(),
@@ -390,37 +404,73 @@ async function refreshNaukriSession() {
   await tryPush("session_refresh_after_captcha");
 }
 
-// Run advSearch from inside the open resdex.naukri.com tab — this way the request
-// carries the page's anti-bot fingerprint (bswt token), which is only generated when
-// code runs in the page context, not from the service worker.
+// Run advSearch from inside the open resdex.naukri.com tab — MAIN world so Naukri's
+// own fetch hook (which adds the bswt anti-bot token) fires naturally. ISOLATED world
+// bypasses that hook, which is why bswt was null.
 async function doAdvSearchInTab(tabId, searchBody) {
   const tid = "adv" + Math.random().toString(36).slice(2,22) + "~~" + Math.random().toString(36).slice(2,8);
   const searchUrl = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-listing-services/v0/search/results/advSearch";
   try {
     const rs = await chrome.scripting.executeScript({
       target: { tabId },
+      world: "MAIN",   // ← MAIN world: goes through Naukri's fetch hook → bswt added
       func: async (u, b, t) => {
         try {
+          // We're in MAIN world — Naukri's fetch hook (which adds bswt) is active here.
+          // Check if injected.js stored a known bswt value from a prior manual search.
+          const knownBswt = window.__kairosBswt || null;
+          const knownBswtKey = window.__kairosBswtKey || null;
+          const knownHeaders = window.__kairosLastAdvSearchHeaders || null;
+
+          // Also scan window for anything bswt-ish
+          let windowBswt = null;
+          try {
+            for (const k of ["__bswt","bswt","_bswt","bswtToken","botScore","__botScore","botScoreToken","_botScore"]) {
+              if (window[k] && typeof window[k] === "string") { windowBswt = window[k]; break; }
+            }
+          } catch (_) {}
+
+          const bswtVal = knownBswt || windowBswt;
+          if (bswtVal) {
+            b = { ...b, bswt: bswtVal };
+            b.miscellaneousInfo = { ...b.miscellaneousInfo, bswt: bswtVal };
+            console.log("[KairosExec] Injecting bswt from window:", String(bswtVal).slice(0,40), "key:", knownBswtKey);
+          }
+
+          // Build headers: start with known headers from manual search, override with ours
+          const baseHeaders = {};
+          if (knownHeaders) {
+            Object.assign(baseHeaders, knownHeaders);
+          }
+          Object.assign(baseHeaders, {
+            "Content-Type": "application/json",
+            "accept": "application/json",
+            "appid": "109",
+            "clientid": "d3skt0p",
+            "systemid": "employer",
+            "origin": "https://resdex.naukri.com",
+            "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
+            "x-transaction-id": t,
+          });
+
+          console.log("[KairosExec] MAIN world fetch, bswt present:", !!bswtVal,
+            "headers keys:", Object.keys(baseHeaders).join(","));
+
           const r = await fetch(u, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json", "accept": "application/json",
-              "appid": "109", "clientid": "d3skt0p", "systemid": "employer",
-              "origin": "https://resdex.naukri.com",
-              "referer": "https://resdex.naukri.com/v3?activeTab=advSrch",
-              "x-transaction-id": t,
-            },
+            headers: baseHeaders,
             credentials: "include",
             body: JSON.stringify(b),
           });
-          return { status: r.status, text: await r.text() };
+          const text = await r.text();
+          return { status: r.status, text, bswtUsed: !!bswtVal, bswtKey: knownBswtKey };
         } catch (e) { return { error: e.message }; }
       },
       args: [searchUrl, searchBody, tid],
     });
     const res = rs[0]?.result;
     if (res && !res.error) {
-      console.log("[KairosSpy] doAdvSearchInTab (tab context) status:", res.status);
+      console.log("[KairosSpy] doAdvSearchInTab (MAIN world) status:", res.status, "bswt found:", res.bswt);
       return res;
     }
   } catch (e) {
@@ -638,8 +688,11 @@ async function pollPendingSearch() {
   } catch (_) {}
 }
 
-// Poll every 2 seconds
-setInterval(pollPendingSearch, 2000);
+// DISABLED: search relay is now handled by the Playwright scout (naukri_playwright_scout.py
+// --relay), which does the 7/15-day recency merge. The extension used to also poll and serve
+// searches (plain, no recency) and would race the relay — posting untagged results first.
+// The extension still pushes cookies (tryPush) which the relay depends on.
+// setInterval(pollPendingSearch, 2000);
 
 // ── Alarms ────────────────────────────────────────────────────────────────────
 

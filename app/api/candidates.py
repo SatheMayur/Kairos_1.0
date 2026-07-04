@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.candidate import Candidate
 from app.schemas.candidate import CandidateCreate, CandidateRead, CandidateUpdate
 
@@ -40,7 +41,7 @@ class IngestApplicantsIn(BaseModel):
 
 
 @router.post("/ingest-applicants")
-async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depends(get_db)):
+async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Add inbound applicants (from your Gmail) as candidates. Skips anyone with no
     usable contact, de-dupes on email/phone, and (if job_id given) scores + shortlists
     them so they enter that job's pipeline."""
@@ -106,12 +107,15 @@ async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depe
     contacted = 0
     if payload.outreach and touched_ids:
         from app.services.auto_outreach import contact_candidate_now
+        from app.utils.logging import get_logger as _gl
+        _log = _gl(__name__)
         for cid in touched_ids:
             try:
                 res = await contact_candidate_now(db, cid)
                 contacted += res.get("contacted", 0)
-            except Exception:
-                pass
+                _log.info("ingest_applicants contact result for candidate %d: %s", cid, res)
+            except Exception as exc:
+                _log.warning("ingest_applicants: contact_candidate_now failed for candidate %d: %s", cid, exc)
         await db.commit()
 
     return {"added": added, "duplicates": duplicates,
@@ -120,7 +124,7 @@ async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depe
 
 
 @router.post("", response_model=CandidateRead, status_code=status.HTTP_201_CREATED)
-async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(get_db)):
+async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     # Data-quality gate: a candidate with no email and no usable mobile can never
     # be contacted — don't add them to the system. Add a working email or 10-digit
     # mobile first.
@@ -143,6 +147,7 @@ async def list_candidates(
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     query = select(Candidate).offset(skip).limit(limit).order_by(Candidate.created_at.desc())
     if source:
@@ -152,7 +157,7 @@ async def list_candidates(
 
 
 @router.get("/quality-issues")
-async def quality_issues(limit: int = 1000, db: AsyncSession = Depends(get_db)):
+async def quality_issues(limit: int = 1000, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Candidate records that need a human to fix them — bad/missing contact info,
     bounced emails, junk salary values, or too little data to score."""
     from app.services.data_quality import analyze_candidates
@@ -192,6 +197,7 @@ async def reengage_role(
     dry_run: bool = True,
     limit: int = 60,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Find candidates whose chat/profile was about an AI/ML role (often told 'no
     opening' before the role existed), move them into `job_id`'s pipeline as
@@ -286,7 +292,7 @@ async def reengage_role(
 
 
 @router.post("/backfill-names")
-async def backfill_names(confirm: bool = False, llm_limit: int = 12, db: AsyncSession = Depends(get_db)):
+async def backfill_names(confirm: bool = False, llm_limit: int = 12, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Fix candidates whose 'name' is really a WhatsApp handle/emoji. For each:
     1) pull a stated name from their chat history (regex), 2) else ask the LLM to
     read the history for a name (capped, the 'powerful' step), 3) else just clean
@@ -339,7 +345,7 @@ async def backfill_names(confirm: bool = False, llm_limit: int = 12, db: AsyncSe
 
 
 @router.post("/cleanup-no-contact")
-async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(get_db)):
+async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "HR_MANAGER"))):
     """Find candidates already in the system with no usable email/phone/WhatsApp.
 
     Dry-run by default (returns the count + names). Pass confirm=true to remove
@@ -398,7 +404,7 @@ async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(g
 
 
 @router.get("/duplicates")
-async def detect_duplicates(limit: int = 1000, db: AsyncSession = Depends(get_db)):
+async def detect_duplicates(limit: int = 1000, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Find likely duplicates — the same person applying twice (shared email/phone)
     or different people submitting copy-pasted resumes (identical resume text)."""
     from app.services.duplicates import find_duplicates
@@ -410,12 +416,12 @@ async def detect_duplicates(limit: int = 1000, db: AsyncSession = Depends(get_db
 
 
 @router.get("/{candidate_id}", response_model=CandidateRead)
-async def get_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def get_candidate(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     return await _get_or_404(candidate_id, db)
 
 
 @router.get("/{candidate_id}/duplicates")
-async def candidate_duplicates(candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def candidate_duplicates(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Duplicate clusters that include this candidate — powers the profile warning."""
     from app.services.duplicates import find_duplicates
 
@@ -431,7 +437,7 @@ async def candidate_duplicates(candidate_id: int, db: AsyncSession = Depends(get
 
 
 @router.get("/{candidate_id}/conversation")
-async def candidate_conversation(candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def candidate_conversation(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Latest WhatsApp conversation thread + facts the agent has collected."""
     from app.models.conversation import Conversation
     res = await db.execute(
@@ -454,7 +460,7 @@ async def candidate_conversation(candidate_id: int, db: AsyncSession = Depends(g
 
 
 @router.post("/{candidate_id}/contact")
-async def contact_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def contact_candidate(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Reach out to this candidate now — through the system, on the live channel
     (WhatsApp if connected, else email). Logs the message and advances them to
     CONTACTED. Refuses politely if there's no usable phone/email."""
@@ -478,7 +484,8 @@ async def contact_candidate(candidate_id: int, db: AsyncSession = Depends(get_db
 
 @router.post("/{candidate_id}/merge")
 async def merge_candidate(
-    candidate_id: int, duplicate_id: int, db: AsyncSession = Depends(get_db)
+    candidate_id: int, duplicate_id: int, db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "HR_MANAGER")),
 ):
     """Merge a duplicate record into this one: move its history here, fill any
     blank fields from it, then delete the duplicate. Keeps the lower-id record."""
@@ -536,7 +543,8 @@ async def merge_candidate(
 
 @router.patch("/{candidate_id}", response_model=CandidateRead)
 async def update_candidate(
-    candidate_id: int, payload: CandidateUpdate, db: AsyncSession = Depends(get_db)
+    candidate_id: int, payload: CandidateUpdate, db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     candidate = await _get_or_404(candidate_id, db)
     for field, value in payload.model_dump(exclude_none=True).items():
@@ -545,7 +553,7 @@ async def update_candidate(
 
 
 @router.delete("/{candidate_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)):
+async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "HR_MANAGER"))):
     """Delete a candidate and all rows that reference it, so the delete can't
     violate the foreign keys (Postgres 500) or orphan dependent rows."""
     from sqlalchemy import delete as sa_delete
@@ -564,9 +572,10 @@ async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)
 async def get_candidate_profile(
     candidate_id: int,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     """Full candidate profile: contact info + all jobs + outreach history + interviews + AI insights."""
-    from app.models.shortlist import ShortlistEntry
+    from app.models.shortlist import ShortlistEntry, ShortlistStatusHistory
     from app.models.job import Job
     from app.models.outreach import OutreachLog
     from app.models.interview import Interview
@@ -652,6 +661,28 @@ async def get_candidate_profile(
 
     # Build chronological timeline
     timeline = []
+
+    entry_ids = [e["id"] for e in shortlist_data]
+    status_history_data = []
+    if entry_ids:
+        sh_res = await db.execute(
+            select(ShortlistStatusHistory)
+            .where(ShortlistStatusHistory.shortlist_entry_id.in_(entry_ids))
+            .order_by(ShortlistStatusHistory.changed_at.desc())
+        )
+        for sh in sh_res.scalars().all():
+            entry = next((e for e in shortlist_data if e["id"] == sh.shortlist_entry_id), None)
+            job_title = entry["job_title"] if entry else "Job Requisition"
+            status_history_data.append({
+                "ts": sh.changed_at.isoformat() if sh.changed_at else None,
+                "type": "status_history",
+                "from_status": sh.from_status.value if sh.from_status else "None",
+                "to_status": sh.to_status.value,
+                "actor": sh.actor or "SYSTEM",
+                "reason": sh.reason or "",
+                "job_title": job_title,
+            })
+
     for o in outreach_data:
         ts = o.get("sent_at") or o.get("created_at")
         # Additive: carry the failure reason (when a send failed) and a short
@@ -668,6 +699,8 @@ async def get_candidate_profile(
     for i in interview_data:
         ts = i.get("scheduled_at") or i.get("created_at")
         timeline.append({"ts": ts, "type": "interview", "round": i["round"], "status": i["status"]})
+    for sh in status_history_data:
+        timeline.append(sh)
     timeline.sort(key=lambda x: x.get("ts") or "", reverse=True)
 
     return {

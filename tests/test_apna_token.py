@@ -49,9 +49,7 @@ def test_expired_message_is_plain_english_and_actionable():
     msg = expired_token_message(_jwt(1782127550))
     assert "expired" in msg.lower()
     assert "employer.apna.co" in msg
-    assert "Connect Apna" in msg
-    # No developer jargon a non-technical owner wouldn't understand. ("JWT" is
-    # allowed only because it's part of the real on-screen field label we point
-    # her to — "Apna JWT Token" — which helps her find the box.)
-    for jargon in ("localStorage", "401", "HTTP ", "endpoint", "traceback"):
+    assert "Setup connection" in msg
+    # No developer jargon a non-technical owner wouldn't understand.
+    for jargon in ("JWT", "localStorage", "401", "HTTP ", "endpoint", "traceback"):
         assert jargon not in msg

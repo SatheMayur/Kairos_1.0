@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.services import agent_memory
 
 router = APIRouter(prefix="/memory", tags=["memory"])
@@ -33,12 +34,12 @@ class AIEngine(BaseModel):
 
 
 @router.get("/tree")
-async def memory_tree(db: AsyncSession = Depends(get_db)):
+async def memory_tree(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     return await agent_memory.build_tree(db)
 
 
 @router.get("/morning-brief")
-async def morning_brief(hours: int = 16, db: AsyncSession = Depends(get_db)):
+async def morning_brief(hours: int = 16, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     return await agent_memory.build_morning_brief(db, hours=hours)
 
 
@@ -50,7 +51,7 @@ async def memory_sync(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/ai-engine")
-async def ai_engine_status(db: AsyncSession = Depends(get_db)):
+async def ai_engine_status(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     """Which AI engine the recruitment system runs on (never returns the key)."""
     from app.services.app_settings import get_setting
     from app.services.llm import ensure_runtime, llm_provider, llm_model
@@ -65,7 +66,7 @@ async def ai_engine_status(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/ai-engine")
-async def set_ai_engine(payload: AIEngine, db: AsyncSession = Depends(get_db)):
+async def set_ai_engine(payload: AIEngine, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN"))):
     """Switch the recruitment AI to Anthropic Claude by pasting an Anthropic API
     key (from console.anthropic.com). Stored server-side; never returned. Takes
     effect within a couple of minutes (no redeploy)."""
@@ -87,7 +88,7 @@ async def set_ai_engine(payload: AIEngine, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/google-credentials")
-async def google_credentials_status(db: AsyncSession = Depends(get_db)):
+async def google_credentials_status(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
     """Whether unattended Google sync is configured (never returns the secret)."""
     from app.services.app_settings import get_setting
     return {"configured": bool(await get_setting(db, "google_sa_json")),
@@ -95,7 +96,7 @@ async def google_credentials_status(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/google-credentials")
-async def set_google_credentials(payload: GoogleCreds, db: AsyncSession = Depends(get_db)):
+async def set_google_credentials(payload: GoogleCreds, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN"))):
     """Store a Google service-account key + the mailbox to read, so the 20-min sync
     pulls Gmail/Calendar automatically (no agent needed). Secret is never returned."""
     import json
@@ -117,7 +118,7 @@ async def set_google_credentials(payload: GoogleCreds, db: AsyncSession = Depend
 
 
 @router.post("/external-snapshot")
-async def external_snapshot(payload: ExternalSnapshot, db: AsyncSession = Depends(get_db)):
+async def external_snapshot(payload: ExternalSnapshot, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN"))):
     """Store a live Gmail / Google-Calendar snapshot into the memory tree so the
     Morning Briefing can show real inbox + calendar data. Pushed by an agent that
     holds Google access (the deployed app itself has no Google credentials)."""
@@ -128,8 +129,10 @@ async def external_snapshot(payload: ExternalSnapshot, db: AsyncSession = Depend
                                       {"fetched_at": datetime.utcnow().isoformat(), "items": payload.gmail})
         saved["gmail"] = len(payload.gmail)
     if payload.calendar is not None:
+        from app.services.interview_calendar import is_face_to_face_calendar_event
+        calendar_items = [e for e in payload.calendar if is_face_to_face_calendar_event(e)]
         await agent_memory.set_memory(db, "external", "calendar",
-                                      {"fetched_at": datetime.utcnow().isoformat(), "items": payload.calendar})
-        saved["calendar"] = len(payload.calendar)
+                                      {"fetched_at": datetime.utcnow().isoformat(), "items": calendar_items})
+        saved["calendar"] = len(calendar_items)
     await db.commit()
     return {"saved": saved}

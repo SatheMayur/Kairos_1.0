@@ -51,7 +51,7 @@ async def propose_interview_slots(
     *,
     candidate: Candidate,
     job: Job,
-    round: InterviewRound = InterviewRound.SCREENING,
+    round: InterviewRound = InterviewRound.FACE_TO_FACE,
     interviewer_name: Optional[str] = None,
     interviewer_email: Optional[str] = None,
     channel: OutreachChannel = OutreachChannel.EMAIL,

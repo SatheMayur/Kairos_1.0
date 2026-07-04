@@ -16,3 +16,6 @@ class WaConnection(Base):
     last_poll_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     # One-shot command the dashboard leaves for the bridge to pick up (e.g. "RELINK")
     pending_command: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # Phone-number pairing (alternative to QR scan)
+    pair_phone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    pair_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)

@@ -297,3 +297,29 @@ async def seed_if_empty(session: AsyncSession) -> None:
 
     await session.commit()
     logger.info("Seed complete: 3 jobs, 24 candidates, 12 interviews.")
+
+
+async def ensure_admin_user(session: AsyncSession) -> None:
+    """Create the bootstrap admin user from env vars if the users table is empty."""
+    from app.models.user import User, UserRole
+    from app.services.password import hash_password
+    from app.config import get_settings
+
+    settings = get_settings()
+    if not settings.owner_password:
+        return
+
+    count = await session.scalar(select(func.count()).select_from(User))
+    if count and count > 0:
+        return
+
+    admin = User(
+        username=settings.owner_username,
+        display_name=settings.owner_username.title(),
+        password_hash=hash_password(settings.owner_password),
+        role=UserRole.ADMIN,
+        is_active=True,
+    )
+    session.add(admin)
+    await session.commit()
+    logger.info("Bootstrap admin user '%s' created from env vars.", settings.owner_username)

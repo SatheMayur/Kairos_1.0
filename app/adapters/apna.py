@@ -134,6 +134,7 @@ import httpx
 from typing import Optional as _Opt
 
 APNA_SEARCH_URL = "https://production.apna.co/cerebro/api/v1/white-collar-search/ic"
+APNA_UNLOCK_URL = "https://production.apna.co/cerebro/api/v1/employer-user-activity/performCreditAction/VIEW_PHONE_NUMBER"
 
 
 def _search_url() -> str:
@@ -145,6 +146,15 @@ def _search_url() -> str:
         return get_settings().apna_search_url or APNA_SEARCH_URL
     except Exception:
         return APNA_SEARCH_URL
+
+
+def _unlock_url() -> str:
+    """Apna's candidate unlock / download endpoint."""
+    try:
+        from app.config import get_settings
+        return getattr(get_settings(), "apna_unlock_url", None) or APNA_UNLOCK_URL
+    except Exception:
+        return APNA_UNLOCK_URL
 
 
 def _clean_token(token: str) -> str:
@@ -198,12 +208,11 @@ def expired_token_message(token: str = "") -> str:
         when = f" (it expired on {datetime.datetime.utcfromtimestamp(exp).strftime('%d %b %Y')})"
     return (
         f"Your Apna login has expired{when}. Apna logins only last a short while, so this is normal.\n\n"
-        "To reconnect (easiest, no copy-paste):\n"
+        "To reconnect:\n"
         "1) Open employer.apna.co in your browser and log in.\n"
-        "2) Click your '📌 Connect Apna' bookmark (set it up once using the green button on this page).\n"
+        "2) Come back to this Import page and click Setup connection in the Apna section.\n"
         "3) Come back here and search again.\n\n"
-        "If you haven't set up that bookmark yet, drag the green '📌 Connect Apna' button above to your "
-        "bookmarks bar first — you only do that once."
+        "If setup does not work, use Advanced token entry in the same Apna section."
     )
 
 
@@ -268,6 +277,64 @@ class ApnaAdapter(BasePortalAdapter):
     async def search(self, keywords, location=None, experience_min=None, experience_max=None, limit=20, page=1) -> list[RawCandidate]:
         data = await self.search_raw(keywords, location, experience_min, experience_max, page, limit)
         return [rc for rc in (_live_to_raw(c) for c in _extract_live(data)) if rc]
+
+    async def unlock_candidate(self, candidate_id: str,
+                               search_id: str = "", base_query_id: str = "",
+                               sub_query_id: str = "") -> dict:
+        """Unlock a candidate's phone number via Apna's VIEW_PHONE_NUMBER credit action."""
+        body = {
+            "candidate_ids": [candidate_id],
+            "enterprise_member_id": "",
+            "workspace_id": self.workspace_id or "",
+            "search_id": search_id,
+            "base_query_id": base_query_id,
+            "sub_query_id": sub_query_id,
+            "job_id": "",
+            "route": "cerebro",
+        }
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(_unlock_url(), json=body, headers=self._headers())
+            resp.raise_for_status()
+            data = resp.json()
+            logger.info("Apna unlock succeeded for candidate %s", candidate_id)
+            return data
+
+    async def unlock_candidates_batch(self, candidate_ids: list[str],
+                                      search_id: str = "", base_query_id: str = "",
+                                      sub_query_id: str = "") -> dict:
+        """Unlock MANY candidates' phone numbers in a single Apna API call.
+
+        Apna's VIEW_PHONE_NUMBER endpoint accepts a list of candidate_ids and
+        returns all of their contact details in one response. This saves per-call
+        latency and credit-API overhead vs. calling unlock_candidate N times.
+        Returns the raw response — use extract_all_unlocked_contacts() to parse.
+        """
+        if not candidate_ids:
+            return {}
+        body = {
+            "candidate_ids": list(candidate_ids),
+            "enterprise_member_id": "",
+            "workspace_id": self.workspace_id or "",
+            "search_id": search_id,
+            "base_query_id": base_query_id,
+            "sub_query_id": sub_query_id,
+            "job_id": "",
+            "route": "cerebro",
+        }
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(_unlock_url(), json=body, headers=self._headers())
+            # Log status before raising so we can see WHY a 4xx happened.
+            if resp.status_code >= 400:
+                logger.error(
+                    "Apna batch unlock failed: status=%d body=%s ids=%s",
+                    resp.status_code, resp.text[:400], candidate_ids[:5],
+                )
+            resp.raise_for_status()
+            data = resp.json()
+            logger.info(
+                "Apna batch unlock succeeded for %d candidates", len(candidate_ids),
+            )
+            return data
 
 
 # ── Live search helpers ───────────────────────────────────────────────────────
@@ -411,6 +478,68 @@ def _live_to_raw(c: dict) -> _Opt[RawCandidate]:
     )
 
 
+def extract_unlocked_contact(data: dict) -> dict:
+    """Pull phone/email from Apna's VIEW_PHONE_NUMBER response.
+
+    Real response shape: {data: {data: [{candidate_id, phone_number, resume_link, ...}]}}
+    """
+    if not isinstance(data, dict):
+        return {"phone": None, "email": None}
+    inner = data.get("data", data)
+    if isinstance(inner, dict):
+        items = inner.get("data", [])
+        if isinstance(items, list) and items:
+            item = items[0]
+            phone = _s(item.get("phone_number") or item.get("phone")
+                        or item.get("phoneNumber") or item.get("mobile"))
+            email = _s(item.get("email") or item.get("emailId"))
+            resume = _s(item.get("resume_link"))
+            return {"phone": phone, "email": email, "resume_link": resume}
+        phone = _s(inner.get("phone_number") or inner.get("phone")
+                    or inner.get("phoneNumber") or inner.get("mobile"))
+        email = _s(inner.get("email") or inner.get("emailId"))
+        return {"phone": phone, "email": email}
+    return {"phone": None, "email": None}
+
+
+def extract_all_unlocked_contacts(data: dict) -> dict[str, dict]:
+    """Pull phone/email for EVERY candidate in a batch VIEW_PHONE_NUMBER response.
+
+    Returns: {candidate_id: {"phone": str|None, "email": str|None, "resume_link": str|None}}
+    Handles common shape variants:
+      {data: {data: [{candidate_id, phone_number, ...}, ...]}}
+      {data: [{candidate_id, phone_number, ...}, ...]}
+      {results: [...]}
+    """
+    out: dict[str, dict] = {}
+    if not isinstance(data, dict):
+        return out
+    inner = data.get("data", data)
+    candidates_list = None
+    if isinstance(inner, dict):
+        for key in ("data", "candidates", "results", "items", "users"):
+            if isinstance(inner.get(key), list):
+                candidates_list = inner[key]
+                break
+    elif isinstance(inner, list):
+        candidates_list = inner
+    if not candidates_list:
+        return out
+    for item in candidates_list:
+        if not isinstance(item, dict):
+            continue
+        cid = _s(item.get("candidate_id") or item.get("candidateId")
+                 or item.get("user_id") or item.get("userId") or item.get("id"))
+        if not cid:
+            continue
+        phone = _s(item.get("phone_number") or item.get("phone")
+                   or item.get("phoneNumber") or item.get("mobile"))
+        email = _s(item.get("email") or item.get("emailId"))
+        resume = _s(item.get("resume_link") or item.get("resumeLink"))
+        out[cid] = {"phone": phone, "email": email, "resume_link": resume}
+    return out
+
+
 def to_preview(c: dict) -> dict:
     return {
         "apna_id": _live_id(c) or "",
@@ -421,5 +550,6 @@ def to_preview(c: dict) -> dict:
         "skills": _live_skills(c)[:8],
         "education": _live_education(c),
         "active_label": _s(c.get("activeOn") or c.get("lastActiveLabel") or c.get("activeLabel")),
+        "unlocked": bool(_s(c.get("phone") or c.get("phoneNumber") or c.get("mobile"))),
         "raw": c,
     }

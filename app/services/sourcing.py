@@ -659,14 +659,194 @@ async def source_candidates_mixed_portals(
     return entries, diagnostic
 
 
+async def source_recent_top_candidates(
+    job: Job,
+    db: AsyncSession,
+    *,
+    pool: int = 20,
+    top_n: int = 5,
+    approach: bool = False,
+) -> tuple[list[ShortlistEntry], dict]:
+    """NEW flow (quota-safe): source RECENT (last 7 days) candidates from Naukri + Apna,
+    rank each portal's pool against the JD, keep the top_n per portal, and SAVE them
+    (upsert + shortlist) so they show up in Kairos. Does NOT unlock phone/email and does
+    NOT approach — so it never spends Naukri contact-view quota. The picks are logged.
+
+    The old find+contacts+approach path lives in source_candidates_mixed_portals and is
+    left untouched — call that when you want to actually reach out.
+    """
+    from app.config import get_settings
+    settings = get_settings()
+
+    raw_loc   = job.location or ""
+    city_only = raw_loc.split(",")[0].strip() or None
+    auto_keywords = jd_to_search_keywords(job.title, job.description, job.skills)
+    title_raw = job.title or ""
+    primary   = auto_keywords[:2] or ([title_raw] if title_raw else [])
+
+    # Build a JD skill/keyword set for lightweight relevance scoring (fast, free —
+    # candidates are already keyword-filtered by the search, so this just re-ranks).
+    jd_skills: set[str] = set()
+    for s in (job.skills or []):
+        for tok in re.split(r"[,/]", s or ""):
+            tok = tok.strip().lower()
+            if len(tok) >= 2:
+                jd_skills.add(tok)
+    jd_title_words = [w for w in (job.title or "").lower().split() if len(w) > 3]
+
+    def score(raw: RawCandidate) -> float:
+        text = " ".join([
+            raw.current_role or "", " ".join(raw.skills or []), raw.raw_profile or "",
+        ]).lower()
+        s = float(sum(1 for sk in jd_skills if sk in text))
+        s += sum(0.5 for w in jd_title_words if w in text)
+        if raw.experience_years is not None and (job.experience_min or job.experience_max):
+            lo = job.experience_min or 0
+            hi = job.experience_max or 50
+            if lo <= raw.experience_years <= hi:
+                s += 1.0
+        return s
+
+    # ── Naukri: relay search, last 7 days, NO contacts ────────────────────────
+    naukri_error: str | None = None
+    naukri_raw: list[RawCandidate] = []
+    naukri_sid = 0
+    naukri_cookies = settings.naukri_resdex_cookies or ""
+    if naukri_cookies and "UNPC=" in naukri_cookies:
+        from app.adapters.naukri_resdex import NaukriResdexAdapter
+        from app.api.sourcing import _queue_browser_search_and_wait
+        adapter = NaukriResdexAdapter(naukri_cookies)
+        try:
+            result = await _queue_browser_search_and_wait(
+                keywords=primary, location=city_only,
+                experience_min=job.experience_min, experience_max=job.experience_max,
+                limit=pool, timeout=120.0, active_in=[7, 15], skip_contacts=True,
+            )
+            if result.get("error"):
+                naukri_error = result["error"]
+            else:
+                naukri_sid = result.get("sid") or 0
+                naukri_raw = [adapter._to_raw(t) for t in (result.get("tuples") or [])]
+        except TimeoutError:
+            naukri_error = "relay_not_running"
+            logger.warning("Recent-source: Naukri relay not running for job %d", job.id)
+        except Exception as exc:
+            naukri_error = str(exc)[:150]
+            logger.warning("Recent-source: Naukri error for job %d: %s", job.id, exc)
+
+    # ── Apna: recent candidates, NO contact unlock (unless approach=True) ──────
+    apna_raw: list[RawCandidate] = []
+    try:
+        apna_raw = await _source_from_apna_with_keywords(
+            job, primary, city_only, db, unlock_contacts=approach,
+        )
+    except Exception as exc:
+        logger.warning("Recent-source: Apna error for job %d: %s", job.id, exc)
+
+    # ── Rank + take top_n per portal ──────────────────────────────────────────
+    naukri_top = sorted(naukri_raw, key=score, reverse=True)[:top_n]
+    apna_top   = sorted(apna_raw,   key=score, reverse=True)[:top_n]
+
+    logger.info("Recent top picks for job %d (last 7 & 15 days merged, no contacts fetched):", job.id)
+    for label, picks in (("Naukri", naukri_top), ("Apna", apna_top)):
+        for i, r in enumerate(picks, 1):
+            logger.info(
+                "  [%s #%d] %s | %s | skills=%s | score=%.1f",
+                label, i, r.name, r.current_role or "-",
+                ",".join((r.skills or [])[:6]), score(r),
+            )
+
+    # ── Optional: unlock contacts for JUST the top picks (approach mode) ───────
+    # Apna top picks already carry unlocked phone/email from the search step. Only
+    # Naukri top picks need a contact unlock — done via the relay (one view each,
+    # so at most top_n Naukri views spent, not the whole pool).
+    naukri_contacts_fetched = 0
+    if approach and naukri_top:
+        from app.api.sourcing import _queue_contact_and_wait
+        for raw in naukri_top:
+            parts = (raw.source_ref or "").split(":")
+            nk = parts[2] if len(parts) >= 3 else ""
+            if not nk:
+                continue
+            try:
+                r = await _queue_contact_and_wait(nk, naukri_sid)
+                if r.get("error"):
+                    logger.warning("Recent-source contact unlock failed for %s: %s", raw.name, r["error"])
+                    continue
+                if r.get("phone"):
+                    raw.phone = r["phone"]
+                    raw.whatsapp = r["phone"]
+                    naukri_contacts_fetched += 1
+                if r.get("email"):
+                    raw.email = r["email"]
+            except Exception as exc:
+                logger.warning("Recent-source contact unlock error for %s: %s", raw.name, exc)
+
+    # ── Save picks (upsert + shortlist) so they're visible in Kairos ───────────
+    entries: list[ShortlistEntry] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in naukri_top + apna_top:
+        key = (raw.source_ref or "", (raw.email or "").lower())
+        if key != ("", "") and key in seen:
+            continue
+        seen.add(key)
+        candidate = await _upsert_candidate(raw, db)
+        entry     = await _import_without_score(candidate, job, db)
+        entries.append(entry)
+    await db.flush()
+
+    # ── Optional: approach the reachable top picks ─────────────────────────────
+    approached = 0
+    approach_result: dict = {}
+    if approach and entries:
+        from app.services.auto_outreach import contact_job_entries, decide_primary_channel
+        from app.config import get_settings as _gs
+        try:
+            channel, _ = await decide_primary_channel(db)
+            approach_result = await contact_job_entries(
+                db, job, entries, channel=channel,
+                require_active_job=False, require_phone=True,
+                limit=_gs().max_outreach_per_run,
+            )
+            approached = approach_result.get("contacted", 0)
+        except Exception as exc:
+            logger.error("Recent-source approach failed for job %d: %s", job.id, exc)
+            approach_result = {"error": str(exc)[:200]}
+
+    diagnostic = {
+        "apna_found":    len(apna_raw),
+        "naukri_found":  len(naukri_raw),
+        "apna_top":      len(apna_top),
+        "naukri_top":    len(naukri_top),
+        "naukri_error":  naukri_error,
+        "keywords":      primary,
+        "location":      city_only,
+        "active_in_days": [7, 15],
+        "contacts_fetched": naukri_contacts_fetched,
+        "approached":    approached,
+        "approach_diagnostic": approach_result,
+    }
+    logger.info(
+        "Recent-source job %d: naukri=%d apna=%d -> top naukri=%d apna=%d -> %d saved, "
+        "%d naukri-contacts, %d approached",
+        job.id, len(naukri_raw), len(apna_raw), len(naukri_top), len(apna_top),
+        len(entries), naukri_contacts_fetched, approached,
+    )
+    return entries, diagnostic
+
+
 async def _source_from_apna_with_keywords(
-    job: Job, keywords: list[str], location: str | None, db: AsyncSession
+    job: Job, keywords: list[str], location: str | None, db: AsyncSession,
+    *, unlock_contacts: bool = True,
 ) -> list[RawCandidate]:
     """Run an Apna live search if a token is saved on the server.
 
     Defensive by design: any failure (no token, expired token, network error) is
     logged and swallowed so it can never crash a sourcing run. Returns [] on any
     problem.
+
+    unlock_contacts=False skips the phone/email unlock (which spends Apna credits) —
+    used by the recent-top flow so contacts are only unlocked on explicit demand.
     """
     from app.services.app_settings import get_setting
 
@@ -737,12 +917,15 @@ async def _source_from_apna_with_keywords(
         )
 
         # Build the ID list from candidates whose phone is locked.
+        # Skip entirely when unlock_contacts=False (recent-top flow — save Apna credits;
+        # contacts are unlocked later only on explicit demand from the UI).
         locked_pairs = []  # (apna_id, candidate_dict)
-        for c in raw_list:
-            apna_id = _live_id(c)
-            has_phone = bool(c.get("phone") or c.get("phoneNumber") or c.get("mobile"))
-            if apna_id and not has_phone:
-                locked_pairs.append((apna_id, c))
+        if unlock_contacts:
+            for c in raw_list:
+                apna_id = _live_id(c)
+                has_phone = bool(c.get("phone") or c.get("phoneNumber") or c.get("mobile"))
+                if apna_id and not has_phone:
+                    locked_pairs.append((apna_id, c))
 
         # Cap to keep credit cost predictable.
         locked_pairs = locked_pairs[:15]

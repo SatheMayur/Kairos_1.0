@@ -31,8 +31,9 @@ window.addEventListener("message", (evt) => {
       url: call.url,
       method: call.method,
       postData: call.requestBody,
+      requestHeaders: call.requestHeaders || null,
       status: call.status || 0,
-      responseBody: (call.responseBody || "").slice(0, 8000), // cap at 8KB
+      responseBody: (call.responseBody || "").slice(0, 8000),
       durationMs: call.durationMs,
       source: call.type,  // "fetch" or "xhr"
       timestamp: call.ts || new Date().toISOString(),

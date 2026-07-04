@@ -108,7 +108,7 @@ function renderSummary(s) {
 function renderFunnel(funnel) {
   const max = Math.max(...funnel.map(f => f.count), 1);
   document.getElementById('a-funnel').innerHTML = funnel.map((f, i) => {
-    const colors = ['#60a5fa','#fbbf24','#a78bfa','#34d399','#10b981'];
+    const colors = ['var(--blue)','var(--yellow)','var(--purple,#a78bfa)','var(--accent)','var(--accent)'];
     const color = colors[i % colors.length];
     const w = Math.max(f.count / max * 100, f.count > 0 ? 4 : 0);
     return `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
@@ -126,13 +126,13 @@ function renderFunnel(funnel) {
 function renderScores(dist) {
   const entries = Object.entries(dist);
   const max = Math.max(...entries.map(([,v]) => v), 1);
-  const colors = {'90+':'#10b981','75-89':'#34d399','60-74':'#60a5fa','40-59':'#fbbf24','<40':'#f87171'};
+  const colors = {'90+':'var(--accent)','75-89':'var(--accent)','60-74':'var(--blue)','40-59':'var(--yellow)','<40':'var(--red)'};
   document.getElementById('a-scores').innerHTML = entries.map(([label, count]) => {
     const w = Math.max(count / max * 100, count > 0 ? 3 : 0);
     return `<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
       <div style="width:50px;font-size:11.5px;font-weight:700;color:${colors[label]||'var(--text-muted)'};text-align:right;flex-shrink:0">${label}</div>
       <div style="flex:1;height:22px;background:var(--bg-overlay);border-radius:4px;overflow:hidden">
-        <div style="height:100%;width:${w}%;background:${colors[label]||'#60a5fa'};border-radius:4px;display:flex;align-items:center;padding-left:6px;transition:width .6s ease">
+        <div style="height:100%;width:${w}%;background:${colors[label]||'var(--blue)'};border-radius:4px;display:flex;align-items:center;padding-left:6px;transition:width .6s ease">
           ${count > 0 ? `<span style="font-size:11px;font-weight:700;color:#fff">${count}</span>` : ''}
         </div>
       </div>
@@ -141,8 +141,8 @@ function renderScores(dist) {
 }
 
 function renderOutreach(o) {
-  document.getElementById('a-wa').innerHTML = outreachCard(o.wa_sent, o.wa_replied, o.wa_reply_rate, '#34d399');
-  document.getElementById('a-em').innerHTML = outreachCard(o.em_sent, o.em_replied, o.em_reply_rate, '#60a5fa');
+  document.getElementById('a-wa').innerHTML = outreachCard(o.wa_sent, o.wa_replied, o.wa_reply_rate, 'var(--accent)');
+  document.getElementById('a-em').innerHTML = outreachCard(o.em_sent, o.em_replied, o.em_reply_rate, 'var(--blue)');
 }
 
 function outreachCard(sent, replied, rate, color) {
@@ -175,14 +175,14 @@ function renderSources(sources) {
   document.getElementById('a-sources').innerHTML = `<div class="table-wrap"><table>
     <thead><tr><th>Source</th><th>Candidates</th><th>Shortlisted</th><th>Shortlist Rate</th><th>Avg Score</th><th>Hired</th></tr></thead>
     <tbody>${sources.map(s => {
-      const rateColor = s.shortlist_rate >= 50 ? '#34d399' : s.shortlist_rate >= 25 ? '#fbbf24' : '#f87171';
+      const rateColor = s.shortlist_rate >= 50 ? 'var(--accent)' : s.shortlist_rate >= 25 ? 'var(--yellow)' : 'var(--red)';
       return `<tr>
         <td><span class="badge badge-blue" style="font-size:10.5px">${esc(s.source)}</span></td>
         <td style="font-weight:600">${s.total_candidates}</td>
         <td>${s.shortlisted}</td>
         <td><span style="font-weight:700;color:${rateColor}">${s.shortlist_rate}%</span></td>
         <td>${s.avg_score}</td>
-        <td>${s.hired > 0 ? `<span style="color:#34d399;font-weight:700">${s.hired} ✓</span>` : '–'}</td>
+        <td>${s.hired > 0 ? `<span style="color:var(--accent);font-weight:700">${s.hired} ✓</span>` : '–'}</td>
       </tr>`;
     }).join('')}</tbody>
   </table></div>`;
@@ -198,12 +198,12 @@ function renderJobs(jobs) {
     <tbody>${jobs.map(j => `<tr>
       <td style="font-weight:600">${esc(j.title)}</td>
       <td>${j.total}</td>
-      <td><span style="color:#60a5fa">${j.shortlisted}</span></td>
-      <td><span style="color:#fbbf24">${j.contacted}</span></td>
-      <td><span style="color:#a78bfa">${j.interested}</span></td>
-      <td><span style="color:#34d399">${j.scheduled}</span></td>
-      <td>${j.hired > 0 ? `<span style="font-weight:700;color:#10b981">${j.hired}</span>` : '–'}</td>
-      <td>${j.rejected > 0 ? `<span style="color:#f87171">${j.rejected}</span>` : '–'}</td>
+      <td><span style="color:var(--blue)">${j.shortlisted}</span></td>
+      <td><span style="color:var(--yellow)">${j.contacted}</span></td>
+      <td><span style="color:var(--purple,#a78bfa)">${j.interested}</span></td>
+      <td><span style="color:var(--accent)">${j.scheduled}</span></td>
+      <td>${j.hired > 0 ? `<span style="font-weight:700;color:var(--accent)">${j.hired}</span>` : '–'}</td>
+      <td>${j.rejected > 0 ? `<span style="color:var(--red)">${j.rejected}</span>` : '–'}</td>
     </tr>`).join('')}</tbody>
   </table></div>`;
 }
