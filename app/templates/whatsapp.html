@@ -7,18 +7,18 @@
 <div class="topbar">
   <div class="topbar-left">
     <h1>WhatsApp Messages</h1>
-    <p class="text-muted text-sm">Connection · Conversations · Manual send</p>
+    <p class="text-muted text-sm">Connection · Conversations · Messaging</p>
   </div>
   <div class="topbar-right">
     <button class="btn btn-secondary btn-sm" onclick="waLoadAll()">↺ Refresh</button>
   </div>
 </div>
 
-<!-- ── CONNECTION BANNER ──────────────────────────────────────────────────── -->
+<!-- ── CONNECTION BANNERS ────────────────────────────────────────────────── -->
 <div id="wa-banner-connected" class="alert alert-success" style="display:none;align-items:center;gap:12px">
   <span style="font-size:20px;flex-shrink:0">✅</span>
   <div style="flex:1">
-    <div style="font-weight:600;font-size:13px;color:#34d399">WhatsApp is connected</div>
+    <div style="font-weight:600;font-size:13px;color:var(--accent)">WhatsApp is connected</div>
     <div class="text-sm" style="margin-top:2px">Messages send automatically. Everything is working.</div>
   </div>
   <button class="btn btn-secondary btn-sm" onclick="relinkWhatsApp()" title="Disconnect this number and link a different one">🔄 Switch Number</button>
@@ -28,7 +28,7 @@
 <div id="wa-banner-relink" class="alert alert-info" style="display:none;align-items:center;gap:12px">
   <div class="spinner" style="flex-shrink:0"></div>
   <div style="flex:1">
-    <div style="font-weight:600;font-size:13px;color:#60a5fa">Switching WhatsApp number…</div>
+    <div style="font-weight:600;font-size:13px;color:var(--blue)">Switching WhatsApp number…</div>
     <div class="text-sm" style="margin-top:2px">The current number is being logged out. A new QR code will appear here in a few seconds — then scan it with the new phone. Keep the WhatsApp window open on your computer.</div>
   </div>
 </div>
@@ -36,81 +36,152 @@
 <div id="wa-banner-qr" class="alert alert-warn" style="display:none;align-items:center;gap:12px">
   <span style="font-size:20px;flex-shrink:0">📱</span>
   <div style="flex:1">
-    <div style="font-weight:600;font-size:13px;color:#fbbf24">WhatsApp needs to be connected — scan the QR code below</div>
+    <div style="font-weight:600;font-size:13px;color:var(--yellow)">WhatsApp needs to be connected — scan the QR code below</div>
     <div class="text-sm" style="margin-top:2px">Follow the steps below to finish connecting.</div>
   </div>
-  <span style="font-size:11px;color:#fbbf24;white-space:nowrap">Waiting for scan</span>
+  <span style="font-size:11px;color:var(--yellow);white-space:nowrap">Waiting for scan</span>
 </div>
 
 <div id="wa-banner-offline" class="alert alert-error" style="display:none;align-items:center;gap:12px">
   <span style="font-size:20px;flex-shrink:0">🔴</span>
   <div style="flex:1">
-    <div style="font-weight:600;font-size:13px;color:#f87171">WhatsApp is offline — automatic messages are paused</div>
+    <div style="font-weight:600;font-size:13px;color:var(--red)">WhatsApp is offline — automatic messages are paused</div>
     <div class="text-sm" style="margin-top:2px">Follow the steps below to reconnect.</div>
   </div>
 </div>
 
-<!-- ── HOW TO CONNECT GUIDE ───────────────────────────────────────────────── -->
+<!-- ── HOW TO CONNECT GUIDE ─────────────────────────────────────────────── -->
 <div id="wa-connect-guide" class="card" style="display:none;margin-bottom:20px">
   <div class="card-header">
-    <span class="card-title">📋 How to connect WhatsApp</span>
+    <span class="card-title">How to connect WhatsApp</span>
   </div>
   <div class="card-body" style="padding:20px 24px">
     <div style="display:flex;gap:40px;flex-wrap:wrap">
 
-      <!-- Computer steps (shown when DISCONNECTED) -->
       <div id="wa-steps-computer" style="flex:1;min-width:260px">
         <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:700;margin-bottom:16px">Follow these steps on your computer:</div>
         <div style="display:flex;flex-direction:column;gap:14px">
           <div style="display:flex;align-items:flex-start;gap:14px">
-            <div style="width:26px;height:26px;border-radius:50%;background:var(--bg-overlay);border:1px solid var(--border-default);color:var(--text-primary);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">1</div>
-            <div class="text-sm" style="color:#d4d4d8">On your computer, open the folder: <strong style="color:var(--text-primary)">Kairos.1.0 → waha-bridge</strong></div>
+            <div class="wa-step-num">1</div>
+            <div class="text-sm" style="color:var(--text-secondary)">On your computer, open the folder: <strong style="color:var(--text-primary)">Kairos.1.0 → waha-bridge</strong></div>
           </div>
           <div style="display:flex;align-items:flex-start;gap:14px">
-            <div style="width:26px;height:26px;border-radius:50%;background:var(--bg-overlay);border:1px solid var(--border-default);color:var(--text-primary);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">2</div>
-            <div class="text-sm" style="color:#d4d4d8">Double-click the file: <strong style="color:var(--accent)">start-whatsapp.bat</strong></div>
+            <div class="wa-step-num">2</div>
+            <div class="text-sm" style="color:var(--text-secondary)">Double-click the file: <strong style="color:var(--accent)">start-whatsapp.bat</strong></div>
           </div>
           <div style="display:flex;align-items:flex-start;gap:14px">
-            <div style="width:26px;height:26px;border-radius:50%;background:var(--bg-overlay);border:1px solid var(--border-default);color:var(--text-primary);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">3</div>
-            <div class="text-sm" style="color:#d4d4d8">Wait 10 seconds — the QR code will appear on this page automatically</div>
+            <div class="wa-step-num">3</div>
+            <div class="text-sm" style="color:var(--text-secondary)">Wait 10 seconds — the QR code will appear on this page automatically</div>
           </div>
           <div style="display:flex;align-items:flex-start;gap:14px">
-            <div style="width:26px;height:26px;border-radius:50%;background:var(--bg-overlay);border:1px solid var(--border-default);color:var(--text-primary);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">4</div>
-            <div class="text-sm" style="color:#d4d4d8">Scan the QR code with your WhatsApp phone</div>
+            <div class="wa-step-num">4</div>
+            <div class="text-sm" style="color:var(--text-secondary)">Scan the QR code with your WhatsApp phone</div>
           </div>
         </div>
       </div>
 
-      <!-- Phone steps + QR (shown when QR_READY) -->
       <div id="wa-steps-phone" style="flex:1;min-width:260px;display:none">
-        <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:700;margin-bottom:16px">Follow these steps on your phone:</div>
-        <div style="display:flex;gap:24px;flex-wrap:wrap">
-          <div style="display:flex;flex-direction:column;gap:14px;flex:1;min-width:200px">
-            <div style="display:flex;align-items:flex-start;gap:14px">
-              <div style="width:26px;height:26px;border-radius:50%;background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.3);color:#fbbf24;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">1</div>
-              <div class="text-sm" style="color:#d4d4d8">Open <strong style="color:var(--text-primary)">WhatsApp</strong> on your phone</div>
+        <div style="display:flex;gap:0;margin-bottom:16px;border:1px solid var(--border-default);border-radius:var(--radius-sm);overflow:hidden;width:fit-content">
+          <button id="wa-tab-qr" onclick="waShowTab('qr')"
+                  style="padding:6px 16px;font-size:12px;font-weight:600;border:none;cursor:pointer;background:var(--accent);color:#fff">
+            Scan QR Code
+          </button>
+          <button id="wa-tab-phone" onclick="waShowTab('phone')"
+                  style="padding:6px 16px;font-size:12px;font-weight:600;border:none;cursor:pointer;background:var(--bg-overlay);color:var(--text-secondary)">
+            Link with Phone Number
+          </button>
+        </div>
+
+        <div id="wa-tab-qr-content">
+          <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:700;margin-bottom:16px">Follow these steps on your phone:</div>
+          <div style="display:flex;gap:24px;flex-wrap:wrap">
+            <div style="display:flex;flex-direction:column;gap:14px;flex:1;min-width:200px">
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num wa-step-yellow">1</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Open <strong style="color:var(--text-primary)">WhatsApp</strong> on your phone</div>
+              </div>
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num wa-step-yellow">2</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Tap the three dots <strong style="color:var(--text-primary)">&#x22EE;</strong> in the top right corner</div>
+              </div>
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num wa-step-yellow">3</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Tap <strong style="color:var(--text-primary)">Settings → Linked Devices → Link a Device</strong></div>
+              </div>
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num wa-step-yellow">4</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Point your phone camera at the QR code on the right</div>
+              </div>
             </div>
-            <div style="display:flex;align-items:flex-start;gap:14px">
-              <div style="width:26px;height:26px;border-radius:50%;background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.3);color:#fbbf24;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">2</div>
-              <div class="text-sm" style="color:#d4d4d8">Tap the three dots <strong style="color:var(--text-primary)">⋮</strong> in the top right corner</div>
-            </div>
-            <div style="display:flex;align-items:flex-start;gap:14px">
-              <div style="width:26px;height:26px;border-radius:50%;background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.3);color:#fbbf24;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">3</div>
-              <div class="text-sm" style="color:#d4d4d8">Tap <strong style="color:var(--text-primary)">Settings → Linked Devices → Link a Device</strong></div>
-            </div>
-            <div style="display:flex;align-items:flex-start;gap:14px">
-              <div style="width:26px;height:26px;border-radius:50%;background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.3);color:#fbbf24;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px">4</div>
-              <div class="text-sm" style="color:#d4d4d8">Point your phone camera at the QR code on the right</div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:8px;flex-shrink:0">
+              <div style="background:#fff;padding:12px;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.5)">
+                <img id="wa-qr-img" src="/api/v1/wa/qr-image" alt="WhatsApp QR code"
+                     style="width:180px;height:180px;display:block;border-radius:4px"
+                     onerror="this.style.opacity='.3'">
+              </div>
+              <div class="text-xs text-muted" style="text-align:center">This code refreshes every 60 seconds</div>
             </div>
           </div>
-          <!-- QR image -->
-          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;flex-shrink:0">
-            <div style="background:#fff;padding:12px;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.5)">
-              <img id="wa-qr-img" src="/api/v1/wa/qr-image" alt="WhatsApp QR code"
-                   style="width:180px;height:180px;display:block;border-radius:4px"
-                   onerror="this.style.opacity='.3'">
+        </div>
+
+        <div id="wa-tab-phone-content" style="display:none">
+          <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:700;margin-bottom:16px">Link using your phone number:</div>
+          <div id="wa-pair-input-section">
+            <div style="display:flex;flex-direction:column;gap:14px;max-width:360px">
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num wa-step-yellow">1</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Enter your WhatsApp phone number below (with country code)</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;padding-left:40px">
+                <span style="color:var(--text-muted);font-size:14px;font-weight:600">+</span>
+                <input type="text" id="wa-pair-phone" placeholder="919876543210" maxlength="15"
+                       style="width:200px;padding:8px 12px;font-size:14px;font-family:monospace">
+                <button class="btn btn-primary btn-sm" id="wa-pair-btn" onclick="waRequestPairCode()">
+                  Get Code
+                </button>
+              </div>
+              <div class="text-xs text-muted" style="padding-left:40px">Example: 91 for India + your 10-digit number</div>
             </div>
-            <div class="text-xs text-muted" style="text-align:center">This code refreshes every 60 seconds</div>
+          </div>
+
+          <div id="wa-pair-code-section" style="display:none">
+            <div style="display:flex;flex-direction:column;gap:14px;max-width:400px">
+              <div style="display:flex;align-items:flex-start;gap:14px">
+                <div class="wa-step-num" style="background:rgba(34,197,94,.1);border-color:rgba(34,197,94,.2);color:var(--green)">2</div>
+                <div class="text-sm" style="color:var(--text-secondary)">Enter this code on your phone:</div>
+              </div>
+              <div style="padding-left:40px;display:flex;flex-direction:column;gap:12px">
+                <div id="wa-pair-code-display"
+                     style="font-size:32px;font-weight:800;font-family:monospace;letter-spacing:6px;
+                            color:var(--accent);background:var(--bg-overlay);border:2px solid var(--accent);
+                            border-radius:var(--radius-sm);padding:16px 24px;text-align:center;width:fit-content">
+                  --------
+                </div>
+                <div style="display:flex;flex-direction:column;gap:10px">
+                  <div style="display:flex;align-items:flex-start;gap:10px">
+                    <span style="color:var(--yellow);flex-shrink:0">→</span>
+                    <div class="text-sm" style="color:var(--text-secondary)">On your phone: <strong>WhatsApp → Settings → Linked Devices → Link a Device</strong></div>
+                  </div>
+                  <div style="display:flex;align-items:flex-start;gap:10px">
+                    <span style="color:var(--yellow);flex-shrink:0">→</span>
+                    <div class="text-sm" style="color:var(--text-secondary)">Tap <strong style="color:var(--accent)">"Link with phone number instead"</strong> at the bottom</div>
+                  </div>
+                  <div style="display:flex;align-items:flex-start;gap:10px">
+                    <span style="color:var(--yellow);flex-shrink:0">→</span>
+                    <div class="text-sm" style="color:var(--text-secondary)">Enter the code shown above</div>
+                  </div>
+                </div>
+              </div>
+              <button class="btn btn-secondary btn-sm" style="width:fit-content;margin-left:40px;margin-top:4px"
+                      onclick="waResetPair()">Try Again</button>
+            </div>
+          </div>
+
+          <div id="wa-pair-loading" style="display:none;padding:20px 40px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="spinner"></div>
+              <div class="text-sm" style="color:var(--text-muted)">Generating pairing code… (takes a few seconds)</div>
+            </div>
           </div>
         </div>
       </div>
@@ -119,7 +190,7 @@
   </div>
 </div>
 
-<!-- ── KPI CARDS ──────────────────────────────────────────────────────────── -->
+<!-- ── KPI CARDS ─────────────────────────────────────────────────────────── -->
 <div class="kpi-grid">
   <div class="kpi green">
     <div class="kpi-label">Messages Sent</div>
@@ -143,134 +214,431 @@
   </div>
 </div>
 
-<!-- ── CONVERSATIONS + SIDEBAR ────────────────────────────────────────────── -->
-<div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap">
+<!-- ── INBOX LAYOUT: Conversation List + Detail Panel ────────────────────── -->
+<div class="wa-inbox">
 
-  <!-- LEFT: Conversations table -->
-  <div class="card" style="flex:1;min-width:0;margin-bottom:0">
-    <div class="card-header">
-      <span class="card-title">💬 Conversations</span>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input type="text" id="wa-search" placeholder="Search name or phone…"
-               oninput="waFilter()" style="width:170px;padding:5px 10px;font-size:12px">
-        <select id="wa-filter-status" onchange="waFilter()" style="padding:5px 10px;font-size:12px">
+  <!-- LEFT: Conversation list panel -->
+  <div class="wa-list-panel">
+    <div class="wa-list-header">
+      <input type="text" id="wa-search" placeholder="Search name or phone…"
+             oninput="waFilter()" class="wa-search-input">
+      <div class="wa-list-filters">
+        <select id="wa-filter-status" onchange="waFilter()" class="filter-select">
           <option value="">All statuses</option>
           <option value="SENT">Sent</option>
           <option value="REPLIED">Replied</option>
           <option value="FAILED">Not Sent</option>
           <option value="PENDING">Waiting</option>
         </select>
+        <select id="wa-filter-stage" onchange="waFilter()" class="filter-select">
+          <option value="">All stages</option>
+          <option value="NEEDS_HUMAN">Needs You</option>
+          <option value="INTERESTED">Interested</option>
+          <option value="CONTACTED">Contacted</option>
+          <option value="INTERVIEW">Interview</option>
+          <option value="SCHEDULING">Scheduling</option>
+          <option value="NEW">New Lead</option>
+        </select>
+        <select id="wa-filter-job" onchange="waFilter()" class="filter-select">
+          <option value="">All jobs</option>
+        </select>
       </div>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Candidate</th>
-            <th>Phone</th>
-            <th>Job Role</th>
-            <th>Message Type</th>
-            <th>Status</th>
-            <th>Their Reply</th>
-            <th>Sent At</th>
-            <th class="tr-action">Actions</th>
-          </tr>
-        </thead>
-        <tbody id="wa-conv-body">
-          <tr><td colspan="8" style="text-align:center;padding:32px;color:var(--text-muted)">
-            <div class="spinner" style="margin:0 auto 8px"></div>Loading conversations…
-          </td></tr>
-        </tbody>
-      </table>
+    <div class="wa-list-body" id="wa-list-body">
+      <div class="wa-list-loading">
+        <div class="spinner" style="margin:0 auto 8px"></div>
+        <div class="text-sm text-muted">Loading conversations…</div>
+      </div>
+    </div>
+    <div class="wa-list-footer" id="wa-list-footer" style="display:none">
+      <span class="text-xs text-muted" id="wa-list-count"></span>
     </div>
   </div>
 
-  <!-- RIGHT: Manual send + Failed messages -->
-  <div style="width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:16px">
+  <!-- RIGHT: Detail / chat panel -->
+  <div class="wa-detail-panel" id="wa-detail-panel">
 
-    <!-- Manual send card -->
-    <div class="card" style="margin-bottom:0">
-      <div class="card-header">
-        <span class="card-title">📤 Send a WhatsApp Message</span>
-      </div>
-      <div class="card-body">
-        <div class="form-group">
-          <label>Phone number (10 digits)</label>
-          <input type="text" id="wa-send-phone" placeholder="9876543210" maxlength="12">
+    <!-- Empty state (no conversation selected) -->
+    <div id="wa-detail-empty" class="wa-detail-empty">
+      <div style="text-align:center;max-width:360px">
+        <div style="font-size:40px;opacity:.15;margin-bottom:16px">💬</div>
+        <div style="font-size:14px;font-weight:600;color:var(--text-primary);margin-bottom:6px">Select a conversation</div>
+        <div class="text-sm text-muted" style="line-height:1.6;margin-bottom:24px">
+          Click on a conversation from the list to view the full message history, candidate details, and reply.
         </div>
-        <div class="form-group" style="margin-bottom:12px">
-          <label>Message</label>
-          <textarea id="wa-send-message" placeholder="Type your WhatsApp message…" style="min-height:80px"></textarea>
+
+        <!-- Manual send card (shown when no conversation selected) -->
+        <div class="card" style="text-align:left;margin-bottom:16px">
+          <div class="card-header">
+            <span class="card-title">Send a WhatsApp Message</span>
+          </div>
+          <div class="card-body">
+            <div class="form-group">
+              <label>Phone number (10 digits)</label>
+              <input type="text" id="wa-send-phone" placeholder="9876543210" maxlength="12">
+            </div>
+            <div class="form-group" style="margin-bottom:12px">
+              <label>Message</label>
+              <textarea id="wa-send-message" placeholder="Type your WhatsApp message…" style="min-height:80px"></textarea>
+            </div>
+            <button class="btn btn-primary" style="width:100%" onclick="waSend()" id="wa-send-btn">
+              Send Message
+            </button>
+            <div id="wa-send-result" style="margin-top:10px;display:none"></div>
+          </div>
         </div>
-        <button class="btn btn-primary" style="width:100%" onclick="waSend()" id="wa-send-btn">
-          📤 Send Message
-        </button>
-        <div id="wa-send-result" style="margin-top:10px;display:none"></div>
+
+        <!-- Failed messages retry -->
+        <div class="card" style="text-align:left;margin-bottom:16px">
+          <div class="card-header">
+            <span class="card-title">Messages Not Sent</span>
+            <span class="badge badge-red" id="failed-count-badge" style="display:none">0</span>
+          </div>
+          <div class="card-body">
+            <div id="wa-failed-msg" class="text-sm text-muted">All messages sent successfully — nothing to retry.</div>
+            <button class="btn btn-danger btn-sm" id="wa-retry-btn" style="display:none;width:100%;margin-top:10px"
+                    onclick="waRetryFailed()">↺ Retry Sending Now</button>
+          </div>
+        </div>
+
+        <!-- Unmatched incoming messages -->
+        <div class="card" id="wa-unmatched-card" style="text-align:left;display:none">
+          <div class="card-header">
+            <span class="card-title">Couldn't Match</span>
+            <span class="badge badge-yellow" id="wa-unmatched-count" style="font-size:10px"></span>
+          </div>
+          <div class="card-body">
+            <p class="text-sm text-muted" style="margin-bottom:10px;line-height:1.5">
+              These people messaged on WhatsApp but we couldn't link them to a candidate. Follow up directly.
+            </p>
+            <div id="wa-unmatched-list" style="display:flex;flex-direction:column;gap:8px"></div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Failed messages retry card -->
-    <div class="card" style="margin-bottom:0">
-      <div class="card-header">
-        <span class="card-title">❌ Messages Not Sent</span>
-        <span class="badge badge-red" id="failed-count-badge" style="display:none">0</span>
+    <!-- Active conversation detail -->
+    <div id="wa-detail-active" style="display:none;flex-direction:column;flex:1;min-height:0;overflow:hidden">
+      <!-- Candidate header bar -->
+      <div class="wa-detail-header" id="wa-detail-header">
+        <button class="btn btn-ghost btn-sm wa-detail-back" onclick="waDeselectConversation()" title="Back to list">← Back</button>
+        <div class="wa-detail-avatar" id="wa-detail-avatar">?</div>
+        <div class="wa-detail-header-info">
+          <div class="wa-detail-name" id="wa-detail-name">—</div>
+          <div class="wa-detail-meta" id="wa-detail-meta">—</div>
+        </div>
+        <div class="wa-detail-header-actions">
+          <span class="badge" id="wa-detail-stage-badge">—</span>
+          <a class="btn btn-secondary btn-sm" id="wa-detail-profile-link" href="#" title="Open full candidate profile">View Profile</a>
+        </div>
       </div>
-      <div class="card-body">
-        <div id="wa-failed-msg" class="text-sm text-muted">All messages sent successfully — nothing to retry.</div>
-        <button class="btn btn-danger btn-sm" id="wa-retry-btn" style="display:none;width:100%;margin-top:10px"
-                onclick="waRetryFailed()">↺ Retry Sending Now</button>
+
+      <!-- Candidate info strip -->
+      <div class="wa-detail-info-strip" id="wa-detail-info-strip">
+        <div class="wa-info-item">
+          <div class="wa-info-label">Phone</div>
+          <div class="wa-info-value" id="wa-info-phone">—</div>
+        </div>
+        <div class="wa-info-item">
+          <div class="wa-info-label">Job Role</div>
+          <div class="wa-info-value" id="wa-info-job">—</div>
+        </div>
+        <div class="wa-info-item">
+          <div class="wa-info-label">AI Understanding</div>
+          <div class="wa-info-value" id="wa-info-ai">—</div>
+        </div>
+        <div class="wa-info-item">
+          <div class="wa-info-label">Next Action</div>
+          <div class="wa-info-value" id="wa-info-action">—</div>
+        </div>
+      </div>
+
+      <!-- Chat messages area -->
+      <div class="wa-chat-area" id="wa-chat-area">
+        <div class="wa-chat-empty text-sm text-muted" style="text-align:center;padding:40px">
+          No messages to display
+        </div>
+      </div>
+
+      <!-- Composer -->
+      <div class="wa-composer">
+        <div class="wa-composer-templates">
+          <select id="wa-template-select" onchange="waInsertTemplate()" class="filter-select" style="flex:1">
+            <option value="">Quick templates…</option>
+            <option value="follow_interest">Follow up on interest</option>
+            <option value="ask_resume">Request resume</option>
+            <option value="interview_slots">Share interview slots</option>
+            <option value="confirm_interview">Confirm interview</option>
+            <option value="ask_details">Ask for details</option>
+          </select>
+        </div>
+        <div class="wa-composer-input">
+          <textarea id="wa-reply-message" placeholder="Type your reply…" rows="2"
+                    onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();waReply()}"></textarea>
+          <button class="btn btn-primary" onclick="waReply()" id="wa-reply-btn" title="Send reply (Enter)">
+            Send
+          </button>
+        </div>
+        <div id="wa-reply-result" style="display:none;padding:0 12px 8px"></div>
       </div>
     </div>
-
-    <!-- Auto-reply info card -->
-    <div class="card" style="margin-bottom:0">
-      <div class="card-header">
-        <span class="card-title">🤖 Auto-Reply</span>
-      </div>
-      <div class="card-body">
-        <p class="text-sm text-muted" style="line-height:1.6">
-          When a candidate replies to a WhatsApp message, the system reads it automatically
-          and moves them through the hiring steps — no manual action needed.
-        </p>
-      </div>
-    </div>
-
-    <!-- Unmatched incoming messages -->
-    <div class="card" id="wa-unmatched-card" style="margin-bottom:0;display:none">
-      <div class="card-header">
-        <span class="card-title">📥 Couldn't Match</span>
-        <span class="badge badge-yellow" id="wa-unmatched-count" style="font-size:10px"></span>
-      </div>
-      <div class="card-body">
-        <p class="text-sm text-muted" style="margin-bottom:10px;line-height:1.5">
-          These people messaged on WhatsApp but we couldn't link them to a candidate
-          (often a new number). Follow up with them directly.
-        </p>
-        <div id="wa-unmatched-list" style="display:flex;flex-direction:column;gap:8px"></div>
-      </div>
-    </div>
-
   </div>
 </div>
 
+<style>
+/* ── Step number circles (reusable) ──────────────────────────────────────── */
+.wa-step-num {
+  width:26px;height:26px;border-radius:50%;
+  background:var(--bg-overlay);border:1px solid var(--border-default);
+  color:var(--text-primary);font-size:11px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;
+}
+.wa-step-yellow {
+  background:rgba(202,138,4,.1);border-color:rgba(202,138,4,.2);color:var(--yellow);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   INBOX LAYOUT — WhatsApp Web style
+   ══════════════════════════════════════════════════════════════════════════ */
+.wa-inbox {
+  display:grid;
+  grid-template-columns:380px 1fr;
+  grid-template-rows:1fr;
+  border:1px solid var(--border-subtle);
+  border-radius:var(--radius-lg);
+  overflow:hidden;
+  background:var(--bg-surface);
+  height:calc(100vh - 340px);
+  min-height:480px;
+}
+
+/* ── Left: Conversation list ─────────────────────────────────────────────── */
+.wa-list-panel {
+  display:flex;flex-direction:column;
+  border-right:1px solid var(--border-subtle);
+  background:var(--bg-surface);
+  min-width:0;min-height:0;overflow:hidden;
+}
+.wa-list-header {
+  padding:12px;border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-base);flex-shrink:0;
+}
+.wa-search-input {
+  width:100%;padding:7px 10px;font-size:12.5px;
+  background:var(--bg-surface);border:1px solid var(--border-default);
+  border-radius:var(--radius-sm);color:var(--text-primary);outline:none;
+  margin-bottom:8px;
+}
+.wa-search-input:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+.wa-list-filters {
+  display:flex;gap:6px;
+}
+.wa-list-filters .filter-select {
+  flex:1;font-size:11px;padding:4px 6px;
+}
+.wa-list-body {
+  flex:1;overflow-y:auto;
+}
+.wa-list-loading {
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:40px;
+}
+.wa-list-footer {
+  padding:6px 12px;border-top:1px solid var(--border-subtle);
+  background:var(--bg-base);flex-shrink:0;
+}
+
+/* ── Conversation row ──────────────────────────────────────────────────── */
+.wa-conv-row {
+  display:flex;align-items:flex-start;gap:10px;
+  padding:10px 12px;border-bottom:1px solid var(--border-subtle);
+  cursor:pointer;transition:background .08s;position:relative;
+}
+.wa-conv-row:hover {background:var(--bg-base)}
+.wa-conv-row.active {background:var(--accent-bg);border-left:3px solid var(--accent)}
+.wa-conv-row.active:hover {background:var(--accent-bg)}
+.wa-conv-row.needs-you {background:rgba(239,68,68,.04)}
+.wa-conv-row.needs-you:hover {background:rgba(239,68,68,.07)}
+
+.wa-conv-avatar {
+  width:38px;height:38px;border-radius:50%;flex-shrink:0;
+  background:var(--bg-overlay);border:1px solid var(--border-subtle);
+  display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:700;color:var(--text-muted);
+  text-transform:uppercase;
+}
+.wa-conv-body {flex:1;min-width:0;overflow:hidden}
+.wa-conv-top {display:flex;align-items:center;gap:6px;margin-bottom:2px}
+.wa-conv-name {
+  flex:1;font-size:12.5px;font-weight:600;color:var(--text-primary);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.wa-conv-time {font-size:10px;color:var(--text-dim);white-space:nowrap;flex-shrink:0}
+.wa-conv-mid {
+  display:flex;align-items:center;gap:6px;margin-bottom:3px;
+}
+.wa-conv-job {
+  font-size:10.5px;color:var(--text-muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;
+}
+.wa-conv-bottom {display:flex;align-items:center;gap:6px}
+.wa-conv-preview {
+  flex:1;font-size:11.5px;color:var(--text-muted);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.wa-conv-badges {display:flex;gap:4px;align-items:center;flex-shrink:0}
+.wa-conv-badges .badge {font-size:9px;padding:1px 5px}
+
+.wa-conv-unread {
+  position:absolute;right:12px;bottom:10px;
+  width:8px;height:8px;border-radius:50%;background:var(--accent);
+}
+
+/* ── Right: Detail panel ──────────────────────────────────────────────────── */
+.wa-detail-panel {
+  display:flex;flex-direction:column;
+  background:var(--bg-base);min-width:0;min-height:0;overflow:hidden;
+}
+.wa-detail-empty {
+  flex:1;display:flex;align-items:flex-start;justify-content:center;
+  padding:24px;overflow-y:auto;min-height:0;padding-top:40px;
+}
+.wa-detail-header {
+  display:flex;align-items:center;gap:12px;
+  padding:10px 16px;border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-surface);flex-shrink:0;
+}
+.wa-detail-back {display:none}
+.wa-detail-avatar {
+  width:36px;height:36px;border-radius:50%;flex-shrink:0;
+  background:var(--accent-bg);border:1px solid var(--accent-border);
+  display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:700;color:var(--accent);
+  text-transform:uppercase;
+}
+.wa-detail-header-info {flex:1;min-width:0}
+.wa-detail-name {font-size:13px;font-weight:700;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-detail-meta {font-size:11px;color:var(--text-muted)}
+.wa-detail-header-actions {display:flex;gap:8px;align-items:center;flex-shrink:0}
+
+/* ── Info strip ──────────────────────────────────────────────────────────── */
+.wa-detail-info-strip {
+  display:grid;grid-template-columns:repeat(4,1fr);
+  border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-surface);flex-shrink:0;
+}
+.wa-info-item {padding:8px 14px;border-right:1px solid var(--border-subtle)}
+.wa-info-item:last-child {border-right:none}
+.wa-info-label {font-size:9.5px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;font-weight:700;margin-bottom:2px}
+.wa-info-value {font-size:11.5px;color:var(--text-primary);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── Chat area ───────────────────────────────────────────────────────────── */
+.wa-chat-area {
+  flex:1;overflow-y:auto;padding:16px 20px;
+  display:flex;flex-direction:column;gap:6px;
+}
+.wa-msg {
+  max-width:75%;padding:8px 12px;border-radius:8px;
+  font-size:12.5px;line-height:1.55;position:relative;
+  word-break:break-word;
+}
+.wa-msg-out {
+  align-self:flex-end;
+  background:var(--accent-bg);border:1px solid var(--accent-border);
+  color:var(--text-primary);border-bottom-right-radius:2px;
+}
+.wa-msg-in {
+  align-self:flex-start;
+  background:var(--bg-surface);border:1px solid var(--border-default);
+  color:var(--text-primary);border-bottom-left-radius:2px;
+}
+.wa-msg-time {
+  font-size:9.5px;color:var(--text-dim);margin-top:3px;
+  text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:4px;
+}
+.wa-tick { display:inline-flex;align-items:center;line-height:0 }
+.wa-msg-retry {
+  color:#e11d48;font-weight:700;cursor:pointer;font-size:9.5px;
+  text-decoration:underline;text-underline-offset:2px;
+}
+.wa-msg-label {
+  font-size:9px;color:var(--text-muted);text-transform:uppercase;
+  letter-spacing:.5px;font-weight:600;margin-bottom:2px;
+}
+.wa-chat-date {
+  text-align:center;padding:8px 0;
+}
+.wa-chat-date span {
+  font-size:10px;color:var(--text-dim);background:var(--bg-surface);
+  border:1px solid var(--border-subtle);padding:2px 10px;border-radius:10px;
+  font-weight:500;
+}
+
+/* ── Composer ─────────────────────────────────────────────────────────────── */
+.wa-composer {
+  border-top:1px solid var(--border-subtle);
+  background:var(--bg-surface);flex-shrink:0;
+}
+.wa-composer-templates {
+  display:flex;gap:6px;padding:8px 12px 0;
+}
+.wa-composer-input {
+  display:flex;gap:8px;align-items:flex-end;padding:8px 12px 10px;
+}
+.wa-composer-input textarea {
+  flex:1;resize:none;min-height:36px;max-height:100px;
+  padding:7px 10px;font-size:12.5px;
+  border:1px solid var(--border-default);border-radius:var(--radius-sm);
+  background:var(--bg-surface);color:var(--text-primary);outline:none;
+  font-family:var(--font);line-height:1.45;
+}
+.wa-composer-input textarea:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+.wa-composer-input .btn {
+  height:36px;padding:0 16px;flex-shrink:0;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   RESPONSIVE — WhatsApp inbox
+   ══════════════════════════════════════════════════════════════════════════ */
+@media(max-width:900px){
+  .wa-inbox {grid-template-columns:320px 1fr;min-height:480px}
+  .wa-detail-info-strip {grid-template-columns:repeat(2,1fr)}
+  .wa-info-item:nth-child(2) {border-right:none}
+}
+@media(max-width:680px){
+  .wa-inbox {grid-template-columns:1fr;max-height:none;min-height:auto}
+  .wa-list-panel {max-height:50vh}
+  .wa-detail-panel {min-height:400px}
+
+  .wa-inbox.detail-open .wa-list-panel {display:none}
+  .wa-inbox.detail-open .wa-detail-panel {display:flex}
+  .wa-inbox:not(.detail-open) .wa-detail-panel {display:none}
+  .wa-inbox:not(.detail-open) .wa-list-panel {display:flex;max-height:none}
+  .wa-detail-back {display:inline-flex}
+  .wa-detail-info-strip {grid-template-columns:1fr 1fr}
+  .wa-msg {max-width:90%}
+}
+</style>
+
 <script>
-// ─── State ────────────────────────────────────────────────────────────────
+// ─── State ──────────────────────────────────────────────────────────────
 let waConversations = [];
 let waStatus = '';
 let waPollTimer = null;
+let waSelectedId = null;
 
-// ─── Startup ──────────────────────────────────────────────────────────────
+// ─── Startup ────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   waLoadAll();
   waPollTimer = setInterval(waPollConnection, 5000);
+  setInterval(waSoftRefresh, 15000);   // keep delivery ticks current
 });
 
 async function waLoadAll() {
   await Promise.all([waPollConnection(), waLoadStats(), waLoadConversations(), waLoadUnmatched()]);
 }
 
-// Incoming messages we couldn't link to a candidate (e.g. WhatsApp privacy IDs).
-// Surfaced so no candidate is ever silently lost.
+// ─── Unmatched incoming ─────────────────────────────────────────────────
 async function waLoadUnmatched() {
   try {
     const t = await fetch('/api/v1/wa/inbound-trace').then(r => r.json());
@@ -301,7 +669,7 @@ async function waLoadUnmatched() {
   } catch (e) { /* non-blocking */ }
 }
 
-// ─── Connection status ─────────────────────────────────────────────────────
+// ─── Connection status ──────────────────────────────────────────────────
 async function waPollConnection() {
   try {
     const r = await fetch('/api/v1/wa/connection');
@@ -313,34 +681,38 @@ async function waPollConnection() {
 
 function waUpdateBanner(status) {
   const relinking = status === 'RELINKING';
+  const showQR = status === 'QR_READY' || status === 'PAIR_CODE_READY';
   document.getElementById('wa-banner-connected').style.display = status === 'CONNECTED'  ? 'flex' : 'none';
-  document.getElementById('wa-banner-qr').style.display        = status === 'QR_READY'   ? 'flex' : 'none';
+  document.getElementById('wa-banner-qr').style.display        = showQR                  ? 'flex' : 'none';
   document.getElementById('wa-banner-relink').style.display    = relinking ? 'flex' : 'none';
   document.getElementById('wa-banner-offline').style.display   =
-    (status !== 'CONNECTED' && status !== 'QR_READY' && !relinking) ? 'flex' : 'none';
+    (status !== 'CONNECTED' && !showQR && !relinking) ? 'flex' : 'none';
 
   const guide = document.getElementById('wa-connect-guide');
 
-  // While switching, hide the connect guide until the fresh QR arrives
   if (relinking) { guide.style.display = 'none'; return; }
   const stepsPC    = document.getElementById('wa-steps-computer');
   const stepsPhone = document.getElementById('wa-steps-phone');
 
   if (status === 'CONNECTED') {
     guide.style.display = 'none';
+    if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+    waResetPair();
   } else {
     guide.style.display = 'block';
     stepsPC.style.display    = status === 'DISCONNECTED' ? 'block' : 'none';
-    stepsPhone.style.display = status === 'QR_READY'     ? 'block' : 'none';
-    // Refresh QR image when QR_READY
+    stepsPhone.style.display = showQR                    ? 'block' : 'none';
     if (status === 'QR_READY') {
       const img = document.getElementById('wa-qr-img');
       if (img) img.src = '/api/v1/wa/qr-image?t=' + Date.now();
     }
+    if (status === 'PAIR_CODE_READY') {
+      waShowTab('phone');
+    }
   }
 }
 
-// ─── Stats ─────────────────────────────────────────────────────────────────
+// ─── Stats ──────────────────────────────────────────────────────────────
 async function waLoadStats() {
   try {
     const r = await fetch('/api/v1/wa/dashboard/stats');
@@ -367,106 +739,377 @@ async function waLoadStats() {
   } catch(e) { console.error('Stats error', e); }
 }
 
-// ─── Conversations ──────────────────────────────────────────────────────────
+// ─── Conversations ──────────────────────────────────────────────────────
 async function waLoadConversations() {
-  const tbody = document.getElementById('wa-conv-body');
+  const listBody = document.getElementById('wa-list-body');
   try {
     const r = await fetch('/api/v1/wa/dashboard/conversations');
     waConversations = await r.json();
+    waPopulateJobFilter();
     waFilter();
   } catch(e) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red)">Could not load conversations</td></tr>';
+    listBody.innerHTML = '<div style="text-align:center;padding:24px;color:var(--red)" class="text-sm">Could not load conversations</div>';
   }
 }
 
-function waFilter() {
-  const search = (document.getElementById('wa-search').value || '').toLowerCase();
-  const statusFilter = document.getElementById('wa-filter-status').value;
-  const filtered = waConversations.filter(c => {
-    const matchSearch = !search ||
-      (c.candidate_name || '').toLowerCase().includes(search) ||
-      (c.candidate_phone || '').includes(search);
-    const matchStatus = !statusFilter || c.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
-  waRenderTable(filtered);
+function waPopulateJobFilter() {
+  const sel = document.getElementById('wa-filter-job');
+  const jobs = [...new Set(waConversations.map(c => c.job_title).filter(Boolean))].sort();
+  const current = sel.value;
+  sel.innerHTML = '<option value="">All jobs</option>' +
+    jobs.map(j => `<option value="${esc(j)}">${esc(j)}</option>`).join('');
+  sel.value = current;
 }
 
-const WA_STATUS_LABELS = { SENT:'Sent', REPLIED:'Replied', FAILED:'Not Sent', PENDING:'Waiting' };
-const WA_STATUS_BADGE  = { SENT:'badge-green', REPLIED:'badge-blue', FAILED:'badge-red', PENDING:'badge-yellow' };
-const WA_TYPE_LABELS   = {
-  INITIAL_CONTACT:'First contact', OUTREACH:'First contact', FOLLOWUP:'Follow-up', FOLLOW_UP:'Follow-up',
-  SLOT_PROPOSAL:'Interview slots', INTERVIEW_INVITE:'Interview invite', REMINDER:'Reminder',
-  CONFIRMATION:'Confirmed', REJECTION:'Rejection', REPLY:'Their reply',
-};
-// Conversation stage (from pipeline_status) — what the recruiter should notice.
-const WA_STAGE = {
-  NEEDS_HUMAN:        {label:'⚠ Needs you',   cls:'badge-red'},
-  SCHEDULING:         {label:'Scheduling',    cls:'badge-purple'},
-  INTERESTED:         {label:'Interested',    cls:'badge-green'},
-  INTERVIEW_SCHEDULED:{label:'Interview set', cls:'badge-green'},
-  CONTACTED:          {label:'Contacted',     cls:'badge-yellow'},
-  NOT_INTERESTED:     {label:'Not interested',cls:'badge-grey'},
-  HIRED:              {label:'Hired ✓',       cls:'badge-green'},
-  PENDING:            {label:'New',           cls:'badge-blue'},
-  ACTIVE:             {label:'In chat',       cls:'badge-blue'},
+const STATUS_CLASSES = {
+  'New Lead': 'badge-blue', 'Contacted': 'badge-yellow', 'Interested': 'badge-green',
+  'Resume Requested': 'badge-purple', 'Resume Received': 'badge-green',
+  'Details Requested': 'badge-purple', 'Details Pending': 'badge-yellow', 'Details Received': 'badge-green',
+  'Query Pending': 'badge-red', 'Shortlisted': 'badge-green', 'Not Suitable': 'badge-grey',
+  'Interview Pending': 'badge-purple', 'Interview Confirmed': 'badge-green',
+  'Interview Completed': 'badge-green', 'Selected': 'badge-green',
+  'Rejected': 'badge-red', 'Offer Sent': 'badge-green', 'Joined': 'badge-green',
+  'Not Interested': 'badge-grey', 'No Response': 'badge-grey',
+  'Needs You': 'badge-red', 'In chat': 'badge-blue',
 };
 
 function waDisplayName(c) {
   const n = (c.candidate_name || '').trim();
   if (!n || n.charAt(0) === '#' || n.toLowerCase() === 'unknown' || n.toLowerCase() === 'whatsapp lead')
-    return c.candidate_phone ? ('📱 ' + c.candidate_phone) : 'New WhatsApp lead';
+    return c.candidate_phone || 'New WhatsApp lead';
   return n;
 }
 
-function waRenderTable(rows) {
-  const tbody = document.getElementById('wa-conv-body');
+function waGetInitials(name) {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
+}
+
+function waFilter() {
+  const search = (document.getElementById('wa-search').value || '').toLowerCase();
+  const statusFilter = document.getElementById('wa-filter-status').value;
+  const stageFilter = document.getElementById('wa-filter-stage').value;
+  const jobFilter = document.getElementById('wa-filter-job').value;
+
+  const filtered = waConversations.filter(c => {
+    const phoneText = c.candidate_phone || c.candidate_reply_phone || '';
+    const matchSearch = !search ||
+      (c.candidate_name || '').toLowerCase().includes(search) ||
+      phoneText.includes(search);
+    const matchStatus = !statusFilter || c.status === statusFilter;
+    const matchJob = !jobFilter || c.job_title === jobFilter;
+
+    let matchStage = true;
+    if (stageFilter) {
+      const ps = (c.pipeline_status || '').toUpperCase();
+      if (stageFilter === 'NEEDS_HUMAN') matchStage = ps === 'NEEDS_HUMAN';
+      else if (stageFilter === 'INTERESTED') matchStage = ps === 'INTERESTED';
+      else if (stageFilter === 'CONTACTED') matchStage = ps === 'CONTACTED';
+      else if (stageFilter === 'INTERVIEW') matchStage = ps.includes('INTERVIEW');
+      else if (stageFilter === 'SCHEDULING') matchStage = ps === 'SCHEDULING';
+      else if (stageFilter === 'NEW') matchStage = ps === 'PENDING' || ps === 'NEW_LEAD' || ps === 'NEW';
+    }
+    return matchSearch && matchStatus && matchStage && matchJob;
+  });
+
+  waRenderList(filtered);
+}
+
+function waRenderList(rows) {
+  const listBody = document.getElementById('wa-list-body');
+  const footer = document.getElementById('wa-list-footer');
+
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-state-icon">💬</div><p>No conversations found.</p></div></td></tr>';
+    listBody.innerHTML = '<div class="wa-list-loading"><div style="font-size:24px;opacity:.15;margin-bottom:8px">💬</div><div class="text-sm text-muted">No conversations found</div></div>';
+    footer.style.display = 'none';
     return;
   }
-  tbody.innerHTML = rows.map(c => {
-    const stage       = WA_STAGE[(c.pipeline_status || '').toUpperCase()];
-    const statusLabel = stage ? stage.label : (WA_STATUS_LABELS[c.status] || c.status);
-    const statusClass = stage ? stage.cls   : (WA_STATUS_BADGE[c.status]  || 'badge-grey');
-    const typeLabel   = WA_TYPE_LABELS[c.type] || c.type;
-    const sentAt      = c.sent_at ? tIST(c.sent_at,{day:'2-digit'}) : '—';
-    const reply       = c.reply ? ('<span title="' + esc(c.reply) + '">' + esc(c.reply.substring(0,40)) + (c.reply.length > 40 ? '…' : '') + '</span>') : '<span style="color:var(--text-dim)">—</span>';
-    const needsYou    = (c.pipeline_status || '').toUpperCase() === 'NEEDS_HUMAN';
-    const phone       = (c.candidate_phone || '').replace(/\D/g, '');
-    const dispName    = waDisplayName(c);
-    return `<tr style="cursor:pointer${needsYou ? ';background:rgba(239,68,68,.06)' : ''}"
-        onclick="location.href='/ui/candidate/${c.candidate_id}'" title="Open the full conversation">
-      <td style="font-weight:500">${esc(dispName)}${c.name_unconfirmed ? ' <span class="badge badge-yellow" style="font-size:9px;font-weight:600" title="Name not confirmed — the assistant will ask the candidate">name?</span>' : ''}</td>
-      <td style="font-family:monospace;font-size:11.5px">${esc(c.candidate_phone || '—')}</td>
-      <td>${esc(c.job_title)}</td>
-      <td>${esc(typeLabel)}</td>
-      <td><span class="badge ${statusClass}">${statusLabel}</span></td>
-      <td class="text-sm">${reply}</td>
-      <td class="text-sm text-muted">${sentAt}</td>
-      <td class="tr-action">
-        <div class="flex gap-2">
-          <button class="btn btn-secondary btn-sm" title="Reply to this candidate"
-            onclick="event.stopPropagation();waReplyTo('${phone}','${esc(dispName).replace(/'/g,'')}')">↩ Reply</button>
-          <a class="btn btn-ghost btn-sm" href="/ui/candidate/${c.candidate_id}"
-            onclick="event.stopPropagation()" title="Open full conversation">Open</a>
+
+  footer.style.display = 'block';
+  document.getElementById('wa-list-count').textContent = rows.length + ' conversation' + (rows.length === 1 ? '' : 's');
+
+  listBody.innerHTML = rows.map(c => {
+    const dispName = waDisplayName(c);
+    const initials = waGetInitials(dispName);
+    const sentAt = c.sent_at ? waTimeAgo(c.sent_at) : '';
+    const preview = c.last_message ? c.last_message.substring(0, 60) : c.message ? c.message.substring(0, 60) : '';
+    const needsYou = (c.pipeline_status || '').toUpperCase() === 'NEEDS_HUMAN';
+    const hasReply = c.status === 'REPLIED';
+    const statusLabel = c.pipeline_status_display || 'New Lead';
+    const statusClass = STATUS_CLASSES[statusLabel] || 'badge-grey';
+    const isActive = waSelectedId === c.id;
+    const rowId = typeof c.id === 'string' ? c.id : String(c.id);
+
+    let nameBadge = '';
+    if (c.name_status === 'UNCONFIRMED') {
+      nameBadge = ' <span class="badge badge-yellow" style="font-size:8px;padding:0 4px">name?</span>';
+    }
+
+    return `<div class="wa-conv-row${isActive ? ' active' : ''}${needsYou ? ' needs-you' : ''}"
+                 data-id="${esc(rowId)}" onclick="waSelectConversation('${esc(rowId)}')">
+      <div class="wa-conv-avatar">${esc(initials)}</div>
+      <div class="wa-conv-body">
+        <div class="wa-conv-top">
+          <div class="wa-conv-name">${esc(dispName)}${nameBadge}</div>
+          <div class="wa-conv-time">${esc(sentAt)}</div>
         </div>
-      </td>
-    </tr>`;
+        <div class="wa-conv-mid">
+          <div class="wa-conv-job">${esc(c.job_title || 'Not Available')}</div>
+        </div>
+        <div class="wa-conv-bottom">
+          <div class="wa-conv-preview">${esc(preview) || '<span style="color:var(--text-dim)">No messages</span>'}</div>
+          <div class="wa-conv-badges">
+            <span class="badge ${statusClass}">${esc(statusLabel)}</span>
+          </div>
+        </div>
+      </div>
+      ${hasReply && !isActive ? '<div class="wa-conv-unread"></div>' : ''}
+    </div>`;
   }).join('');
 }
 
-// Pre-fill the send panel with this candidate's number and focus the message box.
-function waReplyTo(phone, name) {
-  const p = document.getElementById('wa-send-phone');
-  const m = document.getElementById('wa-send-message');
-  if (p) p.value = phone || '';
-  if (m) { m.placeholder = 'Reply to ' + (name || '') + '…'; m.focus(); }
-  if (p) p.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  showToast('Replying to ' + (name || phone) + ' — type your message →', 'info');
+function waTimeAgo(iso) {
+  if (!iso) return '';
+  let s = String(iso).trim();
+  if (!/([zZ]|[+\-]\d\d:?\d\d)$/.test(s)) s += 'Z';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return '';
+  const now = new Date();
+  const diff = now - d;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return mins + 'm';
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return hrs + 'h';
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return days + 'd';
+  return d.toLocaleDateString('en-IN', {timeZone:'Asia/Kolkata', day:'numeric', month:'short'});
 }
 
-// ─── Manual send ───────────────────────────────────────────────────────────
+// ─── Select / deselect conversation ─────────────────────────────────────
+function waSelectConversation(id) {
+  waSelectedId = id;
+  const c = waConversations.find(x => String(x.id) === String(id));
+  if (!c) return;
+
+  document.getElementById('wa-detail-empty').style.display = 'none';
+  document.getElementById('wa-detail-active').style.display = 'flex';
+  document.querySelector('.wa-inbox').classList.add('detail-open');
+
+  // Update header
+  const dispName = waDisplayName(c);
+  const initials = waGetInitials(dispName);
+  document.getElementById('wa-detail-avatar').textContent = initials;
+  document.getElementById('wa-detail-name').textContent = dispName;
+  document.getElementById('wa-detail-meta').textContent = c.job_title || 'Not Available';
+  document.getElementById('wa-detail-profile-link').href = '/ui/candidate/' + c.candidate_id;
+
+  const statusLabel = c.pipeline_status_display || 'New Lead';
+  const statusClass = STATUS_CLASSES[statusLabel] || 'badge-grey';
+  const badge = document.getElementById('wa-detail-stage-badge');
+  badge.className = 'badge ' + statusClass;
+  badge.textContent = statusLabel;
+
+  // Update info strip
+  const phoneText = c.candidate_phone || (c.phone_unavailable ? 'Hidden by WhatsApp' : 'Not Available');
+  document.getElementById('wa-info-phone').textContent = phoneText;
+  document.getElementById('wa-info-job').textContent = c.job_title || 'Not Available';
+  document.getElementById('wa-info-ai').textContent = c.ai_understanding || 'Not Available';
+  document.getElementById('wa-info-action').textContent = c.next_action || 'Not Available';
+
+  // Build chat messages
+  waBuildChat(c);
+
+  // Pre-fill reply phone
+  const replyPhone = (c.candidate_reply_phone || '').replace(/\D/g, '');
+  document.getElementById('wa-reply-message').dataset.phone = replyPhone;
+  document.getElementById('wa-reply-message').placeholder = 'Reply to ' + dispName + '…';
+
+  // Mark active in list
+  document.querySelectorAll('.wa-conv-row').forEach(el => {
+    el.classList.toggle('active', el.dataset.id === String(id));
+  });
+}
+
+function waDeselectConversation() {
+  waSelectedId = null;
+  document.getElementById('wa-detail-empty').style.display = 'flex';
+  document.getElementById('wa-detail-active').style.display = 'none';
+  document.querySelector('.wa-inbox').classList.remove('detail-open');
+  document.querySelectorAll('.wa-conv-row').forEach(el => el.classList.remove('active'));
+}
+
+// WhatsApp-style delivery ticks — driven ONLY by real backend status
+// (bridge ACKs + Baileys receipts). Never fabricated: no status = no icon.
+function waTick(st, err) {
+  const grey = '#8a8fa3', blue = '#34a2f3', red = '#e11d48';
+  const tick = c => `<svg width="14" height="9" viewBox="0 0 16 10" fill="none"><path d="M1 5.2l3.2 3L10.6 1" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const dtick = c => `<svg width="18" height="9" viewBox="0 0 21 10" fill="none"><path d="M1 5.2l3.2 3L10.6 1" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.4 5.2l3.2 3L16 1" stroke="${c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const clock = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="${grey}" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>`;
+  const fail = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="${red}" stroke-width="2.6"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.4"/></svg>`;
+  switch (st) {
+    case 'QUEUED':        return { icon: clock,       tip: 'Pending — waiting to send' };
+    case 'SENT':          return { icon: tick(grey),  tip: 'Sent' };
+    case 'DELIVERED':     return { icon: dtick(grey), tip: 'Delivered' };
+    case 'READ':          return { icon: dtick(blue), tip: 'Read' };
+    case 'READ_BY_REPLY': return { icon: dtick(blue), tip: 'Read — confirmed by their reply' };
+    case 'FAILED':        return { icon: fail,        tip: 'Failed' + (err ? ': ' + err : '') };
+    default:              return { icon: '',          tip: 'Status unavailable' };
+  }
+}
+
+function waBuildChat(c) {
+  const area = document.getElementById('wa-chat-area');
+  const msgs = [];
+
+  if (Array.isArray(c.history) && c.history.length) {
+    // Full thread, already chronological. Direction comes from each turn —
+    // never from the row type (which is 'REPLY' for inbound-initiated threads
+    // and used to mislabel OUR message as "Their reply").
+    c.history.forEach((h, idx) => {
+      if (h.dir === 'out') {
+        let st = h.delivery ? h.delivery.state : null;
+        // a LATER candidate reply is backend-confirmed proof this was read
+        const repliedAfter = c.history.slice(idx + 1).some(x => x.dir === 'in');
+        if (st !== 'FAILED' && repliedAfter) st = (st === 'READ') ? 'READ' : 'READ_BY_REPLY';
+        msgs.push({ dir: 'out', text: h.text, time: h.ts, st: st,
+                    stErr: h.delivery ? h.delivery.error : null, label: 'Sent by Kairos' });
+      } else {
+        msgs.push({ dir: 'in', text: h.text, time: h.ts, label: 'Candidate' });
+      }
+    });
+  } else {
+  if (c.message) {
+    // real message-level state from the backend (wa_queue ACKs + receipts)
+    let st = c.wa_delivery ? c.wa_delivery.state : null;
+    // a stored candidate reply is backend-confirmed proof our message was read
+    if (st !== 'FAILED' && c.reply) st = (st === 'READ') ? 'READ' : 'READ_BY_REPLY';
+    msgs.push({
+      dir: 'out',
+      text: c.message,
+      time: c.sent_at,
+      st: st,
+      stErr: c.wa_delivery ? c.wa_delivery.error : null,
+      // row type 'REPLY' describes the thread, not this outbound bubble
+      label: (c.type && c.type !== 'REPLY') ? (WA_TYPE_LABELS[c.type] || 'Sent') : 'Sent by Kairos'
+    });
+  }
+  if (c.reply) {
+    msgs.push({
+      dir: 'in',
+      text: c.reply,
+      time: c.replied_at || c.sent_at,
+      label: 'Candidate'
+    });
+  }
+  }
+
+  if (!msgs.length) {
+    area.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)" class="text-sm">No messages to display</div>';
+    return;
+  }
+
+  area.innerHTML = msgs.map(m => {
+    const cls = m.dir === 'out' ? 'wa-msg-out' : 'wa-msg-in';
+    const time = m.time ? tIST(m.time, {day:'2-digit'}) : '';
+    let footer = '';
+    if (m.dir === 'out') {
+      const t = waTick(m.st, m.stErr);
+      const retry = m.st === 'FAILED'
+        ? ` <a class="wa-msg-retry" onclick="waRetryNow();return false" title="Retry failed sends">Retry</a>` : '';
+      footer = `<div class="wa-msg-time" title="${esc(t.tip)}">${esc(time)}<span class="wa-tick">${t.icon}</span>${retry}</div>`;
+    } else if (time) {
+      footer = `<div class="wa-msg-time">${esc(time)}</div>`;
+    }
+    return `<div class="wa-msg ${cls}">
+      <div class="wa-msg-label">${esc(m.label)}</div>
+      <div>${esc(m.text)}</div>
+      ${footer}
+    </div>`;
+  }).join('');
+
+  area.scrollTop = area.scrollHeight;
+}
+
+const WA_TYPE_LABELS = {
+  INITIAL_CONTACT:'First contact', OUTREACH:'First contact', FOLLOWUP:'Follow-up', FOLLOW_UP:'Follow-up',
+  SLOT_PROPOSAL:'Interview slots', INTERVIEW_INVITE:'Interview invite', REMINDER:'Reminder',
+  CONFIRMATION:'Confirmed', REJECTION:'Rejection', REPLY:'Their reply',
+};
+
+// ─── Reply from detail panel ────────────────────────────────────────────
+async function waReply() {
+  const msgEl = document.getElementById('wa-reply-message');
+  const message = (msgEl.value || '').trim();
+  const phone = msgEl.dataset.phone || '';
+  const resultEl = document.getElementById('wa-reply-result');
+  const btn = document.getElementById('wa-reply-btn');
+
+  if (!phone) {
+    resultEl.innerHTML = '<div class="alert alert-warn text-sm">No valid phone number for this candidate.</div>';
+    resultEl.style.display = 'block';
+    return;
+  }
+  if (!message) {
+    resultEl.innerHTML = '<div class="alert alert-warn text-sm">Please type a message.</div>';
+    resultEl.style.display = 'block';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Sending…';
+  resultEl.style.display = 'none';
+
+  try {
+    const r = await fetch('/api/v1/wa/dashboard/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, message })
+    });
+    if (r.ok) {
+      resultEl.innerHTML = '<div class="alert alert-success text-sm">Message queued — will be sent in a few seconds.</div>';
+      msgEl.value = '';
+      showToast('Reply queued — sending shortly', 'success');
+      setTimeout(waLoadStats, 3000);
+    } else {
+      const e = await r.json().catch(() => ({}));
+      resultEl.innerHTML = '<div class="alert alert-error text-sm">Could not send: ' + esc(e.detail || 'Unknown error') + '</div>';
+    }
+  } catch {
+    resultEl.innerHTML = '<div class="alert alert-error text-sm">Network error — please try again.</div>';
+  }
+
+  resultEl.style.display = 'block';
+  btn.disabled = false;
+  btn.textContent = 'Send';
+}
+
+// ─── Template insertion ─────────────────────────────────────────────────
+function waInsertTemplate() {
+  const sel = document.getElementById('wa-template-select');
+  const val = sel.value;
+  const ta = document.getElementById('wa-reply-message');
+  if (!val) return;
+
+  const c = waSelectedId ? waConversations.find(x => String(x.id) === String(waSelectedId)) : null;
+  const name = c ? waDisplayName(c).split(' ')[0] : '';
+  const job = c ? (c.job_title || 'the position') : 'the position';
+
+  const templates = {
+    follow_interest: `Hi ${name}, thank you for your interest in ${job}. Could you please share your updated resume so we can proceed further?`,
+    ask_resume: `Hi ${name}, we are considering you for ${job}. Could you please share your updated resume/CV?`,
+    interview_slots: `Hi ${name}, we would like to schedule your interview for ${job}. Please let us know your availability for the following slots:\n\n1. \n2. \n3. `,
+    confirm_interview: `Hi ${name}, this is to confirm your interview for ${job}. Please be available at the scheduled time. Best of luck!`,
+    ask_details: `Hi ${name}, thank you for your response. Could you please share the following details:\n\n1. Current location\n2. Years of experience\n3. Current/expected salary`,
+  };
+
+  ta.value = templates[val] || '';
+  ta.focus();
+  sel.value = '';
+}
+
+// ─── Manual send (from empty state) ─────────────────────────────────────
 async function waSend() {
   const phone   = (document.getElementById('wa-send-phone').value || '').trim();
   const message = (document.getElementById('wa-send-message').value || '').trim();
@@ -490,7 +1133,7 @@ async function waSend() {
       body: JSON.stringify({ phone, message })
     });
     if (r.ok) {
-      resultEl.innerHTML = '<div class="alert alert-success">✓ Message queued — will be sent in a few seconds.</div>';
+      resultEl.innerHTML = '<div class="alert alert-success">Message queued — will be sent in a few seconds.</div>';
       document.getElementById('wa-send-phone').value = '';
       document.getElementById('wa-send-message').value = '';
       setTimeout(waLoadStats, 3000);
@@ -504,10 +1147,10 @@ async function waSend() {
 
   resultEl.style.display = 'block';
   btn.disabled = false;
-  btn.textContent = '📤 Send Message';
+  btn.textContent = 'Send Message';
 }
 
-// ─── Switch WhatsApp number ──────────────────────────────────────────────────
+// ─── Switch WhatsApp number ─────────────────────────────────────────────
 async function relinkWhatsApp() {
   const ok = confirm(
     "Switch to a different WhatsApp number?\n\n" +
@@ -528,7 +1171,29 @@ async function relinkWhatsApp() {
   }
 }
 
-// ─── Retry failed ──────────────────────────────────────────────────────────
+// Per-bubble retry link — uses the existing global retry API, then refreshes
+// the open conversation so the tick reflects the new real status.
+async function waRetryNow() {
+  try {
+    await fetch('/api/v1/wa/dashboard/retry', { method: 'POST' });
+    showToast('Retrying failed messages…', 'info');
+    setTimeout(waSoftRefresh, 4000);
+  } catch { showToast('Could not retry — please refresh', 'error'); }
+}
+
+// Soft refresh: reload conversations and re-render the open chat so delivery
+// ticks update as the bridge reports new real statuses.
+async function waSoftRefresh() {
+  try {
+    await waLoadConversations();
+    if (waSelectedId != null) {
+      const c = waConversations.find(x => String(x.id) === String(waSelectedId));
+      if (c) waBuildChat(c);
+    }
+  } catch {}
+}
+
+// ─── Retry failed ───────────────────────────────────────────────────────
 async function waRetryFailed() {
   const btn = document.getElementById('wa-retry-btn');
   btn.disabled = true;
@@ -542,9 +1207,77 @@ async function waRetryFailed() {
   btn.textContent = '↺ Retry Sending Now';
 }
 
-function esc(s) {
-  if (!s) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+// ─── Phone number pairing (alternative to QR) ──────────────────────────
+let pairPollTimer = null;
+
+function waShowTab(tab) {
+  const qrTab = document.getElementById('wa-tab-qr');
+  const phoneTab = document.getElementById('wa-tab-phone');
+  const qrContent = document.getElementById('wa-tab-qr-content');
+  const phoneContent = document.getElementById('wa-tab-phone-content');
+  if (tab === 'qr') {
+    qrTab.style.background = 'var(--accent)'; qrTab.style.color = '#fff';
+    phoneTab.style.background = 'var(--bg-overlay)'; phoneTab.style.color = 'var(--text-secondary)';
+    qrContent.style.display = 'block';
+    phoneContent.style.display = 'none';
+  } else {
+    phoneTab.style.background = 'var(--accent)'; phoneTab.style.color = '#fff';
+    qrTab.style.background = 'var(--bg-overlay)'; qrTab.style.color = 'var(--text-secondary)';
+    qrContent.style.display = 'none';
+    phoneContent.style.display = 'block';
+  }
+}
+
+async function waRequestPairCode() {
+  const phone = (document.getElementById('wa-pair-phone').value || '').trim().replace(/[^0-9]/g, '');
+  if (phone.length < 10) { showToast('Enter a valid phone number with country code', 'error'); return; }
+  const btn = document.getElementById('wa-pair-btn');
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await fetch('/api/v1/wa/dashboard/pair-phone', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ phone })
+    });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Failed'); }
+    document.getElementById('wa-pair-input-section').style.display = 'none';
+    document.getElementById('wa-pair-loading').style.display = 'block';
+    document.getElementById('wa-pair-code-section').style.display = 'none';
+    waPollPairCode();
+  } catch (err) {
+    showToast(err.message || 'Could not request pairing code', 'error');
+  }
+  btn.disabled = false; btn.textContent = 'Get Code';
+}
+
+function waPollPairCode() {
+  if (pairPollTimer) clearInterval(pairPollTimer);
+  let attempts = 0;
+  pairPollTimer = setInterval(async () => {
+    attempts++;
+    if (attempts > 30) { clearInterval(pairPollTimer); pairPollTimer = null; showToast('Timed out waiting for code — try again', 'error'); waResetPair(); return; }
+    try {
+      const r = await fetch('/api/v1/wa/dashboard/pair-status');
+      const d = await r.json();
+      if (d.code) {
+        clearInterval(pairPollTimer); pairPollTimer = null;
+        document.getElementById('wa-pair-loading').style.display = 'none';
+        document.getElementById('wa-pair-code-section').style.display = 'block';
+        document.getElementById('wa-pair-code-display').textContent = d.code;
+      }
+    } catch { /* retry */ }
+  }, 2000);
+}
+
+function waResetPair() {
+  if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+  const el1 = document.getElementById('wa-pair-input-section');
+  const el2 = document.getElementById('wa-pair-loading');
+  const el3 = document.getElementById('wa-pair-code-section');
+  const el4 = document.getElementById('wa-pair-code-display');
+  if (el1) el1.style.display = 'block';
+  if (el2) el2.style.display = 'none';
+  if (el3) el3.style.display = 'none';
+  if (el4) el4.textContent = '--------';
 }
 </script>
 

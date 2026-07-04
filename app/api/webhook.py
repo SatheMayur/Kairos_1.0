@@ -20,12 +20,17 @@ from app.api.deps import get_db
 from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.models.candidate import Candidate
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import Interview, InterviewRound, InterviewStatus
 from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachLog, OutreachStatus, OutreachType
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.conversation import Conversation
-from app.services.conversation_agent import converse
+from app.services.conversation_agent import (
+    _extract_fields,
+    converse,
+    details_request_message,
+    required_detail_fields,
+)
 from app.services.scheduling import generate_slots, propose_interview_slots
 from app.services.whatsapp_openclaw import is_negative, is_positive, send_whatsapp, _extract_phone
 from app.utils.interview_format import schedule_block
@@ -35,6 +40,127 @@ from app.utils.phone import to_local_10
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 logger = get_logger(__name__)
 settings = get_settings()
+MIN_WHATSAPP_SHORTLIST_SCORE = 40
+MIN_CANDIDATE_AGE = 18
+MAX_CANDIDATE_AGE = 45
+
+
+def parse_experience(val: str | float | None) -> float | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    m = re.search(r"(\d+(?:\.\d+)?)", str(val))
+    if m:
+        return float(m.group(1))
+    return None
+
+def parse_monthly_salary(val: str | float | None) -> float | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).lower()
+    m = re.search(r"(\d+(?:\.\d+)?)", s)
+    if not m:
+        return None
+    num = float(m.group(1))
+    if "lpa" in s or "lakh" in s or "l" in s or num < 100:
+        return (num * 100000.0) / 12.0
+    if "k" in s or "thousand" in s or (100 <= num <= 200):
+        return num * 1000.0
+    return num
+
+def parse_notice_period(val: str | int | None) -> int | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, int):
+        return val
+    s = str(val).lower()
+    if "immediate" in s or "no notice" in s or "join now" in s:
+        return 0
+    m = re.search(r"(\d+)", s)
+    if not m:
+        return None
+    num = int(m.group(1))
+    if "month" in s:
+        return num * 30
+    if "week" in s:
+        return num * 7
+    return num
+
+def update_recruitment_status(entry, body_text: str, intent: str, collected: dict, interview_confirmed: bool = False):
+    """
+    Enforce proper recruitment statuses based on candidate interactions.
+    """
+    t = body_text.lower()
+    
+    # Track metadata
+    entry._change_actor = "CANDIDATE"
+    snippet = body_text[:65] + ("..." if len(body_text) > 65 else "")
+    reason_prefix = f"Candidate message classified as {intent}: {snippet}"
+    
+    # 1. Interview Confirmed
+    if interview_confirmed:
+        entry._change_reason = f"Candidate confirmed slot: {snippet}"
+        entry.status = ShortlistStatus.INTERVIEW_CONFIRMED
+        return
+        
+    # 2. Query Pending (if they ask salary, location, timing, company details)
+    query_words = ("salary", "ctc", "package", "pay", "location", "address", "where", "timing", "time", "hours", "company", "firm", "office")
+    if "?" in body_text or any(w in t for w in query_words) or intent in ("SALARY_QUERY", "SCHEDULE_QUERY", "MORE_INFO"):
+        entry._change_reason = reason_prefix
+        entry.status = ShortlistStatus.QUERY_PENDING
+        return
+        
+    # 3. Details Received (if all required details are present)
+    missing_fields = required_detail_fields(collected)
+    if not missing_fields:
+        entry._change_reason = f"Candidate details complete. {reason_prefix}"
+        entry.status = ShortlistStatus.DETAILS_RECEIVED
+        return
+        
+    # 4. Resume Received (if they sent/are sending resume)
+    resume_words = ("resume", "cv", "pdf", "docx", "profile", "bio", "attachment", "attached", "sending", "shared", "share my cv")
+    if any(w in t for w in resume_words) or intent == "RESUME_RECEIVED":
+        entry._change_reason = reason_prefix
+        entry.status = ShortlistStatus.RESUME_RECEIVED
+        return
+        
+    # 5. Interested / Resume Requested
+    if intent == "INTERESTED" or any(w in t for w in ("yes", "interested", "haan", "sure", "ok", "yep", "join", "apply")):
+        if missing_fields:
+            entry._change_reason = f"Interested but missing info (asking resume/details). {reason_prefix}"
+            entry.status = ShortlistStatus.RESUME_REQUESTED
+        else:
+            entry._change_reason = f"Interested with all details. {reason_prefix}"
+            entry.status = ShortlistStatus.INTERESTED
+        return
+
+
+
+def _rejection_message(candidate_name: str, job_title: str) -> str:
+    name = (candidate_name or "").strip() or "Candidate"
+    return (
+        f"Hello {name},\n\n"
+        "Thank you for your time.\n\n"
+        "Unfortunately, your profile has not been shortlisted as per our current "
+        "requirements, and we will not be able to proceed further at this stage.\n\n"
+        "We wish you all the very best for your future endeavors.\n\n"
+        "Thank you."
+    )
+
+
+def _age_value(collected: dict | None) -> int | None:
+    try:
+        age = (collected or {}).get("age")
+        return int(age) if age not in (None, "") else None
+    except Exception:
+        return None
+
+
+def _age_allowed(age: int | None) -> bool:
+    return age is None or MIN_CANDIDATE_AGE <= age <= MAX_CANDIDATE_AGE
 
 
 # ── WhatsApp health + test endpoints ─────────────────────────────────────────
@@ -121,12 +247,62 @@ async def _front_desk(db, phone_10: str, body_text: str, push_name: str | None,
     from app.services.llm import llm_provider, llm_json
     from app.models.job import Job, JobStatus
 
-    if llm_provider() == "none":
-        await _trace(db, "NO_CANDIDATE", f"phone {phone_10} not matched (front desk needs AI)")
-        return
-
     jobs = (await db.execute(select(Job).where(Job.status == JobStatus.ACTIVE))).scalars().all()
-    roles = ", ".join(j.title for j in jobs) or "various roles"
+    roles = ", ".join(j.title for j in jobs) or "our open roles"
+
+    if llm_provider() == "none":
+        inquiry_words = (
+            "job", "vacancy", "apply", "applied", "interested", "interview",
+            "resume", "cv", "opening", "hiring", "role", "career", "candidate",
+        )
+        text_l = (body_text or "").lower()
+        if not any(w in text_l for w in inquiry_words):
+            await _trace(db, "NO_CANDIDATE", f"phone {phone_10} not matched (not a clear job inquiry)")
+            return
+
+        from app.models.candidate import Candidate, CandidateSource
+        from app.models.shortlist import ShortlistEntry, ShortlistStatus
+        from app.models.conversation import Conversation
+        from app.utils.names import clean_name, is_placeholder_name
+
+        name = (clean_name(push_name) or "WhatsApp Lead")[:120]
+        cand = Candidate(name=name, phone=phone_10, whatsapp=phone_10, source=CandidateSource.MANUAL)
+        db.add(cand)
+        await db.flush()
+
+        target_job = jobs[0] if jobs else None
+        if target_job:
+            db.add(ShortlistEntry(
+                job_id=target_job.id,
+                candidate_id=cand.id,
+                score=0,
+                status=ShortlistStatus.PENDING,
+            ))
+
+        reply = (
+            "Thank you for reaching K. Girdharlal International HR. "
+            f"We have noted your interest for {roles}. "
+            "Please share your full name, current role, total experience, current location, "
+            "age, current CTC, expected CTC, and notice period. Our HR team will review and respond."
+        )
+        if target_job:
+            db.add(Conversation(
+                candidate_id=cand.id,
+                job_id=target_job.id,
+                collected={},
+                status="ACTIVE",
+                last_intent="GENERAL",
+                history=[
+                    {"dir": "in", "text": body_text[:300]},
+                    {"dir": "out", "text": reply[:300]},
+                ],
+            ))
+
+        reply_to = raw_jid if (raw_jid and "@" in raw_jid) else phone_10
+        await send_whatsapp(reply_to, reply, db=db)
+        await _trace(db, "LEAD_CREATED", f"new lead #{cand.id} ({name}) from {phone_10} via fallback")
+        await db.commit()
+        return
 
     prompt = f"""You are the HR front desk for K. Girdharlal International, a diamond manufacturer in Surat.
 Someone NOT in our system messaged the company WhatsApp. Open roles: {roles}.
@@ -135,7 +311,7 @@ Their message: "{body_text}"
 
 Decide if this is a genuine job-seeker / recruitment inquiry — NOT spam, a forward, a vendor,
 or personal chatter. If yes, write a warm, short WhatsApp reply: greet them, and if they mention
-a role we ARE hiring for ({roles}), confirm it enthusiastically and ask for their name, current
+a role we ARE hiring for ({roles}), confirm it enthusiastically and ask for their name, age, current
 role and total experience. If they want a role we don't have, say so kindly and point them to our
 open roles. Match their interest to ONE of our exact open roles when possible.
 
@@ -242,16 +418,21 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             await _front_desk(db, phone_10, body_text, push_name, raw_jid)
             return
 
-        # If we only have a WhatsApp handle for this person and they now state a
-        # real name, capture it. Never overwrites an already-real name.
+        # If the candidate states a better name, capture it. This upgrades
+        # WhatsApp placeholders and short nicknames like "Ashu" -> "Ashish Gupta".
         try:
-            from app.utils.names import is_placeholder_name, extract_name_from_text
-            if is_placeholder_name(candidate.name, candidate.phone or candidate.whatsapp):
-                stated = extract_name_from_text(body_text)
-                if stated:
-                    candidate.name = stated[:120]
-                    await db.commit()
-                    await _trace(db, "NAME_CAPTURED", f"candidate {candidate.id} -> '{stated}'")
+            from app.utils.names import clean_name, is_placeholder_name, extract_name_from_text
+            stated = extract_name_from_text(body_text)
+            current_name = clean_name(candidate.name)
+            current_words = current_name.split()
+            if stated and (
+                is_placeholder_name(candidate.name, candidate.phone or candidate.whatsapp)
+                or len(current_words) <= 1
+                or current_name.lower() in stated.lower()
+            ):
+                candidate.name = stated[:120]
+                await db.commit()
+                await _trace(db, "NAME_CAPTURED", f"candidate {candidate.id} -> '{stated}'")
         except Exception:
             pass
 
@@ -283,12 +464,79 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             entry = any_res.scalars().first()
         if not entry:
             await _trace(db, "NO_ENTRY",
-                         f"candidate {candidate.id} ({candidate.name}) has no shortlist entry")
+                          f"candidate {candidate.id} ({candidate.name}) has no shortlist entry")
+            return
+
+        if entry.status in (ShortlistStatus.OFFER_SENT, "OFFER_SENT", "OFFER_MADE"):
+            await _trace(db, "OFFER_MADE_NO_AUTO",
+                         f"candidate {candidate.id} ({candidate.name}) has status Offer Made; skipping auto reply")
             return
 
         job_res = await db.execute(select(Job).where(Job.id == entry.job_id))
         job = job_res.scalar_one_or_none()
         if not job:
+            return
+
+        phone_wa = candidate.whatsapp or candidate.phone or ""
+        # Reply to the EXACT conversation the candidate messaged from. For WhatsApp
+        # privacy IDs (<id>@lid) the stored digits aren't a routable number, so a
+        # reply built from them never arrives — sending to the original JID does.
+        reply_to = raw_jid if (raw_jid and "@" in raw_jid) else phone_wa
+        name_parts = (candidate.name or "").split()
+        first_name = name_parts[0] if name_parts else "there"
+        company = job.company or "K. Girdharlal International"
+
+        if getattr(job.status, "value", job.status) != "ACTIVE":
+            await _trace(db, "INACTIVE_JOB", f"job {job.id} is {job.status}; no WhatsApp automation")
+            return
+
+        # Load (or start) the running conversation thread for this candidate+job
+        # before any scheduling shortcut, so document-required details and age
+        # restrictions can block premature interview confirmation.
+        conv_res = await db.execute(
+            select(Conversation).where(
+                and_(
+                    Conversation.candidate_id == candidate.id,
+                    Conversation.job_id == entry.job_id,
+                )
+            )
+        )
+        conv = conv_res.scalars().first()
+        if not conv:
+            conv = Conversation(candidate_id=candidate.id, job_id=entry.job_id,
+                                collected={}, history=[], status="ACTIVE")
+            db.add(conv)
+
+        collected_now = dict(conv.collected or {})
+        collected_now.update(_extract_fields(body_text))
+
+        # score 0 means "not scored yet" (fresh sourced/imported candidates all
+        # start at 0) — rejecting them on their first "Hello" closed perfectly
+        # good conversations while the agent was still greeting them. Only an
+        # ACTUAL low score (scored > 0 but below threshold) rejects.
+        if (entry.score and entry.score < MIN_WHATSAPP_SHORTLIST_SCORE
+                and entry.status not in (ShortlistStatus.INTERVIEW_SCHEDULED, ShortlistStatus.HIRED)):
+            entry._change_actor = "SYSTEM"
+            entry._change_reason = f"Automated rejection: score ({entry.score:.1f}) below threshold ({MIN_WHATSAPP_SHORTLIST_SCORE})"
+            entry.status = ShortlistStatus.REJECTED
+            conv.status = "CLOSED"
+            conv.last_intent = "REJECTED"
+            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await _trace(db, "REJECTED", f"candidate {candidate.id} score {entry.score} below {MIN_WHATSAPP_SHORTLIST_SCORE}")
+            await db.commit()
+            return
+
+        age = _age_value(collected_now)
+        if age is not None and not _age_allowed(age):
+            entry._change_actor = "SYSTEM"
+            entry._change_reason = f"Automated rejection: age ({age}) outside allowed range ({MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE})"
+            entry.status = ShortlistStatus.REJECTED
+            conv.collected = collected_now
+            conv.status = "CLOSED"
+            conv.last_intent = "AGE_REJECTED"
+            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await _trace(db, "REJECTED", f"candidate {candidate.id} age {age} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
+            await db.commit()
             return
 
         # Mark outreach log as REPLIED
@@ -317,6 +565,15 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
 
         # ── Slot number check first (fastest path, no AI needed) ────────────
         if re.search(r"\b[123]\b", body_text.strip()) and not is_positive(body_text):
+            missing_for_schedule = required_detail_fields(collected_now)
+            if missing_for_schedule:
+                conv.collected = collected_now
+                conv.status = "ACTIVE"
+                await send_whatsapp(reply_to, details_request_message(), db=db)
+                await _trace(db, "DETAILS_REQUIRED", f"candidate {candidate.id} tried slot before details")
+                await db.commit()
+                return
+
             slot_match = re.search(r"\b([123])\b", body_text)
             slot_choice = int(slot_match.group(1)) - 1 if slot_match else 0
             interview_res = await db.execute(
@@ -341,8 +598,12 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                             clean = raw_slot.replace(" IST", "")
                             interview.scheduled_at = datetime.strptime(clean, "%A, %d %B %Y %I:%M %p")
                         interview.status = InterviewStatus.CONFIRMED
+                        if interview.round == InterviewRound.SCREENING:
+                            interview.round = InterviewRound.FACE_TO_FACE
                         interview.location = get_settings().office_address
-                        entry.status = ShortlistStatus.INTERVIEW_SCHEDULED
+                        entry._change_actor = "CANDIDATE"
+                        entry._change_reason = f"Candidate confirmed proposed slot #{slot_choice + 1} ({raw_slot}) via WhatsApp select text: '{body_text[:40]}'"
+                        entry.status = ShortlistStatus.INTERVIEW_CONFIRMED
                         slot_dt = interview.scheduled_at
                         await send_whatsapp(
                             reply_to,
@@ -352,6 +613,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                             db=db,
                         )
                         logger.info("Interview %d CONFIRMED — candidate %d slot %d", interview.id, candidate.id, slot_choice + 1)
+                        # Auto-add to Google Calendar (face-to-face only; never raises)
+                        from app.services.calendar_invite import send_face_to_face_calendar_invite
+                        await send_face_to_face_calendar_invite(interview, candidate, job)
                 except Exception as exc:
                     logger.error("Slot confirmation error: %s", exc)
                 await db.commit()
@@ -394,9 +658,80 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         auto_response = classification.get("reply", "")
         needs_human = classification.get("needs_human", False)
         new_collected = classification.get("collected", conv.collected or {})
+        
+        # Save last intent in conversation
+        conv.last_intent = intent
+        
+        # Update recruitment status in ShortlistEntry
+        update_recruitment_status(entry, body_text, intent, new_collected)
+        
+        # Update Candidate profile fields from collected facts
+        try:
+            from app.utils.names import clean_name, is_placeholder_name
+            full_name = new_collected.get("full_name")
+            if full_name and not is_placeholder_name(full_name, candidate.phone or candidate.whatsapp):
+                if clean_name(candidate.name).lower() != clean_name(full_name).lower():
+                    candidate.name = full_name[:120]
+            
+            designation = new_collected.get("designation")
+            if designation and designation.strip():
+                candidate.current_role = designation[:120]
+                
+            current_company = new_collected.get("current_company")
+            if current_company and current_company.strip():
+                candidate.current_employer = current_company[:120]
+                
+            location = new_collected.get("location")
+            if location and location.strip():
+                candidate.location = location[:120]
+                
+            exp_val = parse_experience(new_collected.get("total_experience"))
+            if exp_val is not None:
+                candidate.experience_years = exp_val
+                
+            cur_sal = parse_monthly_salary(new_collected.get("current_ctc"))
+            if cur_sal is not None:
+                candidate.current_salary = cur_sal
+                
+            exp_sal = parse_monthly_salary(new_collected.get("expected_ctc"))
+            if exp_sal is not None:
+                candidate.expected_salary = exp_sal
+                
+            np_days = parse_notice_period(new_collected.get("notice_period"))
+            if np_days is not None:
+                candidate.notice_period_days = np_days
+        except Exception as e:
+            logger.error("Error updating candidate profile from collected data: %s", e)
+
         logger.info("Reply for candidate %d: intent=%s action=%s", candidate.id, intent, action)
         await _trace(db, "HANDLED",
                      f"candidate {candidate.id} ({candidate.name}) intent={intent} action={action}")
+
+        age_after = _age_value(new_collected)
+        if age_after is not None and not _age_allowed(age_after):
+            entry.status = ShortlistStatus.REJECTED
+            conv.collected = new_collected
+            conv.status = "CLOSED"
+            conv.last_intent = "AGE_REJECTED"
+            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await _trace(db, "REJECTED", f"candidate {candidate.id} age {age_after} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
+            await db.commit()
+            return
+
+        if str((new_collected or {}).get("location_comfort", "")).strip().lower() in ("no", "not comfortable"):
+            entry.status = ShortlistStatus.REJECTED
+            conv.collected = new_collected
+            conv.status = "CLOSED"
+            conv.last_intent = "LOCATION_REJECTED"
+            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await _trace(db, "REJECTED", f"candidate {candidate.id} not comfortable with location")
+            await db.commit()
+            return
+
+        missing_after = required_detail_fields(new_collected)
+        if action == "schedule" and missing_after:
+            action = "ask_info"
+            auto_response = details_request_message()
 
         # If we still only have a WhatsApp handle for this person, gently ask their
         # name once (during normal chat, not when sending slots / closing) and
@@ -420,7 +755,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             await send_whatsapp(reply_to, auto_response, db=db)
 
         elif action == "schedule":
-            entry.status = ShortlistStatus.INTERESTED
+            entry.status = ShortlistStatus.INTERVIEW_PENDING
             await db.flush()
             existing = await db.execute(
                 select(Interview).where(

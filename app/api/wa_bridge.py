@@ -7,6 +7,8 @@ The bridge (bridge.js) calls these endpoints every few seconds:
 
 This eliminates the need for any public URL on the bridge machine.
 """
+import random
+import time
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func, or_
@@ -26,6 +28,8 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 BRIDGE_SECRET = settings.bridge_api_secret
+
+_last_claim_ts: float = 0.0   # monotonic ts of the last message handed to the bridge
 
 
 def _auth(x_bridge_key: str = Header(default="")):
@@ -48,18 +52,35 @@ async def poll_queue(
     # autoflush mid-query ("raised as a result of Query-invoked autoflush"), and
     # the every-3s heartbeat UPDATE then collides with concurrent polls on sqlite.
     now = datetime.utcnow()
-    stale = now - timedelta(minutes=3)
-    res = await db.execute(
-        select(WAQueue)
-        .where(
-            WAQueue.status == WAQueueStatus.PENDING,
-            or_(WAQueue.last_retry_at.is_(None), WAQueue.last_retry_at < stale),  # unclaimed or stale
-            WAQueue.retry_count < 3,                                              # give up after 3 tries
-        )
-        .order_by(WAQueue.created_at)
-        .limit(20)
+
+    # ── Anti-ban throttle (Kirti): hand the bridge ONE message at a time, with a
+    # human-ish gap between sends. Burst-sending a backlog right after linking is
+    # the classic pattern Meta bans unofficial-API numbers for. Gap jitters
+    # 1.0–1.5× so the cadence never looks machine-regular. Set
+    # WA_SEND_MIN_GAP_SECONDS=0 to disable.
+    global _last_claim_ts
+    gap = settings.wa_send_min_gap_seconds
+    throttled = bool(
+        gap > 0 and _last_claim_ts
+        and (time.monotonic() - _last_claim_ts) < gap * (1 + random.random() * 0.5)
     )
-    rows = res.scalars().all()
+
+    rows = []
+    if not throttled:
+        stale = now - timedelta(minutes=3)
+        res = await db.execute(
+            select(WAQueue)
+            .where(
+                WAQueue.status == WAQueueStatus.PENDING,
+                or_(WAQueue.last_retry_at.is_(None), WAQueue.last_retry_at < stale),  # unclaimed or stale
+                WAQueue.retry_count < 3,                                              # give up after 3 tries
+            )
+            .order_by(WAQueue.created_at)
+            .limit(1 if gap > 0 else 20)
+        )
+        rows = res.scalars().all()
+        if rows and gap > 0:
+            _last_claim_ts = time.monotonic()
 
     conn_row = await db.get(WaConnection, 1)
     if conn_row:
@@ -92,7 +113,7 @@ async def ack_messages(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(_auth),
 ):
-    """Bridge reports send results. payload: {results: [{id, status, error?}]}"""
+    """Bridge reports send results. payload: {results: [{id, status, msg_id?, error?}]}"""
     results = payload.get("results", [])
     for item in results:
         row = await db.get(WAQueue, item["id"])
@@ -100,7 +121,43 @@ async def ack_messages(
             row.status = WAQueueStatus.SENT if item["status"] == "sent" else WAQueueStatus.FAILED
             row.sent_at = datetime.utcnow()
             row.error = item.get("error")
+            # WhatsApp message id — lets delivery/read receipts find this row later
+            if item.get("msg_id"):
+                row.wa_msg_id = str(item["msg_id"])[:160]
     return {"acked": len(results)}
+
+
+@router.post("/receipt")
+async def delivery_receipts(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(_auth),
+):
+    """Bridge reports real WhatsApp delivery/read receipts.
+
+    payload: {receipts: [{msg_id, type: "delivered"|"read"}]}
+    Only ever moves state forward (delivered -> read); never fabricates status.
+    """
+    from sqlalchemy import select as sa_select
+    receipts = payload.get("receipts", [])
+    updated = 0
+    now = datetime.utcnow()
+    for item in receipts:
+        msg_id = str(item.get("msg_id") or "")[:160]
+        kind = item.get("type")
+        if not msg_id or kind not in ("delivered", "read"):
+            continue
+        row = (await db.execute(
+            sa_select(WAQueue).where(WAQueue.wa_msg_id == msg_id)
+        )).scalars().first()
+        if not row:
+            continue
+        if row.delivered_at is None:
+            row.delivered_at = now
+        if kind == "read" and row.read_at is None:
+            row.read_at = now
+        updated += 1
+    return {"updated": updated}
 
 
 @router.post("/inbound")
@@ -307,6 +364,7 @@ def get_recruitment_status_display(status_str: str) -> str:
         "NO_RESPONSE": "No Response",
         "NEEDS_HUMAN": "Needs You",
         "ACTIVE": "In chat",
+        "CLOSED": "Closed",
     }
     val = str(status_str).upper()
     return mapping.get(val, status_str or "New Lead")
@@ -339,6 +397,8 @@ def get_next_action_display(status_str: str) -> str:
         return "Hired"
     elif val == "NEEDS_HUMAN":
         return "Human follow-up required"
+    elif val == "CLOSED":
+        return "None — conversation closed"
     return "Waiting for response"
 
 AI_UNDERSTANDING_MAP = {
@@ -352,12 +412,16 @@ AI_UNDERSTANDING_MAP = {
     "RESUME_RECEIVED": "Candidate sent resume",
     "AGE_REJECTED": "Rejected due to age",
     "LOCATION_REJECTED": "Rejected due to location",
+    "REJECTED": "Candidate not suitable — closed",
 }
 
 def get_ai_understanding(status_str: str, last_intent: str | None) -> str:
     if last_intent in AI_UNDERSTANDING_MAP:
         return AI_UNDERSTANDING_MAP[last_intent]
     val = str(status_str).upper()
+    # A closed conversation is not "in chat"/"waiting" — say so plainly.
+    if val == "CLOSED":
+        return "Conversation closed"
     if val in ("INTERVIEW_CONFIRMED", "INTERVIEW_SCHEDULED"):
         return "Candidate confirmed interview"
     elif val == "INTERESTED":
@@ -408,6 +472,36 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
     for e in sl_res.scalars().all():
         sl_map[(e.candidate_id, e.job_id)] = e.status.value
 
+    # Real per-message WhatsApp delivery state (bridge ACKs + receipts).
+    # Matched by phone; an exact message-text match wins over "latest for number".
+    # Never fabricated: DELIVERED/READ appear only when WhatsApp confirmed them.
+    wq_res = await db.execute(
+        select(WAQueue).order_by(WAQueue.created_at.desc()).limit(600)
+    )
+    wq_by_phone: dict = {}
+    for q in wq_res.scalars().all():
+        digits = "".join(ch for ch in (q.phone or "") if ch.isdigit())[-10:]
+        if digits:
+            wq_by_phone.setdefault(digits, []).append(q)
+
+    def _wa_delivery(phone, message):
+        digits = "".join(ch for ch in (phone or "") if ch.isdigit())[-10:]
+        rows = wq_by_phone.get(digits) or []
+        if not rows:
+            return None  # no queue record -> status unavailable (no fake ticks)
+        row = next((r for r in rows if message and r.message == message), rows[0])
+        if row.read_at:
+            state = "READ"
+        elif row.delivered_at:
+            state = "DELIVERED"
+        elif row.status == WAQueueStatus.SENT:
+            state = "SENT"
+        elif row.status == WAQueueStatus.FAILED:
+            state = "FAILED"
+        else:
+            state = "QUEUED"
+        return {"state": state, "error": row.error}
+
     result = []
     for log in logs:
         c = cands.get(log.candidate_id)
@@ -426,6 +520,7 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
             "status": log.status.value,
             "message": log.message,
             "reply": log.reply_text,
+            "wa_delivery": _wa_delivery(_phone, log.message),
             "pipeline_status": sl_map.get((log.candidate_id, log.job_id), ""),
             "sent_at": log.sent_at.isoformat() if log.sent_at else None,
             "replied_at": log.replied_at.isoformat() if log.replied_at else None,
@@ -469,6 +564,7 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
                 "status": "REPLIED" if last_in else "SENT",
                 "message": last_out or "",
                 "reply": last_in,
+                "wa_delivery": _wa_delivery(_phone, last_out),
                 "pipeline_status": cv.status,
                 "sent_at": cv.updated_at.isoformat() if cv.updated_at else None,
                 "replied_at": cv.updated_at.isoformat() if cv.updated_at else None,
@@ -517,6 +613,22 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
         cv = conv_map.get((row["candidate_id"], row["job_id"]))
         last_intent = cv.last_intent if cv else None
         row["ai_understanding"] = get_ai_understanding(pl_status, last_intent)
+
+        # Full chronological thread for the chat panel. The old message/reply
+        # pair could only show the LAST exchange, always rendered out-then-in —
+        # for inbound-initiated chats that reversed the real order and mislabeled
+        # our own reply as "Their reply". Each out-turn carries its own real
+        # delivery state (bridge ACKs + receipts), never fabricated.
+        if cv and (cv.history or []):
+            c_obj2 = cands.get(row["candidate_id"])
+            _ph = ((c_obj2.whatsapp or c_obj2.phone) if c_obj2 else "") or row.get("candidate_reply_phone") or ""
+            turns = []
+            for h in (cv.history or []):
+                t = {"dir": h.get("dir"), "text": h.get("text") or "", "ts": h.get("ts")}
+                if t["dir"] == "out":
+                    t["delivery"] = _wa_delivery(_ph, t["text"])
+                turns.append(t)
+            row["history"] = turns
 
     return collapsed
 
