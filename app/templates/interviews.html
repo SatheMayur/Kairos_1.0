@@ -21,6 +21,15 @@
   <div class="kpi purple"><div class="kpi-label">Total</div><div class="kpi-value" id="kpi-total">–</div></div>
 </div>
 
+<!-- Face-to-Face Calendar — same policy as Google Calendar: confirmed FTF/HR/Final only -->
+<div class="card" id="ftf-cal-card" style="display:none">
+  <div class="card-header">
+    <span class="card-title">📅 Face-to-Face Calendar</span>
+    <span id="ftf-cal-sub" style="font-size:11px;color:var(--text-muted)"></span>
+  </div>
+  <div id="ftf-cal-body"></div>
+</div>
+
 <div class="card">
   <div class="filter-bar">
     <div class="filter-group">
@@ -38,6 +47,7 @@
       <span class="filter-label">Round</span>
       <select id="iround-filter" onchange="loadInterviews()" class="filter-select">
         <option value="">All rounds</option>
+        <option value="FACE_TO_FACE">Face-to-Face</option>
         <option value="SCREENING">Screening</option>
         <option value="TECHNICAL">Technical</option>
         <option value="HR">HR</option>
@@ -74,6 +84,7 @@
     <div class="form-group">
       <label>Round</label>
       <select id="p-round" style="width:100%">
+        <option value="FACE_TO_FACE">Face-to-Face Interview</option>
         <option value="SCREENING">Screening Call</option>
         <option value="TECHNICAL">Technical Round</option>
         <option value="HR">HR Round</option>
@@ -101,28 +112,28 @@
     <p id="outcome-subtitle" style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px"></p>
     <p class="text-xs text-muted" style="margin-bottom:14px">The system will send the right message to the candidate automatically.</p>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
-      <button class="btn" style="background:rgba(52,211,153,.1);color:#34d399;border:1px solid rgba(52,211,153,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('HIRED')">
+      <button class="btn" style="background:rgba(17,122,90,.08);color:var(--accent);border:1px solid rgba(17,122,90,.2);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('HIRED')">
         <span style="font-size:16px">🎉</span>
         <div style="text-align:left">
           <div style="font-weight:700">Hired</div>
           <div style="font-size:10.5px;opacity:.8;font-weight:400">Sends WhatsApp congratulations + drafts offer email</div>
         </div>
       </button>
-      <button class="btn" style="background:rgba(96,165,250,.1);color:#60a5fa;border:1px solid rgba(96,165,250,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NEXT_ROUND')">
+      <button class="btn" style="background:rgba(37,99,235,.08);color:var(--blue);border:1px solid rgba(37,99,235,.2);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NEXT_ROUND')">
         <span style="font-size:16px">→</span>
         <div style="text-align:left">
           <div style="font-weight:700">Move to Next Round</div>
           <div style="font-size:10.5px;opacity:.8;font-weight:400">Sends new interview slots via WhatsApp automatically</div>
         </div>
       </button>
-      <button class="btn" style="background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('REJECTED')">
+      <button class="btn" style="background:rgba(220,38,38,.08);color:var(--red);border:1px solid rgba(220,38,38,.2);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('REJECTED')">
         <span style="font-size:16px">✗</span>
         <div style="text-align:left">
           <div style="font-weight:700">Rejected</div>
           <div style="font-size:10.5px;opacity:.8;font-weight:400">Drafts a polite rejection email — you review before it sends</div>
         </div>
       </button>
-      <button class="btn" style="background:rgba(251,191,36,.1);color:#fbbf24;border:1px solid rgba(251,191,36,.25);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NO_SHOW')">
+      <button class="btn" style="background:rgba(202,138,4,.08);color:var(--yellow);border:1px solid rgba(202,138,4,.2);padding:12px 16px;font-size:12.5px;justify-content:flex-start;gap:12px" onclick="submitOutcome('NO_SHOW')">
         <span style="font-size:16px">🚫</span>
         <div style="text-align:left">
           <div style="font-weight:700">Candidate Didn't Show</div>
@@ -141,7 +152,45 @@
 {% block scripts %}
 <script>
 const ISTAT_COLORS={PROPOSED:'badge-yellow',CONFIRMED:'badge-green',COMPLETED:'badge-blue',CANCELLED:'badge-red',RESCHEDULED:'badge-grey',NO_SHOW:'badge-red'};
-const ROUND_COLORS={SCREENING:'badge-blue',TECHNICAL:'badge-purple',HR:'badge-yellow',FINAL:'badge-green'};
+const ROUND_COLORS={FACE_TO_FACE:'badge-green',SCREENING:'badge-blue',TECHNICAL:'badge-purple',HR:'badge-yellow',FINAL:'badge-green'};
+// Calendar policy (same as Google Calendar + dashboard): face-to-face stages only
+const CALENDAR_ROUNDS=new Set(['FACE_TO_FACE','HR','FINAL']);
+
+function renderFtfCalendar(all,candMap,jobMap){
+  const now=Date.now();
+  const items=all
+    .filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round)
+      &&toDateUTC(i.scheduled_at).getTime()>=now-3600000)
+    .sort((a,b)=>toDateUTC(a.scheduled_at)-toDateUTC(b.scheduled_at));
+  const card=document.getElementById('ftf-cal-card');
+  const body=document.getElementById('ftf-cal-body');
+  card.style.display='';
+  if(!items.length){
+    document.getElementById('ftf-cal-sub').textContent='';
+    body.innerHTML='<div style="padding:18px 20px;font-size:12px;color:var(--text-muted)">No upcoming face-to-face interviews. Jab koi confirm hoga, yahan aur Google Calendar par automatically dikhega.</div>';
+    return;
+  }
+  const groups={};
+  items.forEach(i=>{
+    const key=toDateUTC(i.scheduled_at).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'numeric',month:'short'});
+    (groups[key]=groups[key]||[]).push(i);
+  });
+  document.getElementById('ftf-cal-sub').textContent=`${items.length} upcoming · auto-synced to Google Calendar`;
+  body.innerHTML='<div style="display:flex;gap:14px;flex-wrap:wrap;padding:14px 18px">'
+    +Object.entries(groups).map(([day,list])=>`
+      <div style="min-width:210px;flex:1;max-width:290px;border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden">
+        <div style="background:var(--accent-bg);padding:7px 12px;font-size:11px;font-weight:700;color:var(--accent)">${day}</div>
+        ${list.map(i=>{
+          const c=candMap[i.candidate_id],j=jobMap[i.job_id];
+          const time=toDateUTC(i.scheduled_at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});
+          return`<div style="padding:9px 12px;border-top:1px solid var(--border-subtle)">
+            <div style="font-size:12.5px;font-weight:600">${c?esc(c.name):'#'+i.candidate_id}</div>
+            <div style="font-size:11px;color:var(--text-secondary)">${j?esc(j.title):''}</div>
+            <div style="font-size:11px;color:var(--accent);font-weight:600;margin-top:2px">🕐 ${time} IST · ${i.duration_minutes||30} min${i.round!=='FACE_TO_FACE'?` · ${i.round}`:''}</div>
+          </div>`;
+        }).join('')}
+      </div>`).join('')+'</div>';
+}
 let _prevKPIs={};
 
 async function initSelects(){
@@ -157,6 +206,8 @@ async function loadInterviews(){
   const[allCands,allJobs]=await Promise.all([api('/api/v1/candidates?limit=500'),api('/api/v1/jobs?limit=100')]);
   const candMap=Object.fromEntries(allCands.map(c=>[c.id,c]));
   const jobMap=Object.fromEntries(allJobs.map(j=>[j.id,j]));
+
+  renderFtfCalendar(all,candMap,jobMap);
 
   // KPIs with animation
   const kpis={proposed:all.filter(i=>i.status==='PROPOSED').length,confirmed:all.filter(i=>i.status==='CONFIRMED').length,completed:all.filter(i=>i.status==='COMPLETED').length,cancelled:all.filter(i=>i.status==='CANCELLED').length,total:all.length};
@@ -200,7 +251,7 @@ async function loadInterviews(){
         <td>
           <select class="badge ${ISTAT_COLORS[i.status]||'badge-grey'}" onchange="updateInterview(${i.id},this.value)"
             style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
-            ${['PROPOSED','CONFIRMED','COMPLETED','CANCELLED','RESCHEDULED','NO_SHOW'].map(s=>`<option value="${s}" ${s===i.status?'selected':''} style="background:#27272a;color:#e4e4e7">${s}</option>`).join('')}
+            ${['PROPOSED','CONFIRMED','COMPLETED','CANCELLED','RESCHEDULED','NO_SHOW'].map(s=>`<option value="${s}" ${s===i.status?'selected':''} style="background:var(--bg-surface);color:var(--text-primary)">${s}</option>`).join('')}
           </select>
         </td>
         <td>${i.location?`<span style="font-size:11px;color:var(--text-secondary)" title="${esc(i.location)}">📍 In person</span>`:'<span style="color:var(--text-dim);font-size:11px">In person</span>'}</td>

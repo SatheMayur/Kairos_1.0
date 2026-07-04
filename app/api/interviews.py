@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.api.deps import get_db
+from app.api.deps import get_db, get_current_user, require_role
+from app.security import SessionUser
 from app.models.interview import Interview, InterviewStatus, InterviewRound
 from app.models.candidate import Candidate
 from app.models.job import Job
@@ -28,7 +29,7 @@ class InterviewDirect(InterviewCreate):
 
 
 @router.post("", response_model=InterviewRead, status_code=status.HTTP_201_CREATED)
-async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = Depends(get_db)):
+async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Admin endpoint — create a pre-confirmed or completed interview directly."""
     from datetime import datetime
     iv = Interview(
@@ -45,11 +46,16 @@ async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = D
         iv.scheduled_at = datetime.fromisoformat(payload.scheduled_at)
     db.add(iv)
     await db.flush()
+    # Auto-add to Google Calendar (face-to-face only; never raises)
+    from app.services.calendar_invite import send_face_to_face_calendar_invite
+    candidate = await _get_candidate(payload.candidate_id, db)
+    job = await _get_job(payload.job_id, db)
+    await send_face_to_face_calendar_invite(iv, candidate, job)
     return iv
 
 
 @router.post("/propose", response_model=InterviewRead, status_code=status.HTTP_201_CREATED)
-async def propose_slots(payload: InterviewCreate, db: AsyncSession = Depends(get_db)):
+async def propose_slots(payload: InterviewCreate, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Generate slot options and send proposal to candidate."""
     candidate = await _get_candidate(payload.candidate_id, db)
     job = await _get_job(payload.job_id, db)
@@ -74,6 +80,11 @@ async def confirm_slot(token: str, slot: int = 0, db: AsyncSession = Depends(get
     interview = await confirm_interview_slot(token=token, selected_slot_index=slot, db=db)
     if not interview:
         raise HTTPException(status_code=404, detail="Invalid or expired confirmation link")
+    # Auto-add to Google Calendar (face-to-face only; never raises)
+    from app.services.calendar_invite import send_face_to_face_calendar_invite
+    candidate = await _get_candidate(interview.candidate_id, db)
+    job = await _get_job(interview.job_id, db)
+    await send_face_to_face_calendar_invite(interview, candidate, job)
     return {
         "message": "Interview confirmed!",
         "scheduled_at": interview.scheduled_at,
@@ -82,7 +93,7 @@ async def confirm_slot(token: str, slot: int = 0, db: AsyncSession = Depends(get
 
 
 @router.post("/reminders", summary="Trigger reminder dispatch (normally run by scheduler)")
-async def trigger_reminders(db: AsyncSession = Depends(get_db)):
+async def trigger_reminders(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     count = await send_interview_reminders(db)
     return {"reminders_sent": count}
 
@@ -95,6 +106,7 @@ async def list_interviews(
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
 ):
     query = (
         select(Interview)
@@ -113,13 +125,14 @@ async def list_interviews(
 
 
 @router.get("/{interview_id}", response_model=InterviewRead)
-async def get_interview(interview_id: int, db: AsyncSession = Depends(get_db)):
+async def get_interview(interview_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     return await _get_or_404(interview_id, db)
 
 
 @router.patch("/{interview_id}", response_model=InterviewRead)
 async def update_interview(
-    interview_id: int, payload: InterviewUpdate, db: AsyncSession = Depends(get_db)
+    interview_id: int, payload: InterviewUpdate, db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     interview = await _get_or_404(interview_id, db)
     for field, value in payload.model_dump(exclude_none=True).items():
@@ -137,6 +150,7 @@ async def log_interview_outcome(
     interview_id: int,
     payload: InterviewOutcome,
     db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     """Log interview result and trigger automatic follow-up actions.
 
@@ -221,7 +235,13 @@ async def log_interview_outcome(
 
         elif payload.outcome == "NEXT_ROUND" and phone:
             # Determine next round
-            round_order = [InterviewRound.SCREENING, InterviewRound.TECHNICAL, InterviewRound.HR, InterviewRound.FINAL]
+            round_order = [
+                InterviewRound.SCREENING,
+                InterviewRound.FACE_TO_FACE,
+                InterviewRound.TECHNICAL,
+                InterviewRound.HR,
+                InterviewRound.FINAL,
+            ]
             try:
                 current_idx = round_order.index(interview.round)
                 next_round = round_order[min(current_idx + 1, len(round_order) - 1)]

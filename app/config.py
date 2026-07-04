@@ -61,6 +61,10 @@ class Settings(BaseSettings):
         "X-03, X-04, X-05, Gujarat Hira Bourse, Pal-Hazira Road, Ichchhapor, Surat, Gujarat, 394510"
     )
     office_maps_url: str = "https://maps.app.goo.gl/JaSqLM62mLHSTCnX7"
+    # ICS ORGANIZER for auto calendar invites. MUST differ from the recipient
+    # (kirti@) — Gmail ignores invites where organizer == recipient, assuming
+    # the organizer's calendar already has the event.
+    calendar_organizer_email: str = "hr@kgirdharlal.com"
 
     # Google Sheets integration (email queue + master sheet)
     google_sa_credentials_json: str = ""   # full JSON string (for Vercel env vars)
@@ -112,6 +116,10 @@ class Settings(BaseSettings):
     outreach_delay_seconds: int = 5       # kept for backwards compat — overridden by min/max below
     outreach_delay_min: float = 3.0       # minimum seconds between WhatsApp messages
     outreach_delay_max: float = 12.0      # maximum seconds (random pick between min and max)
+    # Anti-ban throttle at the bridge queue: /wa/poll hands out ONE message per
+    # gap (jittered 1.0-1.5x), so a queued backlog drains slowly instead of
+    # burst-sending — the pattern Meta bans unofficial-API numbers for. 0 = off.
+    wa_send_min_gap_seconds: int = 45
     max_outreach_per_run: int = 10        # max WhatsApp/email messages per job per triggered run
     # CSV / Apna / batch / URL candidate imports. Turned OFF per Kirti — Apna
     # unlocks cost money and the bulk imports brought in low-value, no-contact
