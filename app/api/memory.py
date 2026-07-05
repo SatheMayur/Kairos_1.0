@@ -117,6 +117,37 @@ async def set_google_credentials(payload: GoogleCreds, db: AsyncSession = Depend
     return {"saved": True, "first_sync": result}
 
 
+class GcalIcsRequest(BaseModel):
+    url: str
+
+
+@router.get("/gcal-ics")
+async def gcal_ics_status(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
+    """Whether the secret-iCal calendar feed is configured (never returns the URL)."""
+    from app.services.app_settings import get_setting
+    return {"configured": bool(await get_setting(db, "gcal_ics_url"))}
+
+
+@router.post("/gcal-ics")
+async def set_gcal_ics(payload: GcalIcsRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN"))):
+    """Store Google Calendar's 'Secret address in iCal format' URL — read-only
+    calendar feed that needs no service account / admin console. The URL embeds
+    a private token, so it is stored server-side and never returned."""
+    url = (payload.url or "").strip()
+    if not (url.startswith("https://") and ("calendar.google.com" in url and "ical" in url.lower())):
+        raise HTTPException(
+            status_code=422,
+            detail="Yeh secret iCal URL nahi lag raha — Google Calendar settings ke "
+                   "'Secret address in iCal format' se copy karo (…calendar.google.com/…/basic.ics).",
+        )
+    from app.services.app_settings import set_setting
+    await set_setting(db, "gcal_ics_url", url)
+    await db.commit()
+    from app.services.google_sync import sync_gcal_ics
+    result = await sync_gcal_ics(db)
+    return {"saved": True, "first_sync": result}
+
+
 @router.post("/external-snapshot")
 async def external_snapshot(payload: ExternalSnapshot, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN"))):
     """Store a live Gmail / Google-Calendar snapshot into the memory tree so the

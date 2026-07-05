@@ -101,9 +101,23 @@ a.mb-metric:hover .mb-chev{color:var(--text-secondary);transform:translateX(2px)
     <span id="gconnect-status" class="text-muted text-xs"></span>
   </div>
   <div class="card-body">
+    <!-- Option A: secret iCal feed — 2-minute setup, no admin console -->
+    <div style="border:1px solid var(--border-subtle);border-radius:10px;padding:12px 14px;margin-bottom:14px;background:var(--bg-overlay)">
+      <div style="font-size:12.5px;font-weight:700;margin-bottom:4px">Option A — Calendar via secret iCal link <span class="badge badge-green" style="font-size:9px">aasan</span> <span id="ics-status" class="text-muted text-xs" style="font-weight:400"></span></div>
+      <p class="text-muted" style="font-size:11.5px;margin-bottom:8px">
+        Google Calendar → ⚙️ Settings → apna calendar → <strong>"Secret address in iCal format"</strong> copy karke yahan paste karo.
+        Calendar private hi rehta hai — read-only link hai. (Gmail ke liye Option B chahiye.)
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input type="text" id="ics-url" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" style="flex:1;min-width:280px;font-family:monospace;font-size:11px">
+        <button class="btn btn-primary btn-sm" onclick="saveIcs(this)">📅 Save &amp; sync</button>
+      </div>
+      <span id="ics-msg" style="font-size:12px;display:block;margin-top:6px"></span>
+    </div>
+
     <p class="text-muted" style="font-size:12px;margin-bottom:10px">
-      Right now this briefing's inbox/calendar refresh while the assistant is working.
-      To keep it updating <strong>every 20 minutes on its own</strong> (even overnight), paste a Google
+      <strong>Option B — poora sync (Gmail + Calendar):</strong>
+      To keep this briefing updating <strong>every 20 minutes on its own</strong> (even overnight), paste a Google
       <strong>service-account key</strong> once. Your Workspace admin creates it with Gmail + Calendar
       read access (domain-wide delegation). Nothing else to set up — the assistant handles the rest.
     </p>
@@ -190,6 +204,9 @@ async function loadBrief(){
           ${(cal.today&&cal.today.length)?cal.today.map(i=>`<div class="mb-row"><span style="color:#16a34a">●</span> <strong>${esc(i.candidate)}</strong> — ${esc(i.role)} <span class="text-muted" style="margin-left:auto">${fmtTime(i.when)}</span></div>`).join(''):empty('Nothing today.')}
           <div class="mb-sec" style="margin-top:14px">Upcoming</div>
           ${(cal.upcoming&&cal.upcoming.length)?cal.upcoming.map(i=>`<div class="mb-row"><span style="color:var(--text-dim)">○</span> <strong>${esc(i.candidate)}</strong> — ${esc(i.role)} <span class="text-muted" style="margin-left:auto">${fmtTime(i.when)}</span></div>`).join(''):empty('None scheduled.')}
+          ${(cal.google_events&&cal.google_events.length)?`
+          <div class="mb-sec" style="margin-top:14px">From Google Calendar${cal.fetched_at?` <span style="text-transform:none;letter-spacing:0;font-weight:400">· synced ${fmtTime(cal.fetched_at)}</span>`:''}</div>
+          ${cal.google_events.map(e=>`<div class="mb-row"><span style="color:var(--blue)">◆</span> <strong>${esc(e.title||e.summary||'')}</strong>${e.location?` <span class="text-muted">· ${esc(e.location)}</span>`:''} <span class="text-muted" style="margin-left:auto">${e.start?fmtTime(e.start):''}</span></div>`).join('')}`:''}
           ${cal.note?`<p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(cal.note)}</p>`:''}
         </div>
       </div>
@@ -242,6 +259,27 @@ async function loadBrief(){
     </div>
   </div>`;
 }
+async function refreshIcsStatus(){
+  try{
+    const s=await api('/api/v1/memory/gcal-ics');
+    document.getElementById('ics-status').textContent = s.configured ? '· Connected ✓' : '';
+  }catch(e){}
+}
+async function saveIcs(btn){
+  const url=document.getElementById('ics-url').value.trim();
+  const msg=document.getElementById('ics-msg');
+  if(!url){ msg.style.color='var(--red)'; msg.textContent='Pehle secret iCal URL paste karo.'; return; }
+  btn.disabled=true; msg.style.color='var(--text-muted)'; msg.textContent='Saving & syncing…';
+  try{
+    const r=await api('/api/v1/memory/gcal-ics',{method:'POST',body:{url}});
+    const fs=r.first_sync||{};
+    if(fs.error){ msg.style.color='var(--red)'; msg.textContent='Saved, par sync fail hua: '+fs.error; }
+    else{ msg.style.color='var(--accent)'; msg.textContent=`Connected ✓ — ${fs.calendar||0} upcoming face-to-face event(s) mile. Har 20 min refresh hoga.`; }
+    document.getElementById('ics-url').value='';
+    refreshIcsStatus(); loadBrief();
+  }catch(e){ msg.style.color='var(--red)'; msg.textContent=e.message; }
+  btn.disabled=false;
+}
 async function refreshGStatus(){
   try{
     const s=await api('/api/v1/memory/google-credentials');
@@ -292,5 +330,6 @@ async function saveAI(btn){
 loadBrief();
 refreshGStatus();
 refreshAIStatus();
+refreshIcsStatus();
 </script>
 {% endblock %}

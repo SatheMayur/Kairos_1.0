@@ -132,3 +132,105 @@ async def sync_google(db: AsyncSession) -> dict:
         pass
     logger.info("google_sync done: %s", out)
     return out
+
+
+# ── Secret iCal feed (no DWD / admin console needed) ──────────────────────────
+# Google Calendar → Settings → "Secret address in iCal format". Read-only URL
+# with a private token; the calendar itself stays private. Stored setting key:
+# gcal_ics_url. Feeds the SAME memory branch sync_google's calendar half uses,
+# so the briefing and every downstream consumer work unchanged.
+
+def _unfold_ics(text: str) -> list[str]:
+    """RFC 5545 line unfolding: a line starting with space/tab continues the previous."""
+    out: list[str] = []
+    for raw in text.splitlines():
+        if raw[:1] in (" ", "\t") and out:
+            out[-1] += raw[1:]
+        else:
+            out.append(raw)
+    return out
+
+
+def _ics_unescape(s: str) -> str:
+    return (s or "").replace("\\n", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+
+
+def _parse_ics_dt(prop: str, value: str) -> datetime | None:
+    """Best-effort DTSTART parse -> naive UTC. Handles UTC (Z), TZID=Asia/Kolkata
+    (the calendar's zone) and all-day VALUE=DATE forms."""
+    from datetime import timedelta as _td
+    value = value.strip()
+    try:
+        if value.endswith("Z"):
+            return datetime.strptime(value, "%Y%m%dT%H%M%SZ")
+        if "T" in value:
+            dt = datetime.strptime(value, "%Y%m%dT%H%M%S")
+            # naive/TZID timestamps: this calendar runs on IST -> shift to UTC
+            if "TZID=Asia/Kolkata" in prop or "TZID" not in prop:
+                return dt - _td(hours=5, minutes=30)
+            return dt
+        return datetime.strptime(value, "%Y%m%d")   # all-day
+    except Exception:
+        return None
+
+
+def _parse_ics_upcoming(text: str, days: int = 14, limit: int = 15) -> list[dict]:
+    now = datetime.utcnow()
+    from datetime import timedelta as _td
+    horizon = now + _td(days=days)
+    events: list[dict] = []
+    cur: dict | None = None
+    for line in _unfold_ics(text):
+        if line.startswith("BEGIN:VEVENT"):
+            cur = {}
+        elif line.startswith("END:VEVENT"):
+            if cur and cur.get("_dt") and now - _td(hours=3) <= cur["_dt"] <= horizon:
+                item = {"title": cur.get("title", ""), "start": cur["_dt"].isoformat() + "Z",
+                        "location": cur.get("location", "")}
+                if is_face_to_face_calendar_event(item):
+                    item["_sort"] = cur["_dt"]
+                    events.append(item)
+            cur = None
+        elif cur is not None:
+            if line.startswith("SUMMARY"):
+                cur["title"] = _ics_unescape(line.split(":", 1)[-1])
+            elif line.startswith("LOCATION"):
+                cur["location"] = _ics_unescape(line.split(":", 1)[-1])
+            elif line.startswith("DTSTART"):
+                prop, _, val = line.partition(":")
+                cur["_dt"] = _parse_ics_dt(prop, val)
+    events.sort(key=lambda e: e["_sort"])
+    for e in events:
+        e.pop("_sort", None)
+    return events[:limit]
+
+
+async def sync_gcal_ics(db: AsyncSession) -> dict:
+    """Pull upcoming face-to-face events from the secret iCal URL. Never raises."""
+    try:
+        url = await get_setting(db, "gcal_ics_url")
+    except Exception:
+        return {"configured": False}
+    if not url:
+        return {"configured": False}
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
+            r = await client.get(url)
+            r.raise_for_status()
+            text = r.text
+    except Exception as exc:
+        logger.warning("gcal_ics fetch failed: %s", exc)
+        return {"configured": True, "error": str(exc)[:150]}
+    if "BEGIN:VCALENDAR" not in text[:200]:
+        return {"configured": True, "error": "not_an_ics_feed"}
+    evs = _parse_ics_upcoming(text)
+    await agent_memory.set_memory(db, "external", "calendar",
+                                  {"fetched_at": datetime.utcnow().isoformat(),
+                                   "items": evs, "source": "ics"})
+    try:
+        await db.commit()
+    except Exception:
+        pass
+    logger.info("gcal_ics sync done: %d events", len(evs))
+    return {"configured": True, "calendar": len(evs)}

@@ -203,10 +203,16 @@ async def run_sync(db: AsyncSession) -> dict:
     # If a Google service account is configured, also refresh Gmail/Calendar so the
     # briefing stays live with no agent in the loop. Inert + safe when not set up.
     try:
-        from app.services.google_sync import sync_google
+        from app.services.google_sync import sync_google, sync_gcal_ics
         g = await sync_google(db)
         if g.get("configured"):
             snapshot["google"] = g
+        # Secret-iCal fallback: keeps the calendar snapshot fresh when the
+        # service account isn't usable (no DWD) but an ICS URL is saved.
+        if not g.get("configured") or g.get("error"):
+            ics = await sync_gcal_ics(db)
+            if ics.get("configured"):
+                snapshot["gcal_ics"] = ics
     except Exception as exc:
         logger.warning("[memory-sync] google sync skipped: %s", exc)
 
