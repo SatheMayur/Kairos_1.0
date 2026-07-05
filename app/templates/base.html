@@ -35,16 +35,17 @@ button,input,select,textarea{font:inherit}
 ::-webkit-scrollbar-thumb:hover{background:var(--text-muted)}
 
 /* ── LAYOUT ── */
+:root{--sb-w:224px}
 .layout{display:flex;min-height:100vh}
-.main{margin-left:224px;flex:1;padding:28px 32px 40px;min-width:0;max-width:1440px}
+.main{margin-left:var(--sb-w);flex:1;padding:28px 32px 40px;min-width:0;max-width:1440px;transition:margin-left .22s ease}
 
 /* ══════════════════════════════════════════════════════════════════════════
    SIDEBAR — tight, functional, no decoration
    ══════════════════════════════════════════════════════════════════════════ */
 .sidebar{
-  width:224px;background:var(--sidebar-bg);border-right:1px solid var(--sidebar-border);
-  padding:0;flex-shrink:0;position:fixed;height:100vh;overflow-y:auto;z-index:200;
-  display:flex;flex-direction:column;
+  width:var(--sb-w);background:var(--sidebar-bg);border-right:1px solid var(--sidebar-border);
+  padding:0;flex-shrink:0;position:fixed;height:100vh;overflow-y:auto;overflow-x:hidden;z-index:200;
+  display:flex;flex-direction:column;transition:width .22s ease;
 }
 .sidebar-brand{padding:18px 16px 14px;border-bottom:1px solid var(--sidebar-border)}
 .brand-row{display:flex;align-items:center;gap:10px}
@@ -101,6 +102,39 @@ button,input,select,textarea{font:inherit}
 }
 .nav-item.active .nav-kbd{color:#7b7d87;background:#252830;border-color:#353840}
 .sidebar-footer{margin-top:auto;padding:10px 10px 14px;border-top:1px solid var(--sidebar-border)}
+
+/* ── SIDEBAR TOGGLE (compact square panel button, ChatGPT/Claude style) ── */
+.sb-toggle{
+  width:28px;height:28px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;
+  background:transparent;border:1px solid transparent;border-radius:6px;color:#9496a1;cursor:pointer;
+  padding:0;margin-left:auto;transition:background .15s,color .15s,border-color .15s;
+}
+.sb-toggle:hover{background:var(--sidebar-hover);color:#e5e6ea;border-color:var(--sidebar-border)}
+.sb-toggle svg{width:17px;height:17px;display:block}
+.sb-toggle-mobile{display:none;position:fixed;top:10px;left:10px;z-index:300;
+  background:var(--bg-surface);border:1px solid var(--border-default);color:var(--text-secondary);
+  box-shadow:var(--shadow-sm)}
+.sb-toggle-mobile:hover{background:var(--bg-overlay);color:var(--text-primary);border-color:var(--border-strong)}
+#sb-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:250}
+
+/* ── COLLAPSED (icon-only) SIDEBAR ── */
+body.sb-collapsed{--sb-w:64px}
+body.sb-collapsed .sidebar-brand{padding:14px 10px 12px}
+body.sb-collapsed .brand-row{flex-direction:column;gap:8px;align-items:center}
+body.sb-collapsed .sidebar-brand-name,body.sb-collapsed .sidebar-brand-sub{display:none}
+body.sb-collapsed .sb-toggle{margin-left:0}
+/* labels are bare text nodes — font-size:0 melts them, icons keep px sizes */
+body.sb-collapsed .nav-label{font-size:0;padding:12px 0 0;letter-spacing:0}
+body.sb-collapsed .nav-item{font-size:0;gap:0;justify-content:center;padding:8px 0;margin:2px 8px}
+body.sb-collapsed .nav-item.active::before{left:-8px}
+body.sb-collapsed .nav-kbd{display:none}
+body.sb-collapsed #nav-err-badge{display:none!important}
+body.sb-collapsed .sidebar-footer{padding:10px 6px 12px}
+body.sb-collapsed .sidebar-footer>div:not(.wa-status-pill){display:none}
+body.sb-collapsed .wa-status-pill{justify-content:center;padding:7px 0}
+body.sb-collapsed #sidebar-wa-label{display:none}
+body.sb-collapsed .sidebar-footer a[href="/logout"]{font-size:0;text-align:center}
+body.sb-collapsed .sidebar-footer a[href="/logout"]::after{content:'⏻';font-size:13px}
 .wa-status-pill{
   display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:11px;font-weight:500;
   background:var(--sidebar-surface);border:1px solid var(--sidebar-border);border-radius:5px;
@@ -109,7 +143,7 @@ button,input,select,textarea{font:inherit}
 .wa-status-pill:hover{background:var(--sidebar-hover);color:#cccdd2}
 
 /* ── PROGRESS BAR ── */
-#page-progress{position:fixed;top:0;left:224px;right:0;height:2px;background:var(--accent);z-index:999;transform:scaleX(0);transform-origin:left;transition:transform .4s ease;pointer-events:none}
+#page-progress{position:fixed;top:0;left:var(--sb-w);right:0;height:2px;background:var(--accent);z-index:999;transform:scaleX(0);transform-origin:left;transition:transform .4s ease,left .22s ease;pointer-events:none}
 
 /* ══════════════════════════════════════════════════════════════════════════
    TOPBAR
@@ -380,14 +414,25 @@ code{background:var(--bg-base);border:1px solid var(--border-subtle);padding:1px
   #cmd-box{width:calc(100vw - 24px)}
 }
 @media(max-width:680px){
+  /* overlay drawer: sidebar slides in over content, never consumes width */
   .layout{display:block}
-  .sidebar{position:relative;width:100%;height:auto;max-height:none;padding:10px;border-right:0;border-bottom:1px solid var(--sidebar-border)}
-  .sidebar-brand{padding:4px 6px 10px;margin-bottom:8px}
-  .nav-label{display:none}
-  .nav-item{display:inline-flex;width:calc(50% - 10px);vertical-align:top;margin:2px 4px}
+  .sidebar{position:fixed;left:0;top:0;width:240px;height:100vh;z-index:260;
+    transform:translateX(-100%);transition:transform .22s ease;border-right:1px solid var(--sidebar-border)}
+  body.sb-mobile-open .sidebar{transform:none;box-shadow:0 0 40px rgba(0,0,0,.35)}
+  body.sb-mobile-open #sb-backdrop{display:block}
+  /* drawer always shows full labels — desktop collapse rules don't apply here */
+  body.sb-collapsed{--sb-w:0px}
+  body.sb-collapsed .sidebar-brand-name,body.sb-collapsed .sidebar-brand-sub{display:block}
+  body.sb-collapsed .brand-row{flex-direction:row;align-items:center}
+  body.sb-collapsed .nav-label{font-size:10px;padding:20px 16px 6px}
+  body.sb-collapsed .nav-item{font-size:12.5px;gap:12px;justify-content:flex-start;padding:6px 12px;margin:1px 6px}
+  body.sb-collapsed #sidebar-wa-label{display:inline}
+  body.sb-collapsed .sidebar-footer>div:not(.wa-status-pill){display:flex}
+  body.sb-collapsed .sidebar-footer a[href="/logout"]{font-size:11px}
+  body.sb-collapsed .sidebar-footer a[href="/logout"]::after{content:''}
+  .sb-toggle-mobile{display:inline-flex}
   .nav-kbd{display:none}
-  .sidebar-footer{margin-top:8px}
-  .main{margin-left:0;padding:16px 12px 28px}
+  .main{margin-left:0;padding:52px 12px 28px}
   #page-progress{left:0}
   .topbar{align-items:flex-start;flex-direction:column}
   .topbar-right{width:100%;justify-content:flex-start;flex-wrap:wrap}
@@ -403,7 +448,15 @@ code{background:var(--bg-base);border:1px solid var(--border-subtle);padding:1px
 </style>
 </head>
 <body>
+<script>
+/* restore the saved sidebar state BEFORE first paint (no flash) */
+(function(){try{if(localStorage.getItem('kairos-sb')==='collapsed')document.body.classList.add('sb-collapsed');}catch(e){}})();
+</script>
 <div id="page-progress"></div>
+<div id="sb-backdrop" onclick="toggleSidebar()"></div>
+<button id="sb-toggle-mobile" class="sb-toggle sb-toggle-mobile" onclick="toggleSidebar()" aria-label="Open sidebar" title="Open sidebar">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/></svg>
+</button>
 <div class="layout">
   <div class="sidebar">
     <div class="sidebar-brand">
@@ -413,6 +466,9 @@ code{background:var(--bg-base);border:1px solid var(--border-subtle);padding:1px
           <div class="sidebar-brand-name">K. Girdharlal HR</div>
           <div class="sidebar-brand-sub">Recruitment operations</div>
         </div>
+        <button id="sb-toggle" class="sb-toggle" onclick="toggleSidebar()" aria-label="Close sidebar" title="Close sidebar (Ctrl + .)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/></svg>
+        </button>
       </div>
     </div>
 
@@ -641,9 +697,37 @@ setInterval(updateErrBadge,60000);
 })();
 
 // ── Keyboard navigation ───────────────────────────────────────────────────
+// ── Collapsible sidebar ───────────────────────────────────────────────────
+function _sbIsMobile(){return window.matchMedia('(max-width:680px)').matches}
+function updateSbToggle(){
+  var mobile=_sbIsMobile();
+  var open=mobile?document.body.classList.contains('sb-mobile-open')
+                 :!document.body.classList.contains('sb-collapsed');
+  var label=open?'Close sidebar':'Open sidebar';
+  var btn=document.getElementById('sb-toggle');
+  if(btn){btn.setAttribute('aria-label',label);btn.title=label+' (Ctrl + .)'}
+  var mbtn=document.getElementById('sb-toggle-mobile');
+  if(mbtn){mbtn.setAttribute('aria-label',label);mbtn.title=label}
+}
+function toggleSidebar(){
+  if(_sbIsMobile()){document.body.classList.toggle('sb-mobile-open');updateSbToggle();return}
+  var collapsed=document.body.classList.toggle('sb-collapsed');
+  try{localStorage.setItem('kairos-sb',collapsed?'collapsed':'expanded')}catch(e){}
+  updateSbToggle();
+}
+// icon-only mode: each nav item explains itself on hover (label only, no kbd)
+document.querySelectorAll('.nav-item').forEach(function(a){
+  var clone=a.cloneNode(true);
+  clone.querySelectorAll('.nav-kbd,[id]').forEach(function(x){x.remove()});
+  var t=(clone.textContent||'').trim();
+  if(t)a.title=t;
+});
+updateSbToggle();
+
 var gBuffer='';
 document.addEventListener('keydown',function(e){
   var tag=document.activeElement?document.activeElement.tagName:'';
+  if((e.metaKey||e.ctrlKey)&&e.key==='.'){e.preventDefault();toggleSidebar();return}
   if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return;
   if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();openCmd();return}
   if(e.key==='g'||gBuffer==='g'){
