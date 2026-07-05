@@ -1,12 +1,58 @@
 {% extends "base.html" %}
 {% block title %}Morning Briefing{% endblock %}
 {% block content %}
-<div class="topbar">
-  <div class="topbar-left">
+<style>
+/* ── Morning Briefing dashboard (reference: SCREEN_1) ── */
+.mb-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:22px}
+.mb-head h1{font-size:26px;font-weight:800;letter-spacing:-.5px;line-height:1.15}
+.mb-head .mb-sub{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--text-muted)}
+.mb-sub svg{width:13px;height:13px;color:var(--text-dim)}
+
+.mb-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.mb-metric{display:flex;align-items:center;gap:14px;background:var(--bg-surface);border:1px solid var(--border-subtle);
+  border-radius:14px;padding:18px;box-shadow:var(--shadow-sm);transition:box-shadow .15s,border-color .15s,transform .15s}
+a.mb-metric:hover{box-shadow:var(--shadow-md);border-color:var(--border-default);transform:translateY(-1px)}
+.mb-ico{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.mb-ico svg{width:21px;height:21px}
+.mb-ico.green{background:rgba(22,163,74,.1);color:#16a34a}
+.mb-ico.purple{background:rgba(124,58,237,.1);color:var(--purple)}
+.mb-ico.amber{background:rgba(202,138,4,.12);color:var(--yellow)}
+.mb-ico.blue{background:rgba(37,99,235,.1);color:var(--blue)}
+.mb-meta{display:flex;flex-direction:column;gap:1px;min-width:0}
+.mb-label{font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--text-muted);font-weight:700;white-space:nowrap}
+.mb-value{font-size:26px;font-weight:800;line-height:1.15;color:var(--text-primary)}
+.mb-value.green{color:#16a34a}.mb-value.purple{color:var(--purple)}.mb-value.amber{color:var(--yellow)}.mb-value.blue{color:var(--blue)}
+.mb-msub{font-size:11px;color:var(--text-dim);white-space:nowrap}
+.mb-chev{margin-left:auto;color:var(--text-dim);flex-shrink:0}
+.mb-chev svg{width:16px;height:16px}
+
+.mb-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;align-items:stretch}
+.mb-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.mb-col .card{margin-bottom:0}
+.mb-col .card.mb-fill{flex:1}
+.mb-card-ico{width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;margin-right:9px;flex-shrink:0}
+.mb-card-ico svg{width:14px;height:14px}
+.mb-sec{font-size:10.5px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-bottom:6px}
+.mb-row{display:flex;align-items:baseline;gap:8px;padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:12.5px}
+.mb-row:last-child{border-bottom:none}
+.mb-empty{font-size:12.5px;color:var(--text-muted);padding:6px 0}
+
+.mb-attn{display:flex;gap:24px;align-items:center}
+.mb-attn-body{flex:1;min-width:0}
+.mb-attn-art{flex-shrink:0;opacity:.9}
+@media(max-width:1200px){.mb-metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:1000px){.mb-cols{grid-template-columns:1fr}.mb-attn-art{display:none}}
+@media(max-width:680px){.mb-metrics{grid-template-columns:1fr}.mb-head{flex-direction:column}.mb-head .btn{align-self:flex-start}}
+</style>
+
+<div class="mb-head">
+  <div>
     <h1 id="brief-greeting">Good morning</h1>
-    <p class="text-muted text-sm" id="brief-sub">What happened while you were away…</p>
+    <div class="mb-sub"><span id="brief-sub">What happened while you were away…</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+    </div>
   </div>
-  <button class="btn btn-secondary btn-sm" onclick="loadBrief()">↻ Refresh</button>
+  <button class="btn btn-secondary" onclick="loadBrief()">↻ Refresh</button>
 </div>
 
 <div id="brief-body">
@@ -72,51 +118,96 @@ async function loadBrief(){
 
   const wa=d.whatsapp||{}, em=d.email||{}, cal=d.calendar||{}, act=d.action_needed||{};
 
+  // inline icon set (stroke = currentColor, same system as the sidebar)
+  const I={
+    chat:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
+    users:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>',
+    mail:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
+    cal:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>',
+    check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+    chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  };
+  const metric=(href,color,ico,label,val,sub)=>`
+    <a class="mb-metric" href="${href}">
+      <span class="mb-ico ${color}">${ico}</span>
+      <span class="mb-meta"><span class="mb-label">${label}</span><span class="mb-value ${color}">${val}</span><span class="mb-msub">${sub}</span></span>
+      <span class="mb-chev">${I.chev}</span>
+    </a>`;
+  const cardHead=(color,ico,title,extra)=>`
+    <div class="card-header"><span class="card-title" style="display:flex;align-items:center">
+      <span class="mb-card-ico ${color}" style="background:${color==='green'?'rgba(22,163,74,.1)':color==='blue'?'rgba(37,99,235,.1)':color==='red'?'rgba(220,38,38,.08)':'rgba(124,58,237,.1)'};color:${color==='green'?'#16a34a':color==='blue'?'var(--blue)':color==='red'?'var(--red)':'var(--purple)'}">${ico}</span>${title}</span>${extra||''}</div>`;
+
   body.innerHTML=`
-  <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:20px">
-    <div class="kpi green"><div class="kpi-label">WhatsApp replies</div><div class="kpi-value">${wa.new_replies||0}</div><div class="kpi-sub">while you were away</div></div>
-    <div class="kpi purple"><div class="kpi-label">Interviews today</div><div class="kpi-value">${(cal.today||[]).length}</div><div class="kpi-sub">confirmed</div></div>
-    <div class="kpi yellow"><div class="kpi-label">Warm leads</div><div class="kpi-value">${(act.interested_to_schedule||[]).length}</div><div class="kpi-sub">said yes — to schedule</div></div>
-    <div class="kpi blue"><div class="kpi-label">Emails sent</div><div class="kpi-value">${em.sent||0}</div><div class="kpi-sub">${em.bounced?em.bounced+' bounced':'by the system'}</div></div>
+  <div class="mb-metrics">
+    ${metric('/ui/whatsapp','green',I.chat,'WhatsApp Replies',wa.new_replies||0,'while you were away')}
+    ${metric('/ui/interviews','purple',I.users,'Interviews Today',(cal.today||[]).length,'confirmed')}
+    ${metric('/ui/shortlist','amber',I.mail,'Warm Leads',(act.interested_to_schedule||[]).length,'said yes — to schedule')}
+    ${metric('/ui/outreach','blue',I.mail,'Emails Sent',em.sent||0,em.bounced?em.bounced+' bounced':'by the system')}
   </div>
 
-  <div class="grid-2">
-    <div class="card"><div class="card-header"><span class="card-title">💬 WhatsApp replies</span></div>
-      <div class="card-body">${(wa.items&&wa.items.length)?wa.items.map(r=>`
-        <div style="padding:8px 0;border-bottom:1px solid var(--border-subtle)">
-          <div style="font-weight:600;font-size:12.5px">${esc(r.candidate)} <span class="text-muted" style="font-weight:400">· ${fmtTime(r.ts)}</span></div>
-          <div style="font-size:12px;color:var(--text-secondary)">${esc(r.text)}</div>
-        </div>`).join(''):'<p class="text-muted" style="font-size:12.5px">No new replies.</p>'}</div></div>
+  <div class="mb-cols">
+    <div class="mb-col">
+      <div class="card">
+        ${cardHead('green',I.chat,'WhatsApp replies')}
+        <div class="card-body">${(wa.items&&wa.items.length)?wa.items.map(r=>`
+          <div class="mb-row" style="display:block">
+            <div style="font-weight:600">${esc(r.candidate)} <span class="text-muted" style="font-weight:400">· ${fmtTime(r.ts)}</span></div>
+            <div style="font-size:12px;color:var(--text-secondary)">${esc(r.text)}</div>
+          </div>`).join(''):'<div class="mb-empty">No new replies.</div>'}</div>
+      </div>
 
-    <div class="card"><div class="card-header"><span class="card-title">📧 Job applicants &amp; responses</span>${em.inbox?`<span class="text-muted text-xs">${em.inbox.unread} unread · snapshot ${fmtTime(em.inbox.fetched_at)}</span>`:''}</div>
-      <div class="card-body">${(em.inbox&&em.inbox.recent&&em.inbox.recent.length)?em.inbox.recent.map(m=>`
-        <div style="padding:7px 0;border-bottom:1px solid var(--border-subtle)">
-          <div style="font-size:12.5px;font-weight:${m.unread?'700':'500'}">${esc(m.subject||'(no subject)')} ${m.unread?'<span class="badge badge-blue" style="font-size:9px">new</span>':''}</div>
-          <div style="font-size:11px;color:var(--text-muted)">${esc(m.from||'')} · ${fmtTime(m.date)}</div>
-        </div>`).join(''):`<p class="text-muted" style="font-size:12px">${esc(em.note||'No inbox snapshot yet.')}</p>`}</div></div>
+      <div class="card mb-fill">
+        ${cardHead('red',I.cal,'Calendar — interviews')}
+        <div class="card-body">
+          <div class="mb-sec">Today</div>
+          ${(cal.today&&cal.today.length)?cal.today.map(i=>`<div class="mb-row"><span style="color:#16a34a">●</span> <strong>${esc(i.candidate)}</strong> — ${esc(i.role)} <span class="text-muted" style="margin-left:auto">${fmtTime(i.when)}</span></div>`).join(''):'<div class="mb-empty">Nothing today.</div>'}
+          <div class="mb-sec" style="margin-top:12px">Upcoming</div>
+          ${(cal.upcoming&&cal.upcoming.length)?cal.upcoming.map(i=>`<div class="mb-row"><span style="color:var(--text-dim)">○</span> <strong>${esc(i.candidate)}</strong> — ${esc(i.role)} <span class="text-muted" style="margin-left:auto">${fmtTime(i.when)}</span></div>`).join(''):'<div class="mb-empty">None scheduled.</div>'}
+          ${cal.note?`<p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(cal.note)}</p>`:''}
+        </div>
+      </div>
+    </div>
+
+    <div class="mb-col">
+      <div class="card mb-fill">
+        ${cardHead('blue',I.mail,'Job applicants &amp; responses',
+          em.inbox?`<span class="text-muted text-xs">${em.inbox.unread} unread · snapshot ${fmtTime(em.inbox.fetched_at)}</span>`:'')}
+        <div class="card-body">${(em.inbox&&em.inbox.recent&&em.inbox.recent.length)?em.inbox.recent.map(m=>`
+          <div class="mb-row" style="display:block">
+            <div style="font-weight:${m.unread?'700':'500'}">${esc(m.subject||'(no subject)')} ${m.unread?'<span class="badge badge-blue" style="font-size:9px">new</span>':''}</div>
+            <div style="font-size:11px;color:var(--text-muted)">${esc(m.from||'')} · ${fmtTime(m.date)}</div>
+          </div>`).join(''):`<div class="mb-empty">${esc(em.note||'No inbox snapshot yet.')}</div>`}</div>
+      </div>
+    </div>
   </div>
 
-  <div class="grid-2">
-    <div class="card"><div class="card-header"><span class="card-title">📅 Calendar — interviews</span></div>
-      <div class="card-body">
-        <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;margin-bottom:4px">Today</div>
-        ${(cal.today&&cal.today.length)?cal.today.map(i=>`<div style="font-size:12.5px;padding:3px 0">🟢 ${esc(i.candidate)} — ${esc(i.role)} <span class="text-muted">${fmtTime(i.when)}</span></div>`).join(''):'<p class="text-muted" style="font-size:12px">Nothing today.</p>'}
-        <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.6px;margin:10px 0 4px">Upcoming</div>
-        ${(cal.upcoming&&cal.upcoming.length)?cal.upcoming.map(i=>`<div style="font-size:12.5px;padding:3px 0">▫ ${esc(i.candidate)} — ${esc(i.role)} <span class="text-muted">${fmtTime(i.when)}</span></div>`).join(''):'<p class="text-muted" style="font-size:12px">None scheduled.</p>'}
-        <p class="text-muted" style="font-size:10.5px;margin-top:8px">${esc(cal.note||'')}</p>
-      </div></div>
-  </div>
-
-  <div class="card"><div class="card-header"><span class="card-title">✅ Needs your attention</span></div>
-    <div class="card-body">
-      ${(act.interested_to_schedule&&act.interested_to_schedule.length)?`
-        <div style="font-size:12.5px;margin-bottom:8px"><strong>${act.interested_to_schedule.length}</strong> interested candidate(s) waiting for an interview slot:</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${act.interested_to_schedule.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-green" style="cursor:pointer">${esc(c.candidate)}</a>`).join('')}</div>`:''}
-      ${act.interviews_to_log_outcome?`<div style="font-size:12.5px">📝 <strong>${act.interviews_to_log_outcome}</strong> completed interview(s) need an outcome logged — <a href="/ui/interviews" style="color:var(--accent)">open Interviews</a>.</div>
-        ${(act.interviews_to_log_outcome_items&&act.interviews_to_log_outcome_items.length)?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${act.interviews_to_log_outcome_items.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-yellow" style="cursor:pointer" title="${esc(c.role||'')}">${esc(c.candidate)}</a>`).join('')}</div>`:''}`:''}
-      ${(!(act.interested_to_schedule||[]).length && !act.interviews_to_log_outcome)?'<p class="text-muted" style="font-size:12.5px">Nothing urgent. 🎉</p>':''}
-      <p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(em.note||'')}</p>
-    </div></div>`;
+  <div class="card">
+    ${cardHead('green',I.check,'Needs your attention')}
+    <div class="card-body mb-attn">
+      <div class="mb-attn-body">
+        ${(act.interested_to_schedule&&act.interested_to_schedule.length)?`
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px">${act.interested_to_schedule.length} interested candidate(s) waiting for an interview slot:</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${act.interested_to_schedule.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-green" style="cursor:pointer">${esc(c.candidate)}</a>`).join('')}</div>`:''}
+        ${act.interviews_to_log_outcome?`<div style="font-size:12.5px">📝 <strong>${act.interviews_to_log_outcome}</strong> completed interview(s) need an outcome logged — <a href="/ui/interviews" style="color:var(--accent)">open Interviews</a>.</div>
+          ${(act.interviews_to_log_outcome_items&&act.interviews_to_log_outcome_items.length)?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${act.interviews_to_log_outcome_items.map(c=>`<a href="/ui/candidate/${c.candidate_id}" class="badge badge-yellow" style="cursor:pointer" title="${esc(c.role||'')}">${esc(c.candidate)}</a>`).join('')}</div>`:''}`:''}
+        ${(!(act.interested_to_schedule||[]).length && !act.interviews_to_log_outcome)?'<div class="mb-empty">No urgent actions right now. 🎉</div>':''}
+        ${em.note?`<p class="text-muted" style="font-size:10.5px;margin-top:10px">${esc(em.note)}</p>`:''}
+      </div>
+      <div class="mb-attn-art" aria-hidden="true">
+        <svg width="120" height="96" viewBox="0 0 120 96" fill="none">
+          <rect x="28" y="8" width="60" height="76" rx="8" fill="#f4f4f6" stroke="#dcdce2" stroke-width="2"/>
+          <rect x="44" y="2" width="28" height="12" rx="4" fill="#dcdce2"/>
+          <path d="M40 30l5 5 9-9" stroke="#16a34a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="58" y="27" width="22" height="4" rx="2" fill="#dcdce2"/>
+          <path d="M40 48l5 5 9-9" stroke="#16a34a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="58" y="45" width="22" height="4" rx="2" fill="#dcdce2"/>
+          <circle cx="94" cy="70" r="16" fill="#dcfce7"/>
+          <path d="M94 62c-3.3 0-6 2.7-6 6v4l-2 3h16l-2-3v-4c0-3.3-2.7-6-6-6Z" stroke="#16a34a" stroke-width="2" stroke-linejoin="round" fill="#fff"/>
+          <path d="M92 75a2 2 0 0 0 4 0" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </div>
+  </div>`;
 }
 async function refreshGStatus(){
   try{
