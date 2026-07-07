@@ -19,6 +19,13 @@ class ResumeDoc(Base):
     candidate_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("candidates.id"), nullable=True, index=True
     )
+    # Explicit job-folder assignment set by HR (Assign / Move). When present it
+    # WINS over the folder derived from the candidate's pipeline; when NULL the
+    # resume falls back to that derived folder (or Unassigned). Nullable +
+    # additive — old rows stay NULL and behave exactly as before.
+    job_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("jobs.id"), nullable=True, index=True
+    )
 
     # Where it came from: UPLOAD / WHATSAPP / EMAIL
     source: Mapped[str] = mapped_column(String(20), default="UPLOAD")

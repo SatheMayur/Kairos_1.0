@@ -154,13 +154,29 @@ async def list_resumes(
     stmt = stmt.limit(limit)
 
     rows = (await db.execute(stmt)).all()
+    # Candidate-derived folder (fallback) …
     job_map = await _resume_job_map(
         db, [doc.candidate_id for doc, _c in rows if doc.candidate_id]
     )
+    # … and titles for any EXPLICIT HR assignments (these win when set).
+    explicit_ids = [doc.job_id for doc, _c in rows if getattr(doc, "job_id", None)]
+    explicit_titles: dict[int, str] = {}
+    if explicit_ids:
+        from app.models.job import Job as _Job
+        for jid, title in (await db.execute(
+            select(_Job.id, _Job.title).where(_Job.id.in_(explicit_ids))
+        )).all():
+            explicit_titles[jid] = title
+
     out = []
     for doc, cand in rows:
-        job = job_map.get(doc.candidate_id or -1, {})
+        # Explicit HR assignment beats the pipeline-derived folder.
+        if getattr(doc, "job_id", None):
+            job = {"job_id": doc.job_id, "job_title": explicit_titles.get(doc.job_id)}
+        else:
+            job = job_map.get(doc.candidate_id or -1, {})
         out.append({
+            "assigned": bool(getattr(doc, "job_id", None)),
             "id": doc.id,
             "candidate_id": doc.candidate_id,
             "candidate_name": cand.name if cand else None,
@@ -178,6 +194,40 @@ async def list_resumes(
             "job_title": job.get("job_title"),
         })
     return out
+
+
+@router.post("/{resume_id}/assign")
+async def assign_resume_job(
+    resume_id: int,
+    job_id: Optional[int] = Form(None),
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """Move a resume into a specific job folder (or clear the assignment).
+
+    Sets ResumeDoc.job_id. Pass no job_id (or empty) to UNASSIGN — the resume
+    then falls back to the folder derived from the candidate's pipeline. This is
+    the only writer of resume→job; it changes nothing else (files, text, etc.).
+    """
+    from app.models.job import Job
+
+    doc = (await db.execute(
+        select(ResumeDoc).where(ResumeDoc.id == resume_id)
+    )).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="That CV record was not found.")
+
+    job_title = None
+    if job_id:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
+        if not job:
+            raise HTTPException(status_code=422, detail="That job folder does not exist.")
+        job_title = job.title
+
+    doc.job_id = job_id or None
+    await db.flush()
+    await db.commit()
+    return {"ok": True, "resume_id": doc.id, "job_id": doc.job_id, "job_title": job_title}
 
 
 @router.get("/{resume_id}")

@@ -73,6 +73,27 @@
   </div>
 </div>
 
+<!-- Assign / Move modal -->
+<div class="modal-overlay" id="rb-assign-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title">Assign / Move to Job Folder</div>
+      <button class="btn btn-ghost btn-sm" onclick="rbCloseAssign()">✕</button>
+    </div>
+    <p class="text-muted text-sm" style="margin-bottom:12px">
+      Choose the job folder this CV belongs to. This overrides the folder derived
+      from the candidate's pipeline. Choose <strong>Unassigned</strong> to clear it.
+    </p>
+    <div class="form-group">
+      <label>Job folder</label>
+      <select id="rb-assign-select" style="width:100%">
+        <option value="">Unassigned / Unmatched CVs</option>
+      </select>
+    </div>
+    <button class="btn btn-primary" id="rb-assign-btn" onclick="rbDoAssign()" style="width:100%;margin-top:8px">Move CV</button>
+  </div>
+</div>
+
 <!-- View modal -->
 <div class="modal-overlay" id="cv-modal">
   <div class="modal-box modal-lg">
@@ -141,6 +162,8 @@ const UNASSIGNED = 'Unassigned / Unmatched CVs';
 let rbAll = [];          // all resume rows from the API
 let rbView = 'folders';  // folders | all | unassigned | recent
 let rbOpenFolderName = null;
+let rbJobs = [];         // real jobs for the Assign dropdown
+let rbAssignId = null;   // resume id currently being assigned
 
 function fmtDate(s){ return tISTdate(s); }
 function srcClass(s){ return ({WHATSAPP:'whatsapp',UPLOAD:'upload',EMAIL:'email'})[s] || 'other'; }
@@ -152,11 +175,49 @@ async function rbLoad(){
   body.innerHTML = '<div class="rb-loading"><div class="spinner" style="margin:0 auto 8px"></div><div class="text-sm text-muted">Loading resumes…</div></div>';
   try{
     rbAll = await api('/api/v1/resumes?limit=500');
+    if(!rbJobs.length){ try{ rbJobs = await api('/api/v1/jobs'); }catch(_){ rbJobs = []; } }
     rbUpdateSummary();
     rbRender();
   }catch(e){
     body.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+// ── Assign / Move a resume to a job folder ─────────────────────────────────
+function rbAssign(resumeId, currentJobId){
+  rbAssignId = resumeId;
+  const sel = document.getElementById('rb-assign-select');
+  // Real jobs only — active first, closed/paused after, each labelled.
+  const opts = ['<option value="">Unassigned / Unmatched CVs</option>'];
+  rbJobs.slice().sort((a,b)=>{
+    const av=(a.status==='ACTIVE')?0:1, bv=(b.status==='ACTIVE')?0:1;
+    return av-bv || String(a.title||'').localeCompare(String(b.title||''));
+  }).forEach(j=>{
+    const tag = j.status && j.status!=='ACTIVE' ? ` (${esc(j.status.toLowerCase())})` : '';
+    opts.push(`<option value="${j.id}">${esc(j.title||('Job #'+j.id))}${tag}</option>`);
+  });
+  sel.innerHTML = opts.join('');
+  sel.value = currentJobId ? String(currentJobId) : '';
+  document.getElementById('rb-assign-modal').style.display='block';
+}
+function rbCloseAssign(){ document.getElementById('rb-assign-modal').style.display='none'; rbAssignId=null; }
+
+async function rbDoAssign(){
+  if(rbAssignId==null) return;
+  const btn = document.getElementById('rb-assign-btn');
+  const jobId = document.getElementById('rb-assign-select').value;
+  btn.disabled = true; btn.textContent = 'Moving…';
+  try{
+    const fd = new FormData();
+    if(jobId) fd.append('job_id', jobId);   // omitted => unassign
+    const res = await fetch('/api/v1/resumes/'+rbAssignId+'/assign', {method:'POST', body:fd});
+    const data = await res.json().catch(()=>({}));
+    if(!res.ok) throw new Error(data.detail||'Could not move this CV.');
+    showToast(jobId ? ('Moved to '+(data.job_title||'the selected folder')+'.') : 'Moved to Unassigned.', 'success');
+    rbCloseAssign();
+    rbLoad();   // refresh folders + counts
+  }catch(e){ showToast(e.message,'error'); }
+  finally{ btn.disabled=false; btn.textContent='Move CV'; }
 }
 
 function rbUpdateSummary(){
@@ -274,6 +335,7 @@ function rbTable(rows){
     const actions = [
       r.has_file ? `<a href="${esc(r.download_url)}" target="_blank" download class="btn btn-secondary btn-sm">Download</a>` : '',
       `<button class="btn btn-ghost btn-sm" onclick="viewCV(${r.id})">View</button>`,
+      `<button class="btn btn-ghost btn-sm" onclick='rbAssign(${r.id}, ${JSON.stringify(r.job_id)})' title="Move this CV to another job folder">Assign</button>`,
     ].join(' ');
     return `<tr>
       <td>${name}${contact?`<div class="text-dim text-xs">${esc(contact)}</div>`:''}</td>

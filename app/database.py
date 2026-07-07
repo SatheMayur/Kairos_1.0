@@ -372,6 +372,7 @@ async def ensure_schema() -> None:
                 ],
                 "resume_docs": [
                     "ALTER TABLE resume_docs ADD COLUMN file_path VARCHAR(512)",
+                    "ALTER TABLE resume_docs ADD COLUMN job_id INTEGER REFERENCES jobs(id)",
                 ],
             }
             try:
