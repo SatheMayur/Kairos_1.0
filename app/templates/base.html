@@ -37,7 +37,14 @@ button,input,select,textarea{font:inherit}
 /* ── LAYOUT ── */
 :root{--sb-w:224px}
 .layout{display:flex;min-height:100vh}
-.main{margin-left:var(--sb-w);flex:1;padding:28px 32px 40px;min-width:0;max-width:1440px;transition:margin-left .22s ease}
+/* The main content fills ALL width left of the fixed sidebar. It used to be
+   capped at max-width:1440px, which left ~256px of dead space on the right of
+   any screen wider than ~1664px (every page felt "half-used" on big monitors).
+   Full-bleed by default; ultra-wide comfort padding is added below. */
+.main{margin-left:var(--sb-w);flex:1;padding:28px 32px 40px;min-width:0;width:auto;transition:margin-left .22s ease}
+/* On very wide monitors, a little more side breathing room so full-bleed
+   content isn't edge-to-edge — still fills the screen, just comfortable. */
+@media(min-width:1800px){ .main{padding-left:48px;padding-right:48px} }
 
 /* ══════════════════════════════════════════════════════════════════════════
    SIDEBAR — tight, functional, no decoration

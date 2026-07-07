@@ -19,12 +19,9 @@
 </div>
 
 <!-- ── CONNECTION BANNERS ────────────────────────────────────────────────── -->
-<div id="wa-banner-connected" class="alert alert-success" style="display:none;align-items:center;gap:12px">
-  <span style="font-size:20px;flex-shrink:0">✅</span>
-  <div style="flex:1">
-    <div style="font-weight:600;font-size:13px;color:var(--accent)">WhatsApp is connected</div>
-    <div class="text-sm" style="margin-top:2px">Messages send automatically. Everything is working.</div>
-  </div>
+<div id="wa-banner-connected" class="alert alert-success" style="display:none;align-items:center;gap:10px;padding-top:8px;padding-bottom:8px">
+  <span style="font-size:15px;flex-shrink:0">✅</span>
+  <div style="flex:1;font-weight:600;font-size:12.5px;color:var(--accent)">WhatsApp is connected — messages send automatically.</div>
   <button class="btn btn-secondary btn-sm" onclick="relinkWhatsApp()" title="Disconnect this number and link a different one">🔄 Switch Number</button>
   <div class="live-badge"><div class="pulse"></div> Live</div>
 </div>
@@ -465,8 +462,11 @@
   overflow:hidden;
   background:var(--bg-surface);
   box-shadow:var(--shadow-sm);
-  height:calc(100vh - 310px);
-  min-height:520px;
+  /* Fill the viewport so the chat is the primary focus, not a half-height
+     strip. The offset only accounts for the compact topbar + KPI row above;
+     the secondary tools row sits below the fold on purpose. */
+  height:calc(100vh - 230px);
+  min-height:600px;
 }
 
 /* ── Left: Conversation list ─────────────────────────────────────────────── */
@@ -591,11 +591,25 @@
     repeating-linear-gradient(-45deg, rgba(120,100,70,.02) 0 2px, transparent 2px 18px);
 }
 .wa-msg {
-  max-width:70%;padding:7px 10px 5px;border-radius:8px;
+  max-width:65%;padding:7px 10px 5px;border-radius:8px;
   font-size:12.5px;line-height:1.5;position:relative;
-  word-break:break-word;
+  word-break:break-word;overflow-wrap:anywhere;
   box-shadow:0 1px 1px rgba(11,20,26,.13);
 }
+/* Preserve the line breaks and paragraph breaks in long JDs (they were
+   collapsing into one dense block). pre-wrap keeps newlines AND wraps. */
+.wa-msg-text {white-space:pre-wrap}
+/* Long-message collapse: clamp to ~12 lines, reveal with Show more. */
+.wa-msg-text.wa-clamped {
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:12;
+  overflow:hidden;
+}
+.wa-msg-more {
+  margin-top:4px;font-size:10.5px;font-weight:700;letter-spacing:.2px;
+  color:#1fa855;cursor:pointer;user-select:none;display:inline-block;
+}
+.wa-msg-in .wa-msg-more {color:#0284c7}
+.wa-msg-more:hover {text-decoration:underline}
 .wa-msg-out {
   align-self:flex-end;
   background:#d9fdd3;color:#111b21;
@@ -726,6 +740,9 @@
   .wa-detail-back {display:inline-flex}
   .wa-msg {max-width:88%}
   .wa-chat-area {padding:14px 4%}
+}
+@media(min-width:901px) and (max-width:1200px){
+  .wa-msg {max-width:75%}   /* tablet: a touch wider since chat has more room */
 }
 </style>
 
@@ -1332,15 +1349,35 @@ function waBuildChat(c) {
     } else if (time) {
       footer = `<div class="wa-msg-time">${esc(time)}</div>`;
     }
+    // Long messages (long JDs especially) are clamped to ~12 lines with a
+    // Show more toggle so the thread stays scannable; the FULL text is always
+    // in the DOM (nothing is cut) — Show more just removes the clamp.
+    const txt = m.text || '';
+    const isLong = txt.length > 600 || (txt.match(/\n/g) || []).length > 12;
+    const clampCls = isLong ? ' wa-clamped' : '';
+    const moreBtn = isLong
+      ? `<span class="wa-msg-more" onclick="waToggleMore(this)">Show more</span>` : '';
     html += `<div class="wa-msg ${cls}">
       <div class="wa-msg-label">${esc(m.label)}</div>
-      <div>${esc(m.text)}</div>
+      <div class="wa-msg-text${clampCls}">${esc(txt)}</div>
+      ${moreBtn}
       ${footer}
     </div>`;
   });
   area.innerHTML = html;
 
   area.scrollTop = area.scrollHeight;
+}
+
+// Expand / collapse a long message bubble (Show more / Show less). Pure UI —
+// the full text is already rendered; this only toggles the line clamp.
+function waToggleMore(el) {
+  const textEl = el.parentElement.querySelector('.wa-msg-text');
+  if (!textEl) return;
+  const clamped = textEl.classList.toggle('wa-clamped');
+  el.textContent = clamped ? 'Show more' : 'Show less';
+  const area = document.getElementById('wa-chat-area');
+  if (!clamped && area) area.scrollTop = el.closest('.wa-msg').offsetTop - 20;
 }
 
 // "Today" / "Yesterday" / "12 Jun 2026" — from the real message timestamp (IST)
