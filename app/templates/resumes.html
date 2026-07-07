@@ -96,7 +96,10 @@ async function loadResumes(){
         <td><span class="badge ${badge}">${label}</span>${r.from_contact?` <span class="text-dim text-xs">${esc(r.from_contact)}</span>`:''}</td>
         <td class="text-muted text-sm">${esc(r.filename||'—')}</td>
         <td class="text-muted text-sm">${fmtDate(r.received_at)}</td>
-        <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="viewCV(${r.id})">View</button></td>
+        <td style="text-align:right">
+          ${r.download_url ? `<a href="${esc(r.download_url)}" target="_blank" download class="btn btn-secondary btn-sm" style="margin-right:6px">Download</a>` : ''}
+          <button class="btn btn-ghost btn-sm" onclick="viewCV(${r.id})">View</button>
+        </td>
       </tr>`;
     }).join('');
   }catch(e){
@@ -112,7 +115,11 @@ async function viewCV(id){
     if(d.candidate&&d.candidate.email) parts.push('Email: '+d.candidate.email);
     if(d.candidate&&d.candidate.phone) parts.push('Phone: '+d.candidate.phone);
     if(d.filename) parts.push('File: '+d.filename);
-    document.getElementById('cv-modal-meta').textContent = parts.join('   •   ');
+    let metaText = parts.join('   •   ');
+    if (d.download_url) {
+      metaText += `   •   <a href="${esc(d.download_url)}" target="_blank" download style="color:var(--accent);font-weight:600;text-decoration:underline">Download Original Document</a>`;
+    }
+    document.getElementById('cv-modal-meta').innerHTML = metaText;
     document.getElementById('cv-modal-text').textContent = d.text || '(no text)';
     document.getElementById('cv-modal').style.display='block';
   }catch(e){ showToast(e.message,'error'); }

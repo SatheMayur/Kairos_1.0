@@ -313,7 +313,20 @@ async def ensure_schema() -> None:
                 "ALTER TABLE wa_queue ADD COLUMN IF NOT EXISTS last_retry_at TIMESTAMP",
                 "ALTER TABLE wa_connection ADD COLUMN IF NOT EXISTS last_poll_at TIMESTAMP",
                 "ALTER TABLE wa_connection ADD COLUMN IF NOT EXISTS pending_command VARCHAR(20)",
+                # Just-in-time validation: trace each queued message back to its job/candidate
+                "ALTER TABLE wa_queue ADD COLUMN IF NOT EXISTS job_id INTEGER REFERENCES jobs(id)",
+                "ALTER TABLE wa_queue ADD COLUMN IF NOT EXISTS candidate_id INTEGER REFERENCES candidates(id)",
+                "ALTER TABLE wa_queue ADD COLUMN IF NOT EXISTS cancel_reason TEXT",
             ]
+            # Add CANCELLED to the wa_queue status enum (PostgreSQL enums are fixed sets)
+            try:
+                async with engine.connect() as conn:
+                    conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                    await conn.exec_driver_sql(
+                        "ALTER TYPE waqueuestatus ADD VALUE IF NOT EXISTS 'CANCELLED'"
+                    )
+            except Exception:
+                pass
             dialect = engine.dialect
             for table in Base.metadata.sorted_tables:
                 for col in table.columns:
@@ -349,9 +362,16 @@ async def ensure_schema() -> None:
                     "ALTER TABLE wa_queue ADD COLUMN wa_msg_id VARCHAR(160)",
                     "ALTER TABLE wa_queue ADD COLUMN delivered_at TIMESTAMP",
                     "ALTER TABLE wa_queue ADD COLUMN read_at TIMESTAMP",
+                    # Just-in-time validation context
+                    "ALTER TABLE wa_queue ADD COLUMN job_id INTEGER REFERENCES jobs(id)",
+                    "ALTER TABLE wa_queue ADD COLUMN candidate_id INTEGER REFERENCES candidates(id)",
+                    "ALTER TABLE wa_queue ADD COLUMN cancel_reason TEXT",
                 ],
                 "interviews": [
                     "ALTER TABLE interviews ADD COLUMN outcome VARCHAR(20)",
+                ],
+                "resume_docs": [
+                    "ALTER TABLE resume_docs ADD COLUMN file_path VARCHAR(512)",
                 ],
             }
             try:

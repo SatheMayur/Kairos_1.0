@@ -411,7 +411,13 @@ async function loadJobs(){
   if (filterVal && filterVal !== 'NON_ACTIVE') {
     url += '&status=' + filterVal;
   }
-  let jobs = await api(url);
+  let jobs;
+  try{ jobs = await api(url); }
+  catch(e){
+    document.getElementById('jobs-table-body').innerHTML=
+      `<div class="empty-state"><p>Couldn't load jobs: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadJobs()" style="margin-top:10px">Retry</button></div>`;
+    return;
+  }
   if (filterVal === 'NON_ACTIVE') {
     jobs = jobs.filter(j => j.status !== 'ACTIVE');
   }

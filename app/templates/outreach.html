@@ -53,15 +53,26 @@ const TYPE_COLORS = {INITIAL_CONTACT:'badge-blue', FOLLOW_UP:'badge-yellow', SLO
 async function loadOutreach() {
   const channel = document.getElementById('channel-filter').value;
   const status = document.getElementById('ostatus-filter').value;
-  let url = '/api/v1/outreach?limit=200';
-  const all = await api(url);
+  let url = '/api/v1/outreach?limit=1000';
+  let all, counts;
+  try{
+    [all, counts] = await Promise.all([
+      api(url),
+      api('/api/v1/analytics/counts').catch(()=>null),   // TRUE totals (never capped)
+    ]);
+  }catch(e){
+    document.getElementById('outreach-table-body').innerHTML=
+      `<div class="empty-state"><p>Couldn't load the outreach log: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadOutreach()" style="margin-top:10px">Retry</button></div>`;
+    return;
+  }
 
-  // KPIs
-  document.getElementById('kpi-sent').textContent = all.filter(o=>o.status==='SENT').length;
-  document.getElementById('kpi-pending').textContent = all.filter(o=>o.status==='PENDING').length;
-  document.getElementById('kpi-failed').textContent = all.filter(o=>o.status==='FAILED').length;
-  document.getElementById('kpi-replied').textContent = all.filter(o=>o.status==='REPLIED').length;
-  document.getElementById('kpi-total').textContent = all.length;
+  // KPIs — real COUNT(*) values, not the length of a capped page
+  const by = counts ? (counts.outreach_by_status||{}) : null;
+  document.getElementById('kpi-sent').textContent = by ? (by.SENT||0) : all.filter(o=>o.status==='SENT').length;
+  document.getElementById('kpi-pending').textContent = by ? (by.PENDING||0) : all.filter(o=>o.status==='PENDING').length;
+  document.getElementById('kpi-failed').textContent = by ? (by.FAILED||0) : all.filter(o=>o.status==='FAILED').length;
+  document.getElementById('kpi-replied').textContent = by ? (by.REPLIED||0) : all.filter(o=>o.status==='REPLIED').length;
+  document.getElementById('kpi-total').textContent = counts ? counts.outreach_total : all.length;
 
   let filtered = all;
   if (channel) filtered = filtered.filter(o => o.channel===channel);
@@ -81,7 +92,7 @@ async function loadOutreach() {
     <thead><tr><th>Channel</th><th>Type</th><th>Subject / Message</th><th>Status</th><th>Sent</th><th>Error</th></tr></thead>
     ${filtered.map(o => `<tr>
       <td>${CH_ICONS[o.channel]||''} <strong>${o.channel}</strong>${o.channel==='UNREACHABLE'?` <span class="badge badge-yellow" style="font-size:9.5px" title="No valid email or phone on record — this message reached no one">⚠ No contact</span>`:''}</td>
-      <td><span class="badge ${TYPE_COLORS[o.outreach_type]||'badge-grey'}" style="font-size:10px">${o.outreach_type.replace(/_/g,' ')}</span></td>
+      <td><span class="badge ${TYPE_COLORS[o.outreach_type]||'badge-grey'}" style="font-size:10px">${(o.outreach_type||'—').replace(/_/g,' ')}</span></td>
       <td>
         <span style="font-size:12px;color:var(--text-primary)">${esc(o.subject||'')}</span><br>
         <span class="text-muted text-sm">${esc((o.message||'').slice(0,80))}${(o.message||'').length>80?'…':''}</span>

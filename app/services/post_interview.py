@@ -186,7 +186,12 @@ HR Team | {job.company or 'K. Girdharlal International'}""",
                     f"slots 2 days ago — please confirm!\n\n"
                     f"{slot_lines_wa}\n\nReply *1*, *2*, or *3* to book. 🙏"
                 )
-                db.add(WAQueue(phone=wa_phone, message=wa_nudge))
+                db.add(WAQueue(
+                    phone=wa_phone,
+                    message=wa_nudge,
+                    job_id=job.id,
+                    candidate_id=candidate.id
+                ))
             except Exception:
                 pass
 

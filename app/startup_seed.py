@@ -160,13 +160,22 @@ _CAD = [
 
 
 async def seed_if_empty(session: AsyncSession) -> None:
-    """Insert real data only if the jobs table is empty."""
+    """Insert DEMO data only when explicitly enabled AND the jobs table is empty.
+
+    These are demo/presentation records (fabricated names, phones, statuses,
+    completed interviews). Gated behind SEED_DEMO_DATA so a fresh/wiped
+    production DB never silently fills with fake candidates that automation
+    could message."""
+    from app.config import get_settings
+    if not get_settings().seed_demo_data:
+        logger.info("Demo seeding disabled (SEED_DEMO_DATA is off). Skipping.")
+        return
     count = await session.scalar(select(func.count()).select_from(Job))
     if count and count > 0:
         logger.info("DB already seeded (%d jobs). Skipping.", count)
         return
 
-    logger.info("DB is empty — seeding real K. Girdharlal data…")
+    logger.info("DB is empty — seeding DEMO data (SEED_DEMO_DATA=true)…")
 
     # Insert jobs
     job_objects = []

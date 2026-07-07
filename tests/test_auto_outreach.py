@@ -36,7 +36,9 @@ async def _setup(db, *, reachable=True, status=ShortlistStatus.SHORTLISTED):
     c = Candidate(
         name="Aarti", source=CandidateSource.NAUKRI, skills=["AutoCAD"],
         phone="9876543210" if reachable else None,
-        email="aarti@example.com" if reachable else None,
+        # A realistic address — example.com is a reserved domain that
+        # send_outreach blocks as synthetic data (tests/test_outreach_safety.py).
+        email="aarti.design@gmail.com" if reachable else None,
     )
     db.add(c); await db.flush()
     e = ShortlistEntry(job_id=job.id, candidate_id=c.id, score=85, status=status)

@@ -130,8 +130,15 @@ def _cand_brief(c: Candidate) -> dict:
     }
 
 
-def find_duplicates(candidates: list[Candidate], near_threshold: float = 0.82) -> dict:
-    """Group candidates into duplicate clusters. See module docstring."""
+def find_duplicates(candidates: list[Candidate], near_threshold: float = 0.82,
+                    stated_phones: dict[int, set[str]] | None = None) -> dict:
+    """Group candidates into duplicate clusters. See module docstring.
+
+    ``stated_phones`` (optional): candidate_id → phone numbers that candidate
+    typed out in their WhatsApp chats (normalized 10-digit). When such a typed
+    number is another record's actual phone, the two are linked as same_contact
+    — e.g. someone messaging from a relative's WhatsApp who states their own
+    number, which already exists as a separate imported candidate."""
     id_to_cand = {c.id: c for c in candidates}
 
     # ── 1. Same contact (email / phone) ──────────────────────────────────────
@@ -204,6 +211,29 @@ def find_duplicates(candidates: list[Candidate], near_threshold: float = 0.82) -
                 key = frozenset((ci.id, cj.id))
                 name_link_reasons[key] = ", ".join(shared)
 
+    # ── 1c. Phone typed in a WhatsApp chat matches another record's phone ────
+    # Strong same-person signal that shared-contact matching misses (the two
+    # records carry DIFFERENT numbers). Warning only — never auto-merged.
+    chat_phone_reasons: dict[frozenset[int], str] = {}
+    for cid, phones in (stated_phones or {}).items():
+        me = id_to_cand.get(cid)
+        if not me:
+            continue
+        own = _norm_phone(me.phone or me.whatsapp)
+        for p in phones:
+            p = _norm_phone(p)
+            if not p or p == own:
+                continue
+            for other in by_phone.get(p, []):
+                if other.id == cid:
+                    continue
+                contact_uf.union(cid, other.id)
+                contact_members.update((cid, other.id))
+                chat_phone_reasons[frozenset((cid, other.id))] = (
+                    "a phone number typed in one record's WhatsApp chat that is "
+                    "the other record's phone number"
+                )
+
     contact_map: dict[int, list] = defaultdict(list)
     for cid in contact_members:
         contact_map[contact_uf.find(cid)].append(id_to_cand[cid])
@@ -225,6 +255,14 @@ def find_duplicates(candidates: list[Candidate], near_threshold: float = 0.82) -
             reasons.append("same email address")
         if len(phones) == 1 and len(phone_list) >= 2:
             reasons.append("same phone number")
+
+        # If this cluster was only linked by the chat-stated-phone rule, say so.
+        if not reasons:
+            member_ids = frozenset(m.id for m in members)
+            for key, why in chat_phone_reasons.items():
+                if key <= member_ids:
+                    reasons.append(why)
+                    break
 
         # If this cluster was only linked by the name-plus-context rule (no shared
         # email and no shared phone), describe it in plain words for the owner.

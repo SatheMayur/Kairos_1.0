@@ -53,26 +53,32 @@ async def test_app_setting_round_trip(db_session):
 async def test_sourcing_includes_apna_when_token_set(sample_job, db_session, monkeypatch):
     await set_setting(db_session, "apna_token", "eyJtoken")
 
-    apna_candidate = RawCandidate(
-        name="Apna Live Candidate",
-        source=CandidateSource.APNA,
-        skills=["HR", "Payroll"],
-        experience_years=2.0,
-        location="Surat",
-        # Sourcing requires BOTH phone AND email — an unlocked, fully-contactable profile.
-        phone="9876543210",
-        email="apna.live@example.com",
-        source_ref="apna:live-123",
-    )
+    # The live Apna path calls ApnaAdapter.search_raw (raw API response), not
+    # .search — mock at that level so nothing leaves the process.
+    raw_response = {
+        "data": {
+            "users": [{
+                "candidateId": "live-123",
+                "fullName": "Apna Live Candidate",
+                # Unlocked, fully-contactable profile: sourcing requires BOTH
+                # phone AND email.
+                "phone": "9876543210",
+                "email": "apna.live@gmail.com",
+                "skills": ["HR", "Payroll"],
+                "totalExperienceInYears": 2.0,
+                "location": {"cityName": "Surat"},
+            }],
+            "count": 1,
+        }
+    }
 
     called = {}
 
-    async def fake_search(self, **kwargs):
+    async def fake_search_raw(self, **kwargs):
         called["yes"] = True
-        return [apna_candidate]
+        return raw_response
 
-    # Mock the network search so nothing leaves the process.
-    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search", fake_search)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", fake_search_raw)
 
     entries = await source_candidates_for_job(sample_job, db_session)
 
@@ -88,9 +94,9 @@ async def test_sourcing_includes_apna_when_token_set(sample_job, db_session, mon
 async def test_sourcing_skips_apna_when_no_token(sample_job, db_session, monkeypatch):
     # No apna_token setting at all → Apna search must NEVER be called.
     async def boom(self, **kwargs):
-        raise AssertionError("ApnaAdapter.search should not be called without a token")
+        raise AssertionError("ApnaAdapter.search_raw should not be called without a token")
 
-    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search", boom)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", boom)
 
     entries = await source_candidates_for_job(sample_job, db_session)
 
@@ -113,7 +119,7 @@ async def test_sourcing_survives_expired_apna_token(sample_job, db_session, monk
         exc.response = FakeResp()
         raise exc
 
-    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search", raise_401)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", raise_401)
 
     # Should not raise — mock-registry candidates still get sourced.
     entries = await source_candidates_for_job(sample_job, db_session)

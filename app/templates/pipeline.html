@@ -69,16 +69,18 @@ let candMap = {};
 let jobsMap = {};
 
 document.addEventListener('DOMContentLoaded', async () => {
-  const jobs = await api('/api/v1/jobs?limit=100');
-  const sel = document.getElementById('pipe-job-filter');
-  jobs.filter(j => j.status === 'ACTIVE').forEach(j => {
-    const opt = document.createElement('option');
-    opt.value = j.id;
-    opt.textContent = j.title + (j.company ? ' — ' + j.company : '');
-    sel.appendChild(opt);
-  });
-  jobs.forEach(j => { jobsMap[j.id] = j; });
-  loadPipeline();
+  try{
+    const jobs = await api('/api/v1/jobs?limit=100');
+    const sel = document.getElementById('pipe-job-filter');
+    jobs.filter(j => j.status === 'ACTIVE').forEach(j => {
+      const opt = document.createElement('option');
+      opt.value = j.id;
+      opt.textContent = j.title + (j.company ? ' — ' + j.company : '');
+      sel.appendChild(opt);
+    });
+    jobs.forEach(j => { jobsMap[j.id] = j; });
+  }catch(e){ showToast('Jobs load failed: '+e.message,'error'); }
+  loadPipeline();   // board still loads (renders its own error state on failure)
 });
 
 async function loadPipeline() {

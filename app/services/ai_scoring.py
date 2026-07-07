@@ -318,7 +318,9 @@ def _build_auto_response(
     job_salary_info: str,
 ) -> dict:
     """Build a ready-to-send WhatsApp auto-response for a given intent."""
-    first = candidate_name.split()[0]
+    # Empty/unknown name (e.g. only an unverified WhatsApp push name) → "there".
+    name_parts = (candidate_name or "").split()
+    first = name_parts[0] if name_parts else "there"
 
     responses = {
         "INTERESTED": {

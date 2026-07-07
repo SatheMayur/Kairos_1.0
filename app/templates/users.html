@@ -177,22 +177,22 @@ async function saveUser(){
   const alertBox = document.getElementById('user-modal-alert');
   try{
     if(id){
-      await api('/api/v1/users/'+id, {method:'PUT', body:JSON.stringify({
+      await api('/api/v1/users/'+id, {method:'PUT', body:{
         display_name: document.getElementById('u-display-name').value.trim(),
         email: document.getElementById('u-email').value.trim()||null,
         role: document.getElementById('u-role').value,
         is_active: document.getElementById('u-active').value==='true',
-      })});
-      toast('User updated');
+      }});
+      showToast('User updated','success');
     }else{
-      await api('/api/v1/users', {method:'POST', body:JSON.stringify({
+      await api('/api/v1/users', {method:'POST', body:{
         username: document.getElementById('u-username').value.trim(),
         display_name: document.getElementById('u-display-name').value.trim(),
         email: document.getElementById('u-email').value.trim()||null,
         password: document.getElementById('u-password').value,
         role: document.getElementById('u-role').value,
-      })});
-      toast('User created');
+      }});
+      showToast('User created','success');
     }
     closeUserModal();
     loadUsers();
@@ -215,11 +215,11 @@ async function resetPassword(){
   const id = document.getElementById('pw-user-id').value;
   const alertBox = document.getElementById('pw-modal-alert');
   try{
-    await api('/api/v1/users/'+id+'/reset-password', {method:'POST', body:JSON.stringify({
+    await api('/api/v1/users/'+id+'/reset-password', {method:'POST', body:{
       new_password: document.getElementById('pw-new').value,
-    })});
+    }});
     document.getElementById('pw-modal').style.display='none';
-    toast('Password updated');
+    showToast('Password updated','success');
   }catch(e){
     alertBox.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }

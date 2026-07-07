@@ -68,6 +68,16 @@ def _extract_fields(text: str) -> dict:
     if m:
         out["location"] = m.group(1).strip(" .,-").title()
 
+    # A contact number the person typed out ("7600563481", "+91 76005 63481").
+    # Kept as a structured fact (and a dedup signal — they may be messaging from
+    # someone else's WhatsApp), never invented: only a full Indian mobile counts.
+    from app.utils.phone import normalize_indian_mobile
+    m = re.search(r"(?:\+?91[\s\-]?)?[6-9]\d(?:[\s\-]?\d){8}", text)
+    if m:
+        stated = normalize_indian_mobile(m.group(0))
+        if stated:
+            out["stated_phone"] = stated
+
     return out
 
 
@@ -123,7 +133,8 @@ _OBJECTION_MARKERS = (
 
 
 def _recruiter_fallback(candidate, job, collected: dict, intent: str,
-                        salary_info: str, new_text: str) -> tuple[str, str, dict, bool]:
+                        salary_info: str, new_text: str,
+                        first: str | None = None) -> tuple[str, str, dict, bool]:
     """Rule-based recruiter behaviour (no API key): screen BEFORE scheduling.
 
     Returns (reply, action, collected, needs_human). action ∈ ask_info | schedule
@@ -131,8 +142,9 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
     looks like an objection/confusion is handed to a human instead of forced
     down the scheduling path — and the bot never repeats the same line.
     """
-    name = (candidate.name or "").strip()
-    first = name.split()[0] if name else "there"
+    if first is None:
+        name = (candidate.name or "").strip()
+        first = name.split()[0] if name else "there"
     title = job.title
     text = (new_text or "").lower()
 
@@ -246,6 +258,7 @@ async def converse(
     collected: dict,
     new_text: str,
     salary_info: str,
+    name_trusted: bool = True,
 ) -> dict:
     """Decide intent + craft a context-aware reply, updating collected facts.
 
@@ -258,14 +271,24 @@ async def converse(
     # Always run cheap extraction so facts accumulate even on the fallback path.
     collected.update(_extract_fields(new_text))
 
-    name = (candidate.name or "").strip()
+    # A name is only used in replies when it's trusted — i.e. it came from the
+    # candidate themselves (stated in chat / resume / portal), NOT from a
+    # WhatsApp push name, which is often a relative's or a nickname ("Tapshi").
+    # collected.full_name (stated by the candidate) beats everything.
+    stated_full_name = str(collected.get("full_name") or "").strip()
+    if stated_full_name:
+        name = stated_full_name
+    elif name_trusted:
+        name = (candidate.name or "").strip()
+    else:
+        name = ""
     first = name.split()[0] if name else "there"
 
     async def _fallback() -> dict:
         from app.services.ai_scoring import ai_classify_reply
         c = await ai_classify_reply(
             reply_text=new_text,
-            candidate_name=candidate.name,
+            candidate_name=name,
             job_title=job.title,
             job_company=job.company or "K. Girdharlal International",
             job_location=job.location or "Surat, Gujarat",
@@ -273,7 +296,7 @@ async def converse(
         )
         intent = c.get("intent", "GENERAL")
         reply, action, coll, needs_human = _recruiter_fallback(
-            candidate, job, collected, intent, salary_info, new_text
+            candidate, job, collected, intent, salary_info, new_text, first=first
         )
         return {"intent": intent, "reply": reply, "action": action,
                 "collected": coll, "needs_human": needs_human}
@@ -299,8 +322,15 @@ async def converse(
     is_sourced = source_val.upper() in ("NAUKRI", "LINKEDIN", "INDEED", "APNA", "WORKINDIA", "FOUNDIT")
     source_context = f"The candidate has NOT applied yet. This is a first-contact outbound approach because we found their profile on {source_label}." if is_sourced else "The candidate applied for the role."
 
+    who = f"a candidate, {name}," if name else "a candidate whose name we do NOT know yet,"
+    name_rule = (
+        f"Use their first name ({first})."
+        if name else
+        "You do NOT know their name yet — do not address them by ANY name (their WhatsApp "
+        "display name may belong to someone else, so never use it); politely ask for their full name."
+    )
     prompt = f"""You are the WhatsApp recruiting assistant for {job.company or 'K. Girdharlal International'}, \
-a diamond manufacturer in Surat. You are chatting with a candidate, {candidate.name}, about the \
+a diamond manufacturer in Surat. You are chatting with {who} about the \
 *{job.title}* role (location: {job.location or 'Surat'}; salary: {salary_info}).
 
 Interviews are held FACE-TO-FACE at our office. Office details (share these freely whenever a \
@@ -315,7 +345,7 @@ Candidate source context: {source_context}
 You behave like a real HR recruiter — warm, professional, and you SCREEN before scheduling.
 
 Your flow, in order:
-1. Be warm, brief (WhatsApp style, under 110 words), human. Use their first name ({first}).
+1. Be warm, brief (WhatsApp style, under 110 words), human. {name_rule}
 2. Answer any question they ask using the role and office facts above. If they ask for the
    address / location / directions, give the full office address AND the Google Maps link above.
 3. Before scheduling an interview, make sure you have these screening details:

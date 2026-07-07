@@ -9,9 +9,12 @@ from app.services.outreach import send_outreach
 
 @pytest_asyncio.fixture
 async def candidate(db_session):
+    # A realistic, contactable candidate. NOT an example.com address — those are
+    # reserved domains that send_outreach now blocks as synthetic/mock data
+    # (see tests/test_outreach_safety.py), which is its own test.
     c = Candidate(
         name="Priya Sharma",
-        email="priya@example.com",
+        email="priya.sharma.dev@gmail.com",
         phone="+919876543210",
         whatsapp="+919876543210",
         skills=["Python", "FastAPI"],

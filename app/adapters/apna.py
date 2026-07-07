@@ -464,8 +464,11 @@ def _live_to_raw(c: dict) -> _Opt[RawCandidate]:
     cid = _live_id(c)
     return RawCandidate(
         name=name, source=CandidateSource.APNA,
-        # Phone is locked in search results until "unlocked" with Apna credits.
+        # Phone/email are locked in search results until "unlocked" with Apna
+        # credits; the sourcing layer injects unlocked values into the dict
+        # before calling this, so BOTH must be read here or they're lost.
         phone=_s(c.get("phone") or c.get("phoneNumber") or c.get("mobile")),
+        email=_s(c.get("email") or c.get("emailId")),
         skills=_live_skills(c), experience_years=_exp_years(c),
         # Apna only gives current salary; use it as the expected-salary proxy too
         # so salary-fit scoring (which reads expected_salary) actually applies.

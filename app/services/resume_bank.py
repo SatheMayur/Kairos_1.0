@@ -212,6 +212,23 @@ async def ingest_resume(
 
         parsed = parse_resume(text)
 
+        # Generate a unique filename and save the binary file to disk
+        import os
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        unique_filename = f"{thash}.{ext}" if ext else thash
+        
+        static_dir = os.path.join("app", "static", "resumes")
+        os.makedirs(static_dir, exist_ok=True)
+        file_disk_path = os.path.join(static_dir, unique_filename)
+        
+        try:
+            with open(file_disk_path, "wb") as f:
+                f.write(file_bytes)
+            relative_url = f"/static/resumes/{unique_filename}"
+        except Exception as exc:
+            logger.error("Failed to write resume file to disk: %s", exc)
+            relative_url = None
+
         # The contact it arrived from may itself be a phone or email we can match.
         contact_phone = normalize_indian_mobile(from_contact) if from_contact else None
         contact_email = None
@@ -235,9 +252,13 @@ async def ingest_resume(
                 experience_years=parsed.get("experience_years"),
                 raw_profile=text[:20000],
                 source=src,
+                resume_url=relative_url,
             )
             db.add(candidate)
             await db.flush()  # assign id
+        else:
+            if relative_url:
+                candidate.resume_url = relative_url
 
         doc = ResumeDoc(
             candidate_id=candidate.id,
@@ -249,6 +270,7 @@ async def ingest_resume(
             text_hash=thash,
             size_bytes=len(file_bytes) if file_bytes else 0,
             received_at=datetime.utcnow(),
+            file_path=relative_url,
         )
         db.add(doc)
         await db.flush()

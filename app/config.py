@@ -111,7 +111,29 @@ class Settings(BaseSettings):
     bridge_api_secret: str = ""             # x-bridge-key header for Baileys bridge
 
     # Feature flags
-    use_mock_adapters: bool = True
+    # Mock adapters generate FAKE candidates with random real-format phone
+    # numbers labeled as NAUKRI/LINKEDIN — with auto-outreach on, that can
+    # message real strangers. Must be opt-in, never the default.
+    use_mock_adapters: bool = False
+    # Demo seed data (fabricated candidates/interviews) — opt-in only; an empty
+    # production DB must stay empty instead of silently filling with fakes.
+    seed_demo_data: bool = False
+
+    # ── Official WhatsApp Business (Cloud) API ────────────────────────────────
+    # Ban-proof replacement for the linked-device bridge. Works directly with
+    # Meta's Cloud API or any BSP that exposes a Cloud-API-compatible endpoint
+    # (AiSensy/Interakt/WATI/Gupshup all sit on top of it). When these are set,
+    # send_whatsapp() prefers this path; the bridge stays as fallback.
+    wa_cloud_access_token: str = ""        # permanent token from Meta / BSP
+    wa_cloud_phone_number_id: str = ""     # the API phone number id (not the number)
+    wa_cloud_api_base: str = "https://graph.facebook.com"   # BSPs may override
+    wa_cloud_api_version: str = "v21.0"
+    # Business-initiated messages OUTSIDE the 24h reply window must use an
+    # APPROVED template. Set the template name once it's approved by Meta.
+    wa_cloud_outreach_template: str = ""
+    wa_cloud_template_lang: str = "en"
+    # webhook verify token — same value Meta app ke Webhook config mein daalna
+    wa_cloud_verify_token: str = "kairos-meta-verify-2026"
     auto_outreach_enabled: bool = True
     outreach_delay_seconds: int = 5       # kept for backwards compat — overridden by min/max below
     outreach_delay_min: float = 3.0       # minimum seconds between WhatsApp messages

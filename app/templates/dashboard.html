@@ -110,13 +110,13 @@
   </div>
 </div>
 
-<!-- HR Executive Pipeline (Job 3) -->
+<!-- Flagship pipeline: newest ACTIVE job (was hardcoded to Job #3) -->
 <div class="card">
   <div class="card-header">
-    <span class="card-title">HR Executive Pipeline <span class="badge badge-blue" style="margin-left:6px">Job #3</span></span>
+    <span class="card-title" id="flagship-title">Pipeline</span>
     <div class="flex gap-2">
-      <a href="/ui/shortlist?job=3" class="btn btn-secondary btn-sm">Full List</a>
-      <button class="btn btn-primary btn-sm" onclick="runOutreach(3)">▶ Send Outreach</button>
+      <a href="/ui/shortlist" id="flagship-link" class="btn btn-secondary btn-sm">Full List</a>
+      <button class="btn btn-primary btn-sm" id="flagship-outreach" style="display:none">▶ Send Outreach</button>
     </div>
   </div>
   <div id="hr-pipeline-body">
@@ -236,12 +236,13 @@ function renderFunnel(shortlistAll, totalCandidates, interviews){
 
 async function loadDashboard(){
   try{
-    const[cronStatus,jobs,shortlistAll,interviews,candidates]=await Promise.all([
+    const[cronStatus,jobs,shortlistAll,interviews,candidates,counts]=await Promise.all([
       api('/api/v1/cron/status').catch(()=>null),
-      api('/api/v1/jobs?limit=10'),
-      api('/api/v1/shortlist?limit=500'),
-      api('/api/v1/interviews?limit=200'),
+      api('/api/v1/jobs?limit=100'),
+      api('/api/v1/shortlist?limit=2000'),
+      api('/api/v1/interviews?limit=1000'),
       api('/api/v1/candidates?limit=1000'),
+      api('/api/v1/analytics/counts').catch(()=>null),   // TRUE DB counts (never capped)
     ]);
 
     // Banner
@@ -252,9 +253,10 @@ async function loadDashboard(){
 
     // KPIs
     const nowMs=Date.now();
-    const activeJobs=jobs.filter(j=>j.status==='ACTIVE').length;
-    const shortlisted=shortlistAll.filter(s=>s.status==='SHORTLISTED').length;
-    const contacted=shortlistAll.filter(s=>s.status==='CONTACTED').length;
+    // Prefer real COUNT(*) numbers; the list-based values are a fallback only.
+    const activeJobs=counts?counts.jobs_active:jobs.filter(j=>j.status==='ACTIVE').length;
+    const shortlisted=counts?(counts.shortlist_by_status.SHORTLISTED||0):shortlistAll.filter(s=>s.status==='SHORTLISTED').length;
+    const contacted=counts?(counts.shortlist_by_status.CONTACTED||0):shortlistAll.filter(s=>s.status==='CONTACTED').length;
 
     // Interviews: count ONLY genuinely-booked, still-upcoming interviews. A
     // PROPOSED slot the candidate hasn't accepted is NOT a scheduled interview;
@@ -265,13 +267,13 @@ async function loadDashboard(){
     const ivToWrapUp=interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()<nowMs).length;
 
     setKPI('kpi-jobs',activeJobs);
-    setKPI('kpi-candidates',candidates.length);
+    setKPI('kpi-candidates',counts?counts.candidates:candidates.length);
     setKPI('kpi-shortlisted',shortlisted);
     setKPI('kpi-contacted',contacted);
     setKPI('kpi-interviews',ivUpcomingConfirmed);
 
     // Honest sub-labels so the numbers reconcile with the Jobs / Interviews pages.
-    const totalJobs=jobs.length, pausedJobs=jobs.filter(j=>j.status==='PAUSED').length;
+    const totalJobs=counts?counts.jobs:jobs.length, pausedJobs=jobs.filter(j=>j.status==='PAUSED').length;
     const jsub=document.getElementById('kpi-jobs-sub');
     if(jsub) jsub.textContent=`${activeJobs} active of ${totalJobs} total`+(pausedJobs?` · ${pausedJobs} paused`:'');
     const isub=document.getElementById('kpi-interviews-sub');
@@ -294,8 +296,8 @@ async function loadDashboard(){
       const diff=(now-toDateUTC(s.created_at))/86400000;
       return diff>=3;
     });
-    if(contacted3.length) alerts.push({level:'yellow',icon:'⏳',text:`${contacted3.length} candidate${contacted3.length>1?'s':''} contacted 3+ days ago — follow-up due`,action:{label:'Run Follow-up',fn:()=>runCron('followup')}});
-    if(shortlisted>0) alerts.push({level:'blue',icon:'📬',text:`${shortlisted} candidate${shortlisted>1?'s':''} shortlisted, waiting for outreach`,action:{label:'Send Now',fn:()=>runCron('outreach')}});
+    if(contacted3.length) alerts.push({level:'yellow',icon:'⏳',text:`${contacted3.length} candidate${contacted3.length>1?'s':''} contacted 3+ days ago — follow-up due`,action:{label:'Run Follow-up',cron:'followup'}});
+    if(shortlisted>0) alerts.push({level:'blue',icon:'📬',text:`${shortlisted} candidate${shortlisted>1?'s':''} shortlisted, waiting for outreach`,action:{label:'Send Now',cron:'outreach'}});
     const todayStr=new Date().toDateString();
     const todayIvw=interviews.filter(i=>{
       const d=i.scheduled_at?toDateUTC(i.scheduled_at):null;
@@ -315,7 +317,7 @@ async function loadDashboard(){
       :alerts.map(a=>`<div style="display:flex;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--border-subtle)">
           <span style="width:8px;height:8px;border-radius:50%;background:var(--accent);flex-shrink:0"></span>
           <span style="flex:1;font-size:12.5px;color:var(--text-secondary)">${esc(a.text)}</span>
-          ${a.action?`<button class="btn btn-secondary btn-sm" onclick="${a.action.fn.toString().replace(/"/g,"'")+';event.stopPropagation()'}">${a.action.label}</button>`:''}
+          ${a.action?`<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();runCron('${a.action.cron}')">${a.action.label}</button>`:''}
         </div>`).join('');
 
     // ── Upcoming interviews (now → next 48h, sorted) ────────
@@ -357,10 +359,23 @@ async function loadDashboard(){
           </div>`;
         }).join('');
 
-    // ── HR Executive pipeline ────────────────────────────────
-    const hrEntries=shortlistAll.filter(s=>s.job_id===3);
+    // ── Flagship pipeline: newest ACTIVE job, not a hardcoded job id ─────────
+    const flagship=jobs.filter(j=>j.status==='ACTIVE')
+      .sort((a,b)=>new Date(b.created_at||0)-new Date(a.created_at||0))[0]||null;
+    const fTitle=document.getElementById('flagship-title');
+    const fLink=document.getElementById('flagship-link');
+    const fBtn=document.getElementById('flagship-outreach');
+    if(flagship){
+      fTitle.innerHTML=`${esc(flagship.title)} Pipeline <span class="badge badge-blue" style="margin-left:6px">Job #${flagship.id}</span>`;
+      fLink.href='/ui/shortlist?job='+flagship.id;
+      fBtn.style.display='';
+      fBtn.setAttribute('onclick',`runOutreach(${flagship.id})`);
+    }else{
+      fTitle.textContent='Pipeline';
+    }
+    const hrEntries=flagship?shortlistAll.filter(s=>s.job_id===flagship.id):[];
     if(!hrEntries.length){
-      document.getElementById('hr-pipeline-body').innerHTML=`<div class="empty-state"><p>No HR Executive candidates yet.</p><a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-top:12px">Go to Shortlist →</a></div>`;
+      document.getElementById('hr-pipeline-body').innerHTML=`<div class="empty-state"><p>${flagship?'No candidates in this pipeline yet.':'No active jobs yet.'}</p><a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-top:12px">Go to Shortlist →</a></div>`;
     }else{
       const hrCandMap={};
       await Promise.all([...new Set(hrEntries.map(e=>e.candidate_id))].map(async id=>{
@@ -393,8 +408,8 @@ async function loadDashboard(){
             </td>
             <td class="tr-action">
               <div class="flex gap-2">
-                ${c&&c.email?`<button class="btn btn-secondary btn-sm" onclick="sendOutreach(3,${e.candidate_id})" title="Email">✉</button>`:''}
-                ${c&&(c.phone||c.whatsapp)?`<button class="btn btn-secondary btn-sm" onclick="sendWhatsApp(3,${e.candidate_id})" title="WhatsApp">💬</button>`:''}
+                ${c&&c.email?`<button class="btn btn-secondary btn-sm" onclick="sendOutreach(${flagship.id},${e.candidate_id})" title="Email">✉</button>`:''}
+                ${c&&(c.phone||c.whatsapp)?`<button class="btn btn-secondary btn-sm" onclick="sendWhatsApp(${flagship.id},${e.candidate_id})" title="WhatsApp">💬</button>`:''}
               </div>
             </td>
           </tr>`;

@@ -289,19 +289,17 @@ async function loadSystemHealth() {
   const emailStatus = document.getElementById('email-status');
   const emailMethod = document.getElementById('email-method');
 
+  // Read-only config check — the old version POSTed a REAL __healthcheck__
+  // email into the queue on every page load, polluting the outbox.
   try {
-    const testResp = await fetch('/api/v1/outreach/queue-direct', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({to:'__healthcheck__@test.invalid',subject:'__healthcheck__',body:'test'})
-    });
-    // If 503 = email not configured; 422 = validation (means endpoint works but email rejected); 200 = works
-    if (testResp.status === 200 || testResp.status === 422) {
+    const counts = await api('/api/v1/analytics/counts');
+    window.__trueCounts = counts;
+    if (counts.email_configured) {
       emailStatus.textContent = '✅ Ready';
       emailStatus.style.color = 'var(--accent)';
       emailMethod.textContent = 'Email queue or SMTP configured';
       emailKpi.style.borderColor = 'rgba(52,211,153,.3)';
-    } else if (testResp.status === 503) {
+    } else {
       emailStatus.textContent = '❌ Not configured';
       emailStatus.style.color = 'var(--red)';
       emailMethod.textContent = 'Need SMTP_PASSWORD or APPS_SCRIPT_WEB_APP_URL';
@@ -309,8 +307,7 @@ async function loadSystemHealth() {
       document.getElementById('alert-area').innerHTML = `
         <div class="alert alert-error">
           <strong>Email delivery is not configured.</strong> Emails are being saved as drafts only.
-          Fix: Run <code>vercel env add APPS_SCRIPT_WEB_APP_URL production</code> with the Apps Script web app URL,
-          or add <code>SMTP_PASSWORD</code> (Gmail App Password) to Vercel env vars.
+          Fix: add <code>SMTP_PASSWORD</code> (Gmail App Password) or <code>APPS_SCRIPT_WEB_APP_URL</code> to .env and restart.
         </div>`;
     }
   } catch(e) {
@@ -361,19 +358,19 @@ async function loadSystemHealth() {
     apifyKpi.style.borderColor = 'rgba(251,191,36,.3)';
   }
 
-  // DB counts
-  const [cands, jobs, sl, ints] = await Promise.all([
-    api('/api/v1/candidates?limit=1000').catch(()=>[]),
-    api('/api/v1/jobs?limit=100').catch(()=>[]),
-    api('/api/v1/shortlist?limit=500').catch(()=>[]),
-    api('/api/v1/interviews?limit=500').catch(()=>[]),
-  ]);
-  document.getElementById('db-counts').innerHTML = `
-    Candidates: <strong>${cands.length}</strong> &nbsp;|&nbsp;
-    Jobs: <strong>${jobs.length}</strong> &nbsp;|&nbsp;
-    Shortlist entries: <strong>${sl.length}</strong> &nbsp;|&nbsp;
-    Interviews: <strong>${ints.length}</strong>
-  `;
+  // DB counts — real COUNT(*) values (the old .length of capped list fetches
+  // silently froze at 1000/100/500/500)
+  try {
+    const c = window.__trueCounts || await api('/api/v1/analytics/counts');
+    document.getElementById('db-counts').innerHTML = `
+      Candidates: <strong>${c.candidates}</strong> &nbsp;|&nbsp;
+      Jobs: <strong>${c.jobs}</strong> &nbsp;|&nbsp;
+      Shortlist entries: <strong>${c.shortlist}</strong> &nbsp;|&nbsp;
+      Interviews: <strong>${c.interviews}</strong>
+    `;
+  } catch(e) {
+    document.getElementById('db-counts').textContent = 'Live data unavailable';
+  }
 }
 
 async function loadWatchdogStatus() {

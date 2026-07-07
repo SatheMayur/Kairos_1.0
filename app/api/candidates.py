@@ -144,11 +144,24 @@ async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(
 @router.get("", response_model=list[CandidateRead])
 async def list_candidates(
     source: Optional[str] = None,
+    ids: Optional[str] = None,
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
     _user: SessionUser = Depends(get_current_user),
 ):
+    # ids: comma-separated id list for bulk lookups (kanban/shortlist name maps).
+    # The frontend was already sending this; without it every chunk returned the
+    # same newest-N rows and most cards rendered as "#123".
+    if ids:
+        try:
+            id_list = [int(x) for x in ids.split(",") if x.strip()]
+        except ValueError:
+            id_list = []
+        if not id_list:
+            return []
+        result = await db.execute(select(Candidate).where(Candidate.id.in_(id_list[:500])))
+        return result.scalars().all()
     query = select(Candidate).offset(skip).limit(limit).order_by(Candidate.created_at.desc())
     if source:
         query = query.where(Candidate.source == source)
@@ -403,6 +416,34 @@ async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(g
     return {"dry_run": False, "removed": removed, "protected_kept": len(protected_ids)}
 
 
+async def _chat_stated_phones(db) -> dict[int, set[str]]:
+    """Phone numbers each candidate has typed out in their WhatsApp chats
+    (normalized 10-digit). Someone messaging from a relative's number often
+    types their own — if that typed number IS another record's phone, the two
+    records are almost certainly the same person. Surfaced as a duplicate
+    warning only; nothing is ever merged automatically."""
+    from app.models.conversation import Conversation
+    from app.utils.phone import normalize_indian_mobile
+    out: dict[int, set[str]] = {}
+    for conv in (await db.execute(select(Conversation))).scalars().all():
+        phones: set[str] = set()
+        stated = (conv.collected or {}).get("stated_phone")
+        nm = normalize_indian_mobile(stated) if stated else None
+        if nm:
+            phones.add(nm)
+        for h in (conv.history or []):
+            txt = h.get("text") or ""
+            # Only inbound messages, and only ones that actually contain a
+            # full mobile number — cheap digit count filters the rest out.
+            if h.get("dir") == "in" and sum(ch.isdigit() for ch in txt) >= 10:
+                nm = normalize_indian_mobile(txt)
+                if nm:
+                    phones.add(nm)
+        if phones:
+            out.setdefault(conv.candidate_id, set()).update(phones)
+    return out
+
+
 @router.get("/duplicates")
 async def detect_duplicates(limit: int = 1000, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Find likely duplicates — the same person applying twice (shared email/phone)
@@ -412,7 +453,7 @@ async def detect_duplicates(limit: int = 1000, db: AsyncSession = Depends(get_db
     res = await db.execute(
         select(Candidate).order_by(Candidate.created_at.desc()).limit(limit)
     )
-    return find_duplicates(res.scalars().all())
+    return find_duplicates(res.scalars().all(), stated_phones=await _chat_stated_phones(db))
 
 
 @router.get("/{candidate_id}", response_model=CandidateRead)
@@ -428,7 +469,7 @@ async def candidate_duplicates(candidate_id: int, db: AsyncSession = Depends(get
     res = await db.execute(
         select(Candidate).order_by(Candidate.created_at.desc()).limit(1000)
     )
-    result = find_duplicates(res.scalars().all())
+    result = find_duplicates(res.scalars().all(), stated_phones=await _chat_stated_phones(db))
     mine = [
         cl for cl in result["same_contact"] + result["same_resume"]
         if any(m["id"] == candidate_id for m in cl["candidates"])
@@ -438,24 +479,54 @@ async def candidate_duplicates(candidate_id: int, db: AsyncSession = Depends(get
 
 @router.get("/{candidate_id}/conversation")
 async def candidate_conversation(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
-    """Latest WhatsApp conversation thread + facts the agent has collected."""
+    """WhatsApp conversation for this candidate + facts the agent has collected.
+
+    A candidate can have MORE than one thread — e.g. they first messaged from a
+    relative's phone and later from their own, and the records were merged. All
+    their threads are stitched into one chronological view (oldest first, ties
+    kept in stored order) so no genuine message is hidden; status/intent come
+    from the most recently active thread, collected facts merge across threads
+    with the newest thread winning on conflicts."""
     from app.models.conversation import Conversation
     res = await db.execute(
         select(Conversation).where(Conversation.candidate_id == candidate_id)
-        .order_by(Conversation.updated_at.desc()).limit(1)
+        .order_by(Conversation.updated_at.asc())
     )
-    conv = res.scalars().first()
-    if not conv:
+    convs = res.scalars().all()
+    if not convs:
         return {"exists": False}
+
+    latest = convs[-1]
+    collected: dict = {}
+    history: list = []
+    threads: list = []
+    # Threads appended oldest-first: chronological across threads, and messages
+    # inside each thread keep their stored order (older ones carry no timestamp,
+    # so a global sort by ts would scramble them). Each message carries its
+    # thread index so the UI can draw a divider where a new thread begins.
+    for ti, conv in enumerate(convs):
+        threads.append({
+            "id": conv.id,
+            "started_at": conv.created_at.isoformat() if conv.created_at else None,
+        })
+        for k, v in (conv.collected or {}).items():  # newest thread wins on conflicts
+            if v not in (None, ""):
+                collected[k] = v
+        history.extend({**h, "thread": ti} for h in (conv.history or []))
+
     return {
         "exists": True,
-        "job_id": conv.job_id,
-        "status": conv.status,
-        "last_intent": conv.last_intent,
-        "needs_human": conv.needs_human,
-        "collected": conv.collected or {},
-        "history": conv.history or [],
-        "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
+        "conversation_id": latest.id,
+        "candidate_id": latest.candidate_id,
+        "thread_count": len(convs),
+        "threads": threads,
+        "job_id": latest.job_id,
+        "status": latest.status,
+        "last_intent": latest.last_intent,
+        "needs_human": latest.needs_human,
+        "collected": collected,
+        "history": history,
+        "updated_at": latest.updated_at.isoformat() if latest.updated_at else None,
     }
 
 
@@ -720,6 +791,7 @@ async def get_candidate_profile(
         "education": candidate.education,
         "source": candidate.source.value if candidate.source else None,
         "source_ref": candidate.source_ref,
+        "resume_url": candidate.resume_url,
         "created_at": candidate.created_at.isoformat() if candidate.created_at else None,
         "shortlist": shortlist_data,
         "outreach": outreach_data,

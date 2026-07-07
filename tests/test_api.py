@@ -156,7 +156,40 @@ async def test_score_candidate_for_job(client):
 
 
 @pytest.mark.asyncio
-async def test_trigger_sourcing(client, mock_adapters):
+async def test_trigger_sourcing(client, db_session, monkeypatch):
+    """POST /jobs/{id}/source imports live Apna candidates (all network mocked)."""
+    from app.services.app_settings import set_setting
+
+    # The endpoint fast-fails without a saved Apna token.
+    await set_setting(db_session, "apna_token", "eyJtoken")
+
+    async def fake_search_raw(self, **kwargs):
+        return {
+            "data": {
+                "users": [{
+                    "candidateId": "live-py-1",
+                    "fullName": "Python Live Candidate",
+                    "phone": "9876500001",
+                    "email": "python.live@gmail.com",
+                    "skills": ["Python"],
+                    "location": {"cityName": "Bangalore"},
+                }],
+                "count": 1,
+            }
+        }
+
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", fake_search_raw)
+
+    # Keep the test hermetic: no portal registry, and no auto-approach step
+    # (that would call the AI + send real-looking outreach).
+    from app.adapters import registry as reg
+    monkeypatch.setattr(reg, "_registry", {})
+
+    async def fake_contact(*args, **kwargs):
+        return {"sent": 0, "contacted": 0}
+
+    monkeypatch.setattr("app.services.auto_outreach.contact_job_entries", fake_contact)
+
     job_r = await client.post("/api/v1/jobs", json={
         "title": "Python Dev",
         "skills": ["Python"],
@@ -576,18 +609,37 @@ async def test_job_source_imports_locked_live_portal_candidates(client, db_sessi
     await db_session.flush()
     await set_setting(db_session, "apna_token", "eyJtoken")
 
-    live_candidate = RawCandidate(
-        name="Locked Apna Candidate",
-        source=CandidateSource.APNA,
-        location="Surat",
-        current_role="AI Automation Engineer",
-        source_ref="apna:locked-1",
-    )
+    # A LOCKED live-portal profile: search returns them with NO phone/email,
+    # and the unlock calls yield nothing — they must still import.
+    async def fake_search_raw(self, **kwargs):
+        return {
+            "data": {
+                "users": [{
+                    "candidateId": "locked-1",
+                    "fullName": "Locked Apna Candidate",
+                    "currentExperience": {"jobTitle": "AI Automation Engineer"},
+                    "location": {"cityName": "Surat"},
+                }],
+                "count": 1,
+                "searchId": "s1", "baseQueryId": "b1", "subQueryId": "q1",
+            }
+        }
 
-    async def fake_apna_search(self, **kwargs):
-        return [live_candidate]
+    async def fake_unlock(self, *args, **kwargs):
+        return {}
 
-    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search", fake_apna_search)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", fake_search_raw)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.unlock_candidates_batch", fake_unlock)
+    monkeypatch.setattr("app.adapters.apna.ApnaAdapter.unlock_candidate", fake_unlock)
+
+    # Hermetic: no portal registry, no auto-approach after import.
+    from app.adapters import registry as reg
+    monkeypatch.setattr(reg, "_registry", {})
+
+    async def fake_contact(*args, **kwargs):
+        return {"sent": 0, "contacted": 0}
+
+    monkeypatch.setattr("app.services.auto_outreach.contact_job_entries", fake_contact)
 
     response = await client.post(f"/api/v1/jobs/{job.id}/source")
     assert response.status_code == 200

@@ -65,7 +65,9 @@ def parse_monthly_salary(val: str | float | None) -> float | None:
     if not m:
         return None
     num = float(m.group(1))
-    if "lpa" in s or "lakh" in s or "l" in s or num < 100:
+    # NOTE: bare "l" must be a whole token — 'monthly'/'salary' contain the letter l
+    # and used to inflate 45000/month into lakhs.
+    if "lpa" in s or "lakh" in s or re.search(r"\d\s*l\b", s) or num < 100:
         return (num * 100000.0) / 12.0
     if "k" in s or "thousand" in s or (100 <= num <= 200):
         return num * 1000.0
@@ -89,6 +91,19 @@ def parse_notice_period(val: str | int | None) -> int | None:
         return num * 7
     return num
 
+_NEGATIVE_RE = re.compile(
+    r"not\s+interested|no\s+interest|don'?t\s+want|not\s+looking|"
+    r"nahi\s+(?:karna|chahiye|karni)|already\s+(?:placed|joined|selected)|"
+    r"stop\s+messaging|leave\s+me|galat\s+number|wrong\s+number"
+)
+
+
+def _has_word(text: str, words: tuple) -> bool:
+    """Whole-word matching. Substring checks marked 'NOT interested' as interested
+    (contains 'interested') and 'look' as positive (contains 'ok')."""
+    return bool(re.search(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", text))
+
+
 def update_recruitment_status(entry, body_text: str, intent: str, collected: dict, interview_confirmed: bool = False):
     """
     Enforce proper recruitment statuses based on candidate interactions.
@@ -108,7 +123,7 @@ def update_recruitment_status(entry, body_text: str, intent: str, collected: dic
         
     # 2. Query Pending (if they ask salary, location, timing, company details)
     query_words = ("salary", "ctc", "package", "pay", "location", "address", "where", "timing", "time", "hours", "company", "firm", "office")
-    if "?" in body_text or any(w in t for w in query_words) or intent in ("SALARY_QUERY", "SCHEDULE_QUERY", "MORE_INFO"):
+    if "?" in body_text or _has_word(t, query_words) or intent in ("SALARY_QUERY", "SCHEDULE_QUERY", "MORE_INFO"):
         entry._change_reason = reason_prefix
         entry.status = ShortlistStatus.QUERY_PENDING
         return
@@ -122,13 +137,14 @@ def update_recruitment_status(entry, body_text: str, intent: str, collected: dic
         
     # 4. Resume Received (if they sent/are sending resume)
     resume_words = ("resume", "cv", "pdf", "docx", "profile", "bio", "attachment", "attached", "sending", "shared", "share my cv")
-    if any(w in t for w in resume_words) or intent == "RESUME_RECEIVED":
+    if _has_word(t, resume_words) or intent == "RESUME_RECEIVED":
         entry._change_reason = reason_prefix
         entry.status = ShortlistStatus.RESUME_RECEIVED
         return
         
-    # 5. Interested / Resume Requested
-    if intent == "INTERESTED" or any(w in t for w in ("yes", "interested", "haan", "sure", "ok", "yep", "join", "apply")):
+    # 5. Interested / Resume Requested — never on a negative message
+    if not _NEGATIVE_RE.search(t) and (
+            intent == "INTERESTED" or _has_word(t, ("yes", "interested", "haan", "sure", "ok", "okay", "yep", "join", "apply"))):
         if missing_fields:
             entry._change_reason = f"Interested but missing info (asking resume/details). {reason_prefix}"
             entry.status = ShortlistStatus.RESUME_REQUESTED
@@ -270,7 +286,12 @@ async def _front_desk(db, phone_10: str, body_text: str, push_name: str | None,
         db.add(cand)
         await db.flush()
 
-        target_job = jobs[0] if jobs else None
+        # Role clear from their words → that job; otherwise the Unassigned
+        # bucket (never an arbitrary default job).
+        from app.services.unassigned import get_or_create_unassigned_job, match_role_from_text
+        target_job = None
+        if jobs:
+            target_job = match_role_from_text(body_text, jobs) or await get_or_create_unassigned_job(db)
         if target_job:
             db.add(ShortlistEntry(
                 job_id=target_job.id,
@@ -289,7 +310,8 @@ async def _front_desk(db, phone_10: str, body_text: str, push_name: str | None,
             db.add(Conversation(
                 candidate_id=cand.id,
                 job_id=target_job.id,
-                collected={},
+                # Name came from the WhatsApp display name — unverified, never greet by it.
+                collected={"name_source": "push_name"},
                 status="ACTIVE",
                 last_intent="GENERAL",
                 history=[
@@ -315,7 +337,12 @@ a role we ARE hiring for ({roles}), confirm it enthusiastically and ask for thei
 role and total experience. If they want a role we don't have, say so kindly and point them to our
 open roles. Match their interest to ONE of our exact open roles when possible.
 
-Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<their name or empty>", "role": "<the one open role from the list that best matches their interest, or empty>", "reply": "<reply or empty>"}}"""
+IMPORTANT — greeting: the WhatsApp name above is only the phone's display name and is often NOT
+the job-seeker's real name (shared/family phones, nicknames, business names). Greet them by name
+ONLY if they stated their own name inside their message; otherwise greet warmly WITHOUT any name
+(e.g. "Hello! Thanks for reaching out…"). NEVER greet using the WhatsApp display name.
+
+Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<the name they stated in their message, or empty — never the WhatsApp display name>", "role": "<the one open role from the list that best matches their interest, or empty>", "reply": "<reply or empty>"}}"""
 
     r = await llm_json(prompt, max_tokens=400)
     if not r or not r.get("is_jobseeker") or not r.get("reply"):
@@ -326,25 +353,28 @@ Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<their name or empty>",
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
     from app.models.conversation import Conversation
 
-    # Route the lead to the role they actually want (not just the first open job).
-    target_job = jobs[0]
+    # Route the lead to the role they actually want. When their message makes
+    # no role clear (a bare "Hello"), they go to the Unassigned bucket — never
+    # arbitrarily to whichever job happens to be first — and the agent asks.
+    from app.services.unassigned import get_or_create_unassigned_job
+    best = None
     want = (r.get("role") or body_text or "").lower()
     if want:
-        best = None
         for j in jobs:
             t = (j.title or "").lower()
             if t and (t in want or want in t or (set(t.split()) & set(want.split()))):
                 best = j
                 break
-        if best:
-            target_job = best
+    target_job = best or await get_or_create_unassigned_job(db)
 
     from app.utils.names import clean_name, is_placeholder_name
     ai_name = (r.get("name") or "").strip()
     if ai_name and not is_placeholder_name(ai_name):
         name = (" ".join(w.capitalize() for w in clean_name(ai_name).split()) or ai_name)[:120]
+        name_source = "stated"          # the person told us their name themselves
     else:
         name = (clean_name(push_name) or "WhatsApp Lead")[:120]
+        name_source = "push_name"       # unverified WhatsApp display name — never greet by it
     cand = Candidate(name=name, phone=phone_10, whatsapp=phone_10, source=CandidateSource.MANUAL)
     db.add(cand)
     await db.flush()
@@ -355,7 +385,8 @@ Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<their name or empty>",
         db.add(ShortlistEntry(job_id=target_job.id, candidate_id=cand.id, score=0,
                               status=ShortlistStatus.PENDING))
         db.add(Conversation(
-            candidate_id=cand.id, job_id=target_job.id, collected={}, status="ACTIVE",
+            candidate_id=cand.id, job_id=target_job.id,
+            collected={"name_source": name_source}, status="ACTIVE",
             last_intent="GENERAL",
             history=[{"dir": "in", "text": body_text[:300]},
                      {"dir": "out", "text": r["reply"][:300]}],
@@ -420,8 +451,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
 
         # If the candidate states a better name, capture it. This upgrades
         # WhatsApp placeholders and short nicknames like "Ashu" -> "Ashish Gupta".
+        from app.utils.names import clean_name, is_placeholder_name, extract_name_from_text
+        stated_name_now = False
         try:
-            from app.utils.names import clean_name, is_placeholder_name, extract_name_from_text
             stated = extract_name_from_text(body_text)
             current_name = clean_name(candidate.name)
             current_words = current_name.split()
@@ -431,6 +463,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 or current_name.lower() in stated.lower()
             ):
                 candidate.name = stated[:120]
+                stated_name_now = True
                 await db.commit()
                 await _trace(db, "NAME_CAPTURED", f"candidate {candidate.id} -> '{stated}'")
         except Exception:
@@ -486,6 +519,123 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         first_name = name_parts[0] if name_parts else "there"
         company = job.company or "K. Girdharlal International"
 
+        # ── Unassigned bucket: pin down which role they actually want ────────
+        # Leads whose first message made no role clear sit in the bucket job.
+        # Once their reply picks a role (menu number, title words, or an AI
+        # read of free text) their pipeline entry AND thread move to that job;
+        # until then the agent keeps asking instead of guessing.
+        from app.services.unassigned import (
+            is_unassigned_job, match_role_from_text, roles_menu_message,
+        )
+        if is_unassigned_job(job):
+            from datetime import datetime as _dt
+            from app.models.job import JobStatus
+            active_jobs = (await db.execute(
+                select(Job).where(Job.status == JobStatus.ACTIVE).order_by(Job.id)
+            )).scalars().all()
+
+            picked = match_role_from_text(body_text, active_jobs)
+            if picked is None and active_jobs:
+                from app.services.llm import llm_provider, llm_json
+                if llm_provider() != "none":
+                    menu = ", ".join(f"{i + 1}) {j.title}" for i, j in enumerate(active_jobs))
+                    r = await llm_json(
+                        f"A job-seeker was asked which of our open roles they want: {menu}. "
+                        f'Their reply: "{body_text}". Return ONLY JSON: '
+                        f'{{"choice": <1-based number of the role they clearly mean, or 0 if unclear>}}',
+                        max_tokens=60,
+                    )
+                    try:
+                        ch = int((r or {}).get("choice") or 0)
+                        if 1 <= ch <= len(active_jobs):
+                            picked = active_jobs[ch - 1]
+                    except Exception:
+                        pass
+
+            # Their thread memory currently lives under the bucket job. A merged
+            # candidate can have SEVERAL bucket threads — take them all, oldest
+            # first, so nothing is left behind when they pick a role.
+            conv_res = await db.execute(
+                select(Conversation).where(and_(
+                    Conversation.candidate_id == candidate.id,
+                    Conversation.job_id == job.id,
+                )).order_by(Conversation.updated_at.asc())
+            )
+            bucket_convs = conv_res.scalars().all()
+            bucket_conv = bucket_convs[-1] if bucket_convs else None
+            now_iso = _dt.utcnow().isoformat()
+
+            if picked is not None:
+                entry._change_actor = "CANDIDATE"
+                entry._change_reason = (
+                    f"Role identified from WhatsApp reply: {picked.title} ('{body_text[:40]}')"
+                )
+                entry.job_id = picked.id
+                existing = (await db.execute(
+                    select(Conversation).where(and_(
+                        Conversation.candidate_id == candidate.id,
+                        Conversation.job_id == picked.id,
+                    ))
+                )).scalars().first()
+                # Stitch every thread into ONE conversation on the real job:
+                # any earlier thread on that job first, then the bucket threads
+                # in chronological order; newest collected values win.
+                if existing or bucket_convs:
+                    keep = existing or bucket_convs[0]
+                    if keep in bucket_convs:
+                        keep.job_id = picked.id
+                    hist = list(keep.history or [])
+                    coll = dict(keep.collected or {})
+                    for bc in bucket_convs:
+                        if bc is keep:
+                            continue
+                        hist.extend(bc.history or [])
+                        for k, v in (bc.collected or {}).items():
+                            if v not in (None, ""):
+                                coll[k] = v
+                        await db.delete(bc)
+                    keep.history = hist
+                    keep.collected = coll
+                    bucket_conv = keep
+                else:
+                    bucket_conv = Conversation(candidate_id=candidate.id, job_id=picked.id,
+                                               collected={}, history=[], status="ACTIVE")
+                    db.add(bucket_conv)
+                confirm = (
+                    f"Great! You're being considered for the *{picked.title}* role. 😊\n\n"
+                    + details_request_message()
+                )
+                coll = dict(bucket_conv.collected or {})
+                coll["_asked"] = True  # screening questions just went out — don't repeat them
+                bucket_conv.collected = coll
+                bucket_conv.history = (bucket_conv.history or []) + [
+                    {"dir": "in", "text": body_text[:300], "ts": now_iso},
+                    {"dir": "out", "text": confirm[:300], "ts": now_iso},
+                ]
+                await send_whatsapp(reply_to, confirm, db=db)
+                await _trace(db, "ROLE_ASSIGNED",
+                             f"candidate {candidate.id} -> job {picked.id} ({picked.title})")
+                await db.commit()
+                return
+
+            if not active_jobs:
+                await _trace(db, "NO_ACTIVE_JOBS",
+                             f"candidate {candidate.id} waiting in Unassigned; no open roles to offer")
+                return
+            ask = roles_menu_message(active_jobs)
+            if not bucket_conv:
+                bucket_conv = Conversation(candidate_id=candidate.id, job_id=job.id,
+                                           collected={}, history=[], status="ACTIVE")
+                db.add(bucket_conv)
+            bucket_conv.history = (bucket_conv.history or []) + [
+                {"dir": "in", "text": body_text[:300], "ts": now_iso},
+                {"dir": "out", "text": ask[:300], "ts": now_iso},
+            ]
+            await send_whatsapp(reply_to, ask, db=db)
+            await _trace(db, "ROLE_ASKED", f"candidate {candidate.id} asked to pick a role")
+            await db.commit()
+            return
+
         if getattr(job.status, "value", job.status) != "ACTIVE":
             await _trace(db, "INACTIVE_JOB", f"job {job.id} is {job.status}; no WhatsApp automation")
             return
@@ -510,6 +660,24 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         collected_now = dict(conv.collected or {})
         collected_now.update(_extract_fields(body_text))
 
+        # Name trust: a record created from a WhatsApp push name (front desk lead)
+        # carries name_source="push_name" — that display name may belong to someone
+        # else entirely (e.g. a family member's phone), so replies never greet by it
+        # until the person states their own name in the chat.
+        if stated_name_now or collected_now.get("full_name"):
+            collected_now["name_source"] = "stated"
+        name_trusted = (
+            collected_now.get("name_source") != "push_name"
+            and not is_placeholder_name(candidate.name, candidate.phone or candidate.whatsapp)
+        )
+        safe_name = (candidate.name or "").strip() if name_trusted else ""
+        # If they typed out a different contact number than the one they're
+        # messaging from, leave a trail — it's a strong duplicate-record signal.
+        stated_phone = collected_now.get("stated_phone")
+        if stated_phone and stated_phone != phone_10[-10:]:
+            await _trace(db, "STATED_PHONE",
+                         f"candidate {candidate.id} messaged from {phone_10} but stated {stated_phone}")
+
         # score 0 means "not scored yet" (fresh sourced/imported candidates all
         # start at 0) — rejecting them on their first "Hello" closed perfectly
         # good conversations while the agent was still greeting them. Only an
@@ -521,7 +689,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             entry.status = ShortlistStatus.REJECTED
             conv.status = "CLOSED"
             conv.last_intent = "REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
             await _trace(db, "REJECTED", f"candidate {candidate.id} score {entry.score} below {MIN_WHATSAPP_SHORTLIST_SCORE}")
             await db.commit()
             return
@@ -534,7 +702,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = collected_now
             conv.status = "CLOSED"
             conv.last_intent = "AGE_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
             await _trace(db, "REJECTED", f"candidate {candidate.id} age {age} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
             await db.commit()
             return
@@ -648,9 +816,10 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             candidate=candidate,
             job=job,
             history=conv.history or [],
-            collected=conv.collected or {},
+            collected=collected_now,
             new_text=body_text,
             salary_info=salary_info,
+            name_trusted=name_trusted,
         )
 
         intent = classification.get("intent", "GENERAL")
@@ -713,7 +882,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = new_collected
             conv.status = "CLOSED"
             conv.last_intent = "AGE_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
             await _trace(db, "REJECTED", f"candidate {candidate.id} age {age_after} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
             await db.commit()
             return
@@ -723,7 +892,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = new_collected
             conv.status = "CLOSED"
             conv.last_intent = "LOCATION_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(candidate.name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
             await _trace(db, "REJECTED", f"candidate {candidate.id} not comfortable with location")
             await db.commit()
             return
@@ -739,7 +908,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         try:
             from app.utils.names import is_placeholder_name
             if (action not in ("close", "schedule") and auto_response
-                    and is_placeholder_name(candidate.name, candidate.phone or candidate.whatsapp)
+                    and (not name_trusted
+                         or is_placeholder_name(candidate.name, candidate.phone or candidate.whatsapp))
+                    and not (new_collected or {}).get("full_name")
                     and not (new_collected or {}).get("_asked_name")):
                 auto_response = auto_response.rstrip() + "\n\nAlso, may I have your full name for our records?"
                 if isinstance(new_collected, dict):
@@ -808,7 +979,10 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 # don't keep repeating the same message. Let Kirti take over.
                 auto_response = ""
             else:
-                if not needs_human and intent in ("INTERESTED", "SCHEDULE_QUERY", "SALARY_QUERY", "MORE_INFO"):
+                # Only a genuinely positive intent marks INTERESTED. A salary/
+                # schedule/info QUESTION is not interest — update_recruitment_status
+                # already set QUERY_PENDING for those; don't overwrite it.
+                if not needs_human and intent == "INTERESTED":
                     entry.status = ShortlistStatus.INTERESTED
                 await send_whatsapp(reply_to, auto_response, db=db)
 
@@ -850,6 +1024,80 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             pass
 
 
+# ── Official Meta Cloud API webhook ───────────────────────────────────────────
+# Meta calls GET once to verify, then POSTs message + status events.
+# Configure in the Meta app: Webhooks → WhatsApp → callback URL
+#   https://<public-url>/api/v1/webhook/meta   verify token = WA_CLOUD_VERIFY_TOKEN
+
+@router.get("/meta")
+async def meta_webhook_verify(request: Request):
+    params = request.query_params
+    if (params.get("hub.mode") == "subscribe"
+            and params.get("hub.verify_token") == settings.wa_cloud_verify_token):
+        from fastapi.responses import PlainTextResponse
+        return PlainTextResponse(params.get("hub.challenge", ""))
+    raise HTTPException(status_code=403, detail="Verify token mismatch")
+
+
+@router.post("/meta")
+async def meta_webhook(request: Request, background_tasks: BackgroundTasks):
+    """Meta Cloud API events: inbound candidate messages -> the same
+    conversation pipeline the bridge uses; delivery/read statuses -> the same
+    wa_queue receipt fields the tick UI reads. One pipeline, two transports."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"status": "ignored"}
+
+    from app.database import AsyncSessionLocal
+    from datetime import datetime as _dt
+
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+
+            # delivery / read receipts -> wa_queue (feeds the chat ticks)
+            for st in value.get("statuses", []):
+                msg_id = str(st.get("id") or "")[:160]
+                kind = st.get("status")
+                if not msg_id or kind not in ("delivered", "read", "sent", "failed"):
+                    continue
+                try:
+                    async with AsyncSessionLocal() as db:
+                        from app.models.wa_queue import WAQueue
+                        row = (await db.execute(
+                            select(WAQueue).where(WAQueue.wa_msg_id == msg_id)
+                        )).scalars().first()
+                        if row:
+                            if kind in ("delivered", "read") and row.delivered_at is None:
+                                row.delivered_at = _dt.utcnow()
+                            if kind == "read" and row.read_at is None:
+                                row.read_at = _dt.utcnow()
+                            if kind == "failed":
+                                row.error = str((st.get("errors") or [{}])[0].get("title", "failed"))[:200]
+                            await db.commit()
+                except Exception as exc:
+                    logger.warning("meta webhook status update failed: %s", exc)
+
+            # inbound candidate messages -> existing conversation agent pipeline
+            contacts = {c.get("wa_id"): (c.get("profile") or {}).get("name")
+                        for c in value.get("contacts", [])}
+            for msg in value.get("messages", []):
+                if msg.get("type") != "text":
+                    continue
+                wa_id = msg.get("from", "")
+                text = (msg.get("text") or {}).get("body", "").strip()
+                if not wa_id or not text:
+                    continue
+                background_tasks.add_task(
+                    _handle_inbound, f"{wa_id}@c.us", text, "cloud-api",
+                    raw_jid=f"{wa_id}@c.us",
+                    push_name=contacts.get(wa_id),
+                    message_id=msg.get("id"),
+                )
+    return {"status": "processed"}
+
+
 @router.post("/whatsapp")
 async def whatsapp_webhook(
     request: Request,
@@ -888,6 +1136,14 @@ async def whatsapp_webhook(
         return {"status": "ignored", "reason": "group message"}
 
     session = payload.get("session", settings.openclaw_session)
-    background_tasks.add_task(_handle_inbound, from_jid, body_text, session)
+    # Pass message_id/raw_jid/push_name through — without them this path skipped
+    # the message-id idempotency guard (WAHA redeliveries triggered double
+    # auto-replies) and lost @lid reply routing.
+    background_tasks.add_task(
+        _handle_inbound, from_jid, body_text, session,
+        raw_jid=msg_payload.get("raw_jid") or from_jid,
+        push_name=msg_payload.get("pushName") or msg_payload.get("push_name"),
+        message_id=msg_payload.get("id"),
+    )
 
     return {"status": "queued"}

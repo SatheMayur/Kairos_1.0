@@ -74,9 +74,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         )
     except Exception:
         pass
+    # Never return raw exception text/type to the client — SQL, file paths and
+    # provider messages leaked here. Full details are in the error log (System
+    # Status page); the client gets a friendly generic message.
     return JSONResponse(
         status_code=500,
-        content={"detail": "Internal server error", "type": type(exc).__name__, "error": str(exc)[:300]},
+        content={"detail": "Something went wrong on the server. The error has been logged — check System Status → Problems log."},
     )
 
 

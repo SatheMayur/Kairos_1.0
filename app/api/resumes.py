@@ -120,6 +120,7 @@ async def list_resumes(
             "from_contact": doc.from_contact,
             "received_at": doc.received_at.isoformat() if doc.received_at else None,
             "snippet": _snippet(doc.text),
+            "download_url": doc.file_path,
         })
     return out
 
@@ -155,6 +156,7 @@ async def get_resume(resume_id: int, db: AsyncSession = Depends(get_db), _user: 
         "size_bytes": doc.size_bytes,
         "received_at": doc.received_at.isoformat() if doc.received_at else None,
         "text": doc.text,
+        "download_url": doc.file_path,
     }
 
 

@@ -42,8 +42,16 @@ async def _job_auto_outreach():
         return
     logger.info("[SCHEDULER] Running auto-outreach")
     async with AsyncSessionLocal() as db:
+        # ACTIVE jobs only — a paused/closed opening must never keep mailing
+        # candidates (real bounce storm on 2026-07-06: 40 emails went out for
+        # the PAUSED HR Executive job because this filter was missing).
         result = await db.execute(
-            select(ShortlistEntry).where(ShortlistEntry.status == ShortlistStatus.SHORTLISTED)
+            select(ShortlistEntry)
+            .join(Job, Job.id == ShortlistEntry.job_id)
+            .where(
+                ShortlistEntry.status == ShortlistStatus.SHORTLISTED,
+                Job.status == JobStatus.ACTIVE,
+            )
         )
         entries = result.scalars().all()
 
@@ -55,7 +63,7 @@ async def _job_auto_outreach():
         for job_id, job_entries in by_job.items():
             job_result = await db.execute(select(Job).where(Job.id == job_id))
             job = job_result.scalar_one_or_none()
-            if not job:
+            if not job or job.status != JobStatus.ACTIVE:
                 continue
 
             candidates = []

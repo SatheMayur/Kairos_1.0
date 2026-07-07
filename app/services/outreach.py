@@ -138,6 +138,13 @@ If you need to reschedule, just reply to this message.
 @with_retry(max_attempts=3, wait_min=1.0, wait_max=8.0, exceptions=(Exception,))
 async def _send_email(to: str, subject: str, body: str, candidate_name: str = "", role: str = "") -> str:
     """Send email: Google Sheets Email Queue (primary) → SMTP (fallback)."""
+    # Test runs must never reach a real mailbox — .env carries live SMTP
+    # credentials, so without this a pytest pass can send actual email.
+    import os
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        logger.warning("MOCK email (pytest) to %s | %s", to, subject[:60])
+        return f"mock-email-{hash(to)}"
+
     # Primary: write to Sheets Email Queue (Apps Script sends within 5 min)
     if settings.use_sheets_email_queue:
         from app.services.email_queue_sheets import queue_email
@@ -181,12 +188,12 @@ async def _send_email(to: str, subject: str, body: str, candidate_name: str = ""
 
 
 @with_retry(max_attempts=2, exceptions=(Exception,))
-async def _send_whatsapp(to: str, body: str, db=None) -> str:
+async def _send_whatsapp(to: str, body: str, db=None, *, job_id: int | None = None, candidate_id: int | None = None) -> str:
     """Send WhatsApp through the ONE unified sender (whatsapp_openclaw.send_whatsapp):
     DB queue (the Baileys bridge polls it) → direct WAHA. Passing the db session is
     what lets outreach actually queue to the bridge instead of silently mocking."""
     from app.services.whatsapp_openclaw import send_whatsapp as _wa_send
-    msg_id = await _wa_send(to, body, db=db)
+    msg_id = await _wa_send(to, body, db=db, job_id=job_id, candidate_id=candidate_id)
     if msg_id:
         return msg_id
     if settings.app_env == "development":
@@ -251,6 +258,26 @@ async def send_outreach(
     Callers pass body/subject directly or let the service render them
     from outreach_type.
     """
+    # Hard gate — every channel routes through here. Mock/demo records
+    # (source_ref 'mock-…', reserved example.com addresses) must never be
+    # contacted: their emails only bounce and their phone numbers are random
+    # digits that may belong to real strangers.
+    from app.services.data_quality import is_synthetic_candidate
+    if is_synthetic_candidate(candidate):
+        logger.warning(
+            "Outreach BLOCKED for synthetic/mock candidate %d (%s, %s) — not a real contact",
+            candidate.id, candidate.name, candidate.email or candidate.phone,
+        )
+        log = OutreachLog(
+            candidate_id=candidate.id, job_id=job.id, channel=channel,
+            outreach_type=outreach_type, status=OutreachStatus.FAILED,
+            message="(not sent)",
+            error_detail="BLOCKED: mock/demo candidate — no real contact details",
+        )
+        db.add(log)
+        await db.flush()
+        return log
+
     # Auto-render message if not provided
     if body is None:
         # Try AI-personalized message for initial contact
@@ -323,7 +350,7 @@ async def send_outreach(
                 role=candidate.current_role or "",
             )
         elif effective_channel == OutreachChannel.WHATSAPP:
-            msg_id = await _send_whatsapp(recipient, body, db=db)
+            msg_id = await _send_whatsapp(recipient, body, db=db, job_id=job.id, candidate_id=candidate.id)
         elif effective_channel == OutreachChannel.SMS:
             msg_id = await _send_sms(recipient, body)
         else:

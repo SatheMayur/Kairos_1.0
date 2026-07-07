@@ -14,6 +14,59 @@ from app.models.job import Job
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
+@router.get("/counts")
+async def get_true_counts(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
+    """TRUE database counts for dashboard/system KPI cards.
+
+    The templates used to compute these from capped list fetches
+    (candidates?limit=1000 etc.), so every headline number silently froze at
+    the cap. These are real COUNT(*) queries — never capped, never faked."""
+    from app.models.job import JobStatus
+
+    async def _count(stmt):
+        return (await db.scalar(stmt)) or 0
+
+    candidates = await _count(select(func.count()).select_from(Candidate))
+    jobs_total = await _count(select(func.count()).select_from(Job))
+    jobs_active = await _count(select(func.count()).select_from(Job).where(Job.status == JobStatus.ACTIVE))
+    shortlist_total = await _count(select(func.count()).select_from(ShortlistEntry))
+    interviews_total = await _count(select(func.count()).select_from(Interview))
+
+    sl_by_status = {
+        (s.value if hasattr(s, "value") else str(s)): n
+        for s, n in (await db.execute(
+            select(ShortlistEntry.status, func.count()).group_by(ShortlistEntry.status)
+        )).all()
+    }
+    iv_by_status = {
+        (s.value if hasattr(s, "value") else str(s)): n
+        for s, n in (await db.execute(
+            select(Interview.status, func.count()).group_by(Interview.status)
+        )).all()
+    }
+    ol_by_status = {
+        (s.value if hasattr(s, "value") else str(s)): n
+        for s, n in (await db.execute(
+            select(OutreachLog.status, func.count()).group_by(OutreachLog.status)
+        )).all()
+    }
+
+    from app.config import get_settings
+    settings = get_settings()
+    return {
+        "candidates": candidates,
+        "jobs": jobs_total,
+        "jobs_active": jobs_active,
+        "shortlist": shortlist_total,
+        "shortlist_by_status": sl_by_status,
+        "interviews": interviews_total,
+        "interviews_by_status": iv_by_status,
+        "outreach_total": sum(ol_by_status.values()),
+        "outreach_by_status": ol_by_status,
+        "email_configured": bool(settings.smtp_password or settings.apps_script_web_app_url),
+    }
+
+
 @router.get("/overview")
 async def get_analytics_overview(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     """Full analytics overview: pipeline funnel, source quality, hiring velocity."""
@@ -169,6 +222,79 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db), _user: Sess
         elif s >= 40: score_buckets["40-59"] += 1
         else: score_buckets["<40"] += 1
 
+    # ── Recruitment Velocity & Time-in-Stage calculations ───────────────────
+    from app.models.shortlist import ShortlistStatusHistory
+
+    res_history = await db.execute(
+        select(ShortlistStatusHistory).order_by(
+            ShortlistStatusHistory.shortlist_entry_id,
+            ShortlistStatusHistory.changed_at
+        )
+    )
+    history_events = res_history.scalars().all()
+
+    events_by_entry = {}
+    for ev in history_events:
+        events_by_entry.setdefault(ev.shortlist_entry_id, []).append(ev)
+
+    t_shortlist_to_contact = []
+    t_contact_to_interest = []
+    t_interest_to_interview = []
+    t_interview_to_hire = []
+    t_shortlist_to_hire = []
+    t_shortlist_to_reject = []
+
+    for entry_id, evs in events_by_entry.items():
+        start = evs[0].changed_at
+        ts_shortlisted = start
+        ts_contacted = None
+        ts_interested = None
+        ts_interview = None
+        ts_hired = None
+        ts_rejected = None
+
+        for ev in evs:
+            if ev.to_status == ShortlistStatus.SHORTLISTED and ts_shortlisted == start:
+                ts_shortlisted = ev.changed_at
+            elif ev.to_status == ShortlistStatus.CONTACTED and ts_contacted is None:
+                ts_contacted = ev.changed_at
+            elif ev.to_status == ShortlistStatus.INTERESTED and ts_interested is None:
+                ts_interested = ev.changed_at
+            elif ev.to_status in (ShortlistStatus.INTERVIEW_PENDING, ShortlistStatus.INTERVIEW_CONFIRMED, ShortlistStatus.INTERVIEW_SCHEDULED) and ts_interview is None:
+                ts_interview = ev.changed_at
+            elif ev.to_status in (ShortlistStatus.HIRED, ShortlistStatus.JOINED) and ts_hired is None:
+                ts_hired = ev.changed_at
+            elif ev.to_status in (ShortlistStatus.REJECTED, ShortlistStatus.NOT_SUITABLE) and ts_rejected is None:
+                ts_rejected = ev.changed_at
+
+        # Calculate transition intervals (in days)
+        if ts_contacted and ts_shortlisted and ts_contacted >= ts_shortlisted:
+            t_shortlist_to_contact.append((ts_contacted - ts_shortlisted).total_seconds() / 86400.0)
+        if ts_interested and ts_contacted and ts_interested >= ts_contacted:
+            t_contact_to_interest.append((ts_interested - ts_contacted).total_seconds() / 86400.0)
+        if ts_interview and ts_interested and ts_interview >= ts_interested:
+            t_interest_to_interview.append((ts_interview - ts_interested).total_seconds() / 86400.0)
+        if ts_hired and ts_interview and ts_hired >= ts_interview:
+            t_interview_to_hire.append((ts_hired - ts_interview).total_seconds() / 86400.0)
+
+        # Overall velocity
+        if ts_hired and ts_shortlisted and ts_hired >= ts_shortlisted:
+            t_shortlist_to_hire.append((ts_hired - ts_shortlisted).total_seconds() / 86400.0)
+        if ts_rejected and ts_shortlisted and ts_rejected >= ts_shortlisted:
+            t_shortlist_to_reject.append((ts_rejected - ts_shortlisted).total_seconds() / 86400.0)
+
+    def avg_days(lst):
+        return round(sum(lst) / len(lst), 1) if lst else 0.0
+
+    velocity = {
+        "shortlist_to_contact_days": avg_days(t_shortlist_to_contact),
+        "contact_to_interest_days": avg_days(t_contact_to_interest),
+        "interest_to_interview_days": avg_days(t_interest_to_interview),
+        "interview_to_hire_days": avg_days(t_interview_to_hire),
+        "avg_time_to_hire_days": avg_days(t_shortlist_to_hire),
+        "avg_time_to_reject_days": avg_days(t_shortlist_to_reject),
+    }
+
     return {
         "summary": {
             "total_candidates": len(candidates),
@@ -189,4 +315,5 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db), _user: Sess
             "completed": iv_completed, "no_show": iv_no_show,
         },
         "score_distribution": score_buckets,
+        "velocity": velocity,
     }

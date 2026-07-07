@@ -203,6 +203,13 @@ async def source_candidates_for_job(
     the owner has auto-outreach enabled, freshly-sourced reachable good matches are
     contacted immediately (the on-add automation); never raises because of it.
     """
+    # Only ACTIVE openings get sourced — pulling candidates into a paused or
+    # closed job's pipeline just queues people nobody intends to contact.
+    if getattr(job.status, "value", job.status) != "ACTIVE":
+        logger.warning("Sourcing refused: job %d (%s) is %s, not ACTIVE",
+                       job.id, job.title, job.status)
+        return []
+
     registry = get_registry()
     keywords = (job.skills or []) + ([job.title] if job.title else [])
 
@@ -352,6 +359,12 @@ async def source_candidates_for_job_live_import_with_retry(
     Returns (entries, diagnostic) so callers can surface exactly why zero
     results came back (expired token, wrong location, no keywords, etc.).
     """
+    # Only ACTIVE openings get sourced (same gate as source_candidates_for_job).
+    if getattr(job.status, "value", job.status) != "ACTIVE":
+        logger.warning("Live-import sourcing refused: job %d (%s) is %s, not ACTIVE",
+                       job.id, job.title, job.status)
+        return [], {"detail": f"Job is {getattr(job.status, 'value', job.status)} — sourcing only runs for ACTIVE jobs."}
+
     # Apna wants just the CITY name — "Surat, Gujarat" must become "Surat".
     raw_loc = job.location or ""
     city_only = raw_loc.split(",")[0].strip() or None

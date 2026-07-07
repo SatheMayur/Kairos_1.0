@@ -73,11 +73,19 @@ const srcColors={NAUKRI:'badge-blue',LINKEDIN:'badge-blue',INDEED:'badge-blue',M
 // A candidate is reachable for outreach iff they have any email/phone/whatsapp.
 const hasContact = c => !!((c.email && c.email.trim()) || (c.phone && String(c.phone).trim()) || (c.whatsapp && String(c.whatsapp).trim()));
 
+let trueTotal=null;
 async function loadCandidates(){
   const source=document.getElementById('source-filter').value;
-  const url='/api/v1/candidates?limit=500'+(source?'&source='+source:'');
-  allCandidates=await api(url);
-  applyFilters();
+  const url='/api/v1/candidates?limit=2000'+(source?'&source='+source:'');
+  try{
+    const [cands,counts]=await Promise.all([api(url),api('/api/v1/analytics/counts').catch(()=>null)]);
+    allCandidates=cands;
+    trueTotal=counts?counts.candidates:null;
+    applyFilters();
+  }catch(e){
+    document.getElementById('cand-table-body').innerHTML=
+      `<div class="empty-state"><p>Couldn't load candidates: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadCandidates()" style="margin-top:10px">Retry</button></div>`;
+  }
 }
 
 function applyFilters(){
@@ -85,7 +93,7 @@ function applyFilters(){
   if(document.getElementById('hide-nocontact').checked) data=data.filter(hasContact);
   const q=document.getElementById('search-input').value.toLowerCase();
   if(q) data=data.filter(c=>
-    c.name.toLowerCase().includes(q)||
+    (c.name||'').toLowerCase().includes(q)||
     (c.skills||[]).some(s=>s.toLowerCase().includes(q))||
     (c.location||'').toLowerCase().includes(q)||
     (c.current_role||'').toLowerCase().includes(q)||
@@ -94,7 +102,7 @@ function applyFilters(){
   const noContact=allCandidates.filter(c=>!hasContact(c)).length;
   document.getElementById('cand-count').textContent=`Candidates (${data.length})`;
   document.getElementById('cand-sub').textContent=
-    `${data.length} shown · ${allCandidates.length} total`+(noContact?` · ${noContact} need contact info`:'');
+    `${data.length} shown · ${trueTotal!=null?trueTotal:allCandidates.length} total`+(noContact?` · ${noContact} need contact info`:'');
   renderTable(data);
 }
 // kept for any old callers

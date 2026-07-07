@@ -202,9 +202,21 @@ async function initSelects(){
 async function loadInterviews(){
   const status=document.getElementById('istatus-filter').value;
   const round=document.getElementById('iround-filter').value;
-  const all=await api('/api/v1/interviews?limit=200');
-  const[allCands,allJobs]=await Promise.all([api('/api/v1/candidates?limit=500'),api('/api/v1/jobs?limit=100')]);
-  const candMap=Object.fromEntries(allCands.map(c=>[c.id,c]));
+  let all,allJobs;
+  try{
+    [all,allJobs]=await Promise.all([api('/api/v1/interviews?limit=1000'),api('/api/v1/jobs?limit=100')]);
+  }catch(e){
+    document.getElementById('iv-table-body').innerHTML=
+      `<div class="empty-state"><p>Couldn't load interviews: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadInterviews()" style="margin-top:10px">Retry</button></div>`;
+    return;
+  }
+  // exact name lookups for just the candidates on these interviews (the old
+  // candidates?limit=500 map showed "#id" for anyone outside the newest 500)
+  const candMap={};
+  const ivIds=[...new Set(all.map(i=>i.candidate_id))];
+  for(let i=0;i<ivIds.length;i+=150){
+    try{(await api('/api/v1/candidates?ids='+ivIds.slice(i,i+150).join(','))).forEach(c=>{candMap[c.id]=c})}catch(e){}
+  }
   const jobMap=Object.fromEntries(allJobs.map(j=>[j.id,j]));
 
   renderFtfCalendar(all,candMap,jobMap);

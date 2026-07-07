@@ -82,7 +82,9 @@ let jobsMap={};
 let _notesEntryId=null;
 
 async function init(){
-  const jobs=await api('/api/v1/jobs?limit=100');
+  let jobs=[];
+  try{ jobs=await api('/api/v1/jobs?limit=100'); }
+  catch(e){ showToast('Jobs load failed: '+e.message,'error'); }
   jobsMap=Object.fromEntries(jobs.map(j=>[j.id,j]));
   const sel=document.getElementById('job-filter');
   jobs.forEach(j=>{
@@ -100,10 +102,16 @@ async function loadShortlist(){
   const jobId=document.getElementById('job-filter').value;
   const status=document.getElementById('status-filter').value;
   const minScore=document.getElementById('score-filter').value||0;
-  let url=`/api/v1/shortlist?limit=200&min_score=${minScore}`;
+  let url=`/api/v1/shortlist?limit=1000&min_score=${minScore}`;
   if(jobId)url+=`&job_id=${jobId}`;
   if(status)url+=`&status=${status}`;
-  let entries=await api(url);
+  let entries;
+  try{ entries=await api(url); }
+  catch(e){
+    document.getElementById('sl-table-body').innerHTML=
+      `<div class="empty-state"><p>Couldn't load the shortlist: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadShortlist()" style="margin-top:10px">Retry</button></div>`;
+    return;
+  }
   // Hide candidates we have no way to contact (no valid email or mobile),
   // unless the owner unticks the box to review them.
   const hideNoContact=document.getElementById('hide-nocontact').checked;
@@ -115,10 +123,14 @@ async function loadShortlist(){
     body.innerHTML='<div class="empty-state"><div class="empty-state-icon">◈</div><p>No entries match this filter.</p></div>';return;
   }
 
+  // Bulk name lookup via ids= (old slice(0,60) left rows 61+ as "#id" with no
+  // contact buttons). Chunked to keep URLs sane.
   const candIds=[...new Set(entries.map(e=>e.candidate_id))];
   const candMap={};
-  await Promise.all(candIds.slice(0,60).map(async id=>{
-    try{candMap[id]=await api('/api/v1/candidates/'+id)}catch(e){}
+  const chunks=[];
+  for(let i=0;i<candIds.length;i+=150)chunks.push(candIds.slice(i,i+150));
+  await Promise.all(chunks.map(async ids=>{
+    try{(await api('/api/v1/candidates?ids='+ids.join(','))).forEach(c=>{candMap[c.id]=c})}catch(e){}
   }));
 
   body.innerHTML=`<div class="table-wrap"><table>

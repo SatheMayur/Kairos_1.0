@@ -26,6 +26,7 @@ class ResumeDoc(Base):
     content_type: Mapped[Optional[str]] = mapped_column(String(120))
     # The phone or email address it arrived from (for WhatsApp / email sources).
     from_contact: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
 
     text: Mapped[Optional[str]] = mapped_column(Text)
     # sha256 of the normalized text — used to catch the same CV arriving twice.

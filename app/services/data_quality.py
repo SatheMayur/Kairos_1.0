@@ -33,6 +33,35 @@ def _valid_email(email: str | None) -> bool:
     return bool(email and _EMAIL_RE.match(email.strip()))
 
 
+# RFC-reserved / documentation-only domains. An address here is by definition
+# not a real person's mailbox — mailing it only produces bounces.
+_RESERVED_EMAIL_DOMAINS = {"example.com", "example.org", "example.net"}
+_RESERVED_EMAIL_TLDS = (".example", ".test", ".invalid", ".localhost")
+
+
+def is_placeholder_email(email: str | None) -> bool:
+    """True when the address is syntactically fine but on a reserved domain
+    (example.com etc.) — i.e. demo/mock data, never a deliverable mailbox."""
+    e = (email or "").strip().lower()
+    if not _EMAIL_RE.match(e):
+        return False
+    domain = e.rsplit("@", 1)[1]
+    return domain in _RESERVED_EMAIL_DOMAINS or domain.endswith(_RESERVED_EMAIL_TLDS)
+
+
+def is_synthetic_candidate(candidate) -> bool:
+    """Mock/demo record that must NEVER be contacted on a real channel.
+
+    Mock adapters stamp source_ref 'mock-…' and emails on example.com; if such
+    rows ever leak into the live DB (e.g. a test run touching the real database),
+    this is the last line of defence that keeps outreach from emailing them —
+    or worse, WhatsApping the random phone numbers they carry."""
+    ref = getattr(candidate, "source_ref", None) or ""
+    if ref.startswith("mock-"):
+        return True
+    return is_placeholder_email(getattr(candidate, "email", None))
+
+
 def is_reachable_contact(email: str | None = None,
                          phone: str | None = None,
                          whatsapp: str | None = None) -> bool:

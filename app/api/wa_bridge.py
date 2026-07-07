@@ -85,11 +85,31 @@ async def poll_queue(
     conn_row = await db.get(WaConnection, 1)
     if conn_row:
         conn_row.last_poll_at = now      # bridge heartbeat
-    for r in rows:                       # claim: stops the next poll re-sending these
-        r.last_retry_at = now
-        r.retry_count = (r.retry_count or 0) + 1
-    await db.commit()                    # persist the claim before the bridge can re-poll
-    return [{"id": r.id, "phone": r.phone, "message": r.message} for r in rows]
+
+    # ── Just-in-time validation: check live job/candidate state ────────────
+    # Messages for closed/paused jobs or rejected/hired candidates are
+    # CANCELLED here and never sent. Legacy rows (no job_id) pass through.
+    from app.services.wa_queue_validator import validate_queue_item
+
+    valid_rows = []
+    for r in rows:
+        is_valid, cancel_reason = await validate_queue_item(
+            db, job_id=r.job_id, candidate_id=r.candidate_id,
+        )
+        if is_valid:
+            r.last_retry_at = now        # claim: stops the next poll re-sending
+            r.retry_count = (r.retry_count or 0) + 1
+            valid_rows.append(r)
+        else:
+            r.status = WAQueueStatus.CANCELLED
+            r.cancel_reason = cancel_reason
+            logger.warning(
+                "WA queue item %d CANCELLED at poll time: %s (phone=%s job=%s candidate=%s)",
+                r.id, cancel_reason, r.phone, r.job_id, r.candidate_id,
+            )
+
+    await db.commit()                    # persist claims + cancellations
+    return [{"id": r.id, "phone": r.phone, "message": r.message} for r in valid_rows]
 
 
 @router.get("/command")
@@ -224,8 +244,15 @@ async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
         select(OutreachLog).where(OutreachLog.channel == OutreachChannel.WHATSAPP)
     )
     wa_logs = ol_res.scalars().all()
-    interested = sum(1 for l in wa_logs if l.reply_text and any(
-        kw in (l.reply_text or "").lower() for kw in ["yes","haan","interested","ok","sure"]))
+    # Whole-word + negation-aware: the old substring check counted
+    # "No, not interested" as interested ("interested" is a substring).
+    import re as _re
+    _neg = _re.compile(r"not\s+interested|no\s+interest|don'?t\s+want|not\s+looking")
+    _pos = _re.compile(r"\b(?:yes|haan|interested|ok|okay|sure)\b")
+    interested = sum(
+        1 for l in wa_logs
+        if l.reply_text and not _neg.search(l.reply_text.lower()) and _pos.search(l.reply_text.lower())
+    )
 
     # "Candidates replied" = anyone who has sent us an inbound message. Count
     # distinct candidates with an inbound in a conversation (covers people who
@@ -251,10 +278,12 @@ async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
 # NEEDS_HUMAN is handled separately (attention flag wins the badge), so it is
 # deliberately not ranked here.
 _STAGE_RANK = {
-    "PENDING": 1, "NEW": 1, "NEW_LEAD": 1, "NOT_INTERESTED": 1, "CONTACTED": 2, "ACTIVE": 3,
+    "PENDING": 1, "NEW": 1, "NEW_LEAD": 1, "NOT_INTERESTED": 1, "SHORTLISTED": 2, "CONTACTED": 2,
+    "ACTIVE": 3, "QUERY_PENDING": 3, "SCHEDULING": 6, "REJECTED": 1, "NOT_SUITABLE": 1, "DROPPED": 1,
     "INTERESTED": 4, "RESUME_REQUESTED": 4, "RESUME_RECEIVED": 5, "DETAILS_REQUESTED": 5,
-    "DETAILS_PENDING": 5, "DETAILS_RECEIVED": 6, "QUERY_PENDING": 3, "INTERVIEW_PENDING": 6,
-    "INTERVIEW_SCHEDULED": 7, "INTERVIEW_CONFIRMED": 7, "SELECTED": 8, "HIRED": 9, "JOINED": 9,
+    "DETAILS_PENDING": 5, "DETAILS_RECEIVED": 6, "INTERVIEW_PENDING": 6,
+    "INTERVIEW_SCHEDULED": 7, "INTERVIEW_CONFIRMED": 7, "INTERVIEW_COMPLETED": 7,
+    "SELECTED": 8, "OFFER_SENT": 8, "HIRED": 9, "JOINED": 9,
 }
 
 
@@ -306,6 +335,13 @@ def _name_unconfirmed(candidate: Candidate | None, phone: str | None, reply_text
     return bool(candidate and is_placeholder_name(candidate.name, phone) and not extract_name_from_text(reply_text))
 
 
+def _get_latest_activity(r: dict) -> str:
+    # Get the newest timestamp among replied_at, sent_at, created_at
+    timestamps = [r.get("replied_at"), r.get("sent_at"), r.get("created_at")]
+    valid = [ts for ts in timestamps if ts]
+    return max(valid) if valid else ""
+
+
 def _collapse_threads(rows: list[dict]) -> list[dict]:
     """Collapse a flat list of outreach-message / conversation rows into ONE row
     per WhatsApp contact — an inbox shows threads, not individual messages.
@@ -323,8 +359,14 @@ def _collapse_threads(rows: list[dict]) -> list[dict]:
 
     collapsed: list[dict] = []
     for thread in groups.values():
-        thread.sort(key=lambda r: r.get("created_at") or "")          # oldest → newest
-        rep = dict(thread[-1])                                          # newest = representative
+        thread.sort(key=lambda r: _get_latest_activity(r) or "")          # oldest → newest activity
+        rep = dict(thread[-1])                                            # representative message
+        
+        # Calculate the overall latest activity timestamp for this entire thread
+        thread_latest = max((_get_latest_activity(r) for r in thread), default="")
+        rep["last_activity_at"] = thread_latest
+        rep["sent_at"] = thread_latest                                    # display time on row
+        
         best = max(thread, key=lambda r: _STAGE_RANK.get((r.get("pipeline_status") or "").upper(), 0))
         rep["pipeline_status"] = best.get("pipeline_status") or rep.get("pipeline_status") or ""
         if any((r.get("pipeline_status") or "").upper() == "NEEDS_HUMAN" for r in thread):
@@ -333,7 +375,7 @@ def _collapse_threads(rows: list[dict]) -> list[dict]:
         rep["message_count"] = len(thread)
         collapsed.append(rep)
 
-    collapsed.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    collapsed.sort(key=lambda r: r.get("last_activity_at") or "", reverse=True)
     return collapsed
 
 
@@ -352,8 +394,11 @@ def get_recruitment_status_display(status_str: str) -> str:
         "SHORTLISTED": "Shortlisted",
         "NOT_SUITABLE": "Not Suitable",
         "INTERVIEW_PENDING": "Interview Pending",
-        "INTERVIEW_SCHEDULED": "Interview Confirmed",
+        # SCHEDULED means a slot was proposed/booked — "Confirmed" is only when
+        # the candidate actually confirmed (separate status).
+        "INTERVIEW_SCHEDULED": "Interview Scheduled",
         "INTERVIEW_CONFIRMED": "Interview Confirmed",
+        "SCHEDULING": "Scheduling",
         "INTERVIEW_COMPLETED": "Interview Completed",
         "SELECTED": "Selected",
         "REJECTED": "Rejected",
@@ -373,6 +418,16 @@ def get_next_action_display(status_str: str) -> str:
     val = str(status_str).upper()
     if val in ("INTERVIEW_CONFIRMED", "INTERVIEW_SCHEDULED"):
         return "Interview scheduled"
+    elif val == "INTERVIEW_COMPLETED":
+        return "Log interview outcome"
+    elif val in ("SELECTED", "OFFER_SENT"):
+        return "Complete offer / joining"
+    elif val in ("DETAILS_PENDING", "DETAILS_REQUESTED"):
+        return "Waiting for candidate details"
+    elif val == "SCHEDULING":
+        return "Scheduling in progress"
+    elif val == "NO_RESPONSE":
+        return "No response — consider follow-up"
     elif val == "INTERVIEW_PENDING":
         return "Waiting for candidate to pick slot"
     elif val == "QUERY_PENDING":
@@ -422,6 +477,9 @@ def get_ai_understanding(status_str: str, last_intent: str | None) -> str:
     # A closed conversation is not "in chat"/"waiting" — say so plainly.
     if val == "CLOSED":
         return "Conversation closed"
+    # CONTACTED with no reply yet is not "in chat" — don't fabricate activity.
+    if val in ("CONTACTED", "PENDING", "NEW_LEAD", "SHORTLISTED", "NO_RESPONSE"):
+        return "No reply from candidate yet"
     if val in ("INTERVIEW_CONFIRMED", "INTERVIEW_SCHEDULED"):
         return "Candidate confirmed interview"
     elif val == "INTERESTED":
@@ -437,6 +495,68 @@ def get_ai_understanding(status_str: str, last_intent: str | None) -> str:
     elif val == "REJECTED":
         return "Candidate not suitable"
     return "Candidate is in chat"
+
+
+# ── Official WhatsApp Cloud API settings (UI-managed, secrets never returned) ──
+
+@router.get("/cloud-settings")
+async def wa_cloud_settings_status(db: AsyncSession = Depends(get_db)):
+    from app.services.app_settings import get_setting
+    token = (await get_setting(db, "wa_cloud_access_token")) or settings.wa_cloud_access_token
+    phone_id = (await get_setting(db, "wa_cloud_phone_number_id")) or settings.wa_cloud_phone_number_id
+    template = (await get_setting(db, "wa_cloud_outreach_template")) or settings.wa_cloud_outreach_template
+    return {"configured": bool(token and phone_id),
+            "phone_number_id": phone_id or None,
+            "template": template or None}
+
+
+@router.post("/cloud-settings")
+async def wa_cloud_settings_save(payload: dict, db: AsyncSession = Depends(get_db)):
+    """Save Meta Cloud API credentials from the UI. Accepts any subset of:
+    access_token, phone_number_id, template, lang."""
+    from app.services.app_settings import set_setting
+    mapping = {"access_token": "wa_cloud_access_token",
+               "phone_number_id": "wa_cloud_phone_number_id",
+               "template": "wa_cloud_outreach_template",
+               "lang": "wa_cloud_template_lang"}
+    saved = []
+    for field, key in mapping.items():
+        val = (payload.get(field) or "").strip()
+        if val:
+            await set_setting(db, key, val)
+            saved.append(field)
+    if not saved:
+        raise HTTPException(status_code=422, detail="Kuch bhi save karne ko nahi mila — token ya phone number ID paste karo.")
+    await db.commit()
+    return {"saved": saved}
+
+
+@router.post("/cloud-settings/test")
+async def wa_cloud_settings_test(payload: dict, db: AsyncSession = Depends(get_db)):
+    """Send a real test message via the OFFICIAL Cloud API to the given number."""
+    to = (payload.get("to") or "").strip()
+    if not to:
+        raise HTTPException(status_code=422, detail="Test ke liye apna number do (jise Meta test recipients mein add kiya hai).")
+    from app.services.whatsapp_openclaw import _cloud_creds, _cloud_configured_creds, _cloud_post
+    from app.utils.phone import normalize_indian_mobile
+    creds = await _cloud_creds(db)
+    if not _cloud_configured_creds(creds):
+        raise HTTPException(status_code=422, detail="Pehle Access Token aur Phone Number ID save karo.")
+    mobile = normalize_indian_mobile(to)
+    if not mobile:
+        raise HTTPException(status_code=422, detail="Valid Indian mobile do.")
+    # Meta's pre-approved hello_world template works on the sandbox/test number
+    # without any custom template approval.
+    msg_id, err = await _cloud_post({
+        "messaging_product": "whatsapp", "to": f"91{mobile}",
+        "type": "template",
+        "template": {"name": "hello_world", "language": {"code": "en_US"}},
+    }, creds)
+    if msg_id:
+        return {"ok": True, "message_id": msg_id,
+                "note": "hello_world template bheja — phone par check karo!"}
+    return {"ok": False, "error": err,
+            "hint": "131030 = apna number Meta app ke 'To' recipients mein add karo; 401/190 = token galat/expire."}
 
 
 @router.get("/dashboard/conversations")
@@ -760,18 +880,36 @@ async def bridge_disconnect(
 
 @router.post("/dashboard/retry")
 async def wa_retry_failed(db: AsyncSession = Depends(get_db)):
-    """Re-queue failed messages for immediate retry (called from dashboard)."""
+    """Re-queue failed messages for immediate retry (called from dashboard).
+
+    Just-in-time validation: messages for closed/paused jobs or rejected/hired
+    candidates are CANCELLED instead of retried — never send stale outreach.
+    """
+    from app.services.wa_queue_validator import validate_queue_item
+
     res = await db.execute(
         select(WAQueue).where(WAQueue.status == WAQueueStatus.FAILED)
     )
     failed = res.scalars().all()
     retried = 0
+    cancelled = 0
     for msg in failed:
-        msg.status = WAQueueStatus.PENDING
-        msg.error = None
-        retried += 1
+        is_valid, cancel_reason = await validate_queue_item(
+            db, job_id=msg.job_id, candidate_id=msg.candidate_id,
+        )
+        if is_valid:
+            msg.status = WAQueueStatus.PENDING
+            msg.error = None
+            retried += 1
+        else:
+            msg.status = WAQueueStatus.CANCELLED
+            msg.cancel_reason = cancel_reason
+            cancelled += 1
+            logger.info(
+                "WA retry CANCELLED for item %d: %s", msg.id, cancel_reason,
+            )
     await db.commit()
-    return {"retried": retried}
+    return {"retried": retried, "cancelled": cancelled}
 
 
 @router.post("/dashboard/relink")
@@ -856,7 +994,67 @@ async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db)):
     if not phone or not message:
         raise HTTPException(status_code=422, detail="phone and message required")
     from app.services.whatsapp_openclaw import send_whatsapp
-    result = await send_whatsapp(phone, message, db=db)
+    
+    # 1. Queue/Send the WhatsApp message (assigning job_id and candidate_id where possible)
+    from app.models.candidate import Candidate
+    from app.utils.phone import normalize_indian_mobile
+    mobile = normalize_indian_mobile(phone)
+    candidate = None
+    job_id = None
+    candidate_id = None
+    if mobile:
+        cand_res = await db.execute(
+            select(Candidate).where(
+                or_(
+                    Candidate.phone.contains(mobile),
+                    Candidate.whatsapp.contains(mobile)
+                )
+            )
+        )
+        candidate = cand_res.scalars().first()
+        if candidate:
+            candidate_id = candidate.id
+            from app.models.shortlist import ShortlistEntry
+            entry = (await db.execute(
+                select(ShortlistEntry).where(ShortlistEntry.candidate_id == candidate.id)
+                .order_by(ShortlistEntry.id.desc())
+            )).scalars().first()
+            if entry:
+                job_id = entry.job_id
+
+    result = await send_whatsapp(phone, message, db=db, job_id=job_id, candidate_id=candidate_id)
     if result:
+        # 2. Update Conversation history and last activity timestamp
+        if candidate and job_id:
+            try:
+                from app.models.conversation import Conversation
+                conv = (await db.execute(
+                    select(Conversation).where(
+                        Conversation.candidate_id == candidate.id,
+                        Conversation.job_id == job_id
+                    )
+                )).scalar_one_or_none()
+                
+                if not conv:
+                    conv = Conversation(
+                        candidate_id=candidate.id,
+                        job_id=job_id,
+                        history=[],
+                        status="ACTIVE"
+                    )
+                    db.add(conv)
+                
+                # Append outbound turn to memory history
+                from datetime import datetime as _dt
+                now_iso = _dt.utcnow().isoformat()
+                thread = list(conv.history or [])
+                thread.append({"dir": "out", "text": message[:600], "ts": now_iso})
+                conv.history = thread[-20:]
+                conv.updated_at = _dt.utcnow()
+                
+                # Also commit changes
+                await db.commit()
+            except Exception as exc:
+                logger.warning("Could not update Conversation history on manual send: %s", exc)
         return {"queued": True, "id": result}
     raise HTTPException(status_code=502, detail="Failed to queue message")

@@ -177,6 +177,14 @@ async def _auto_import_candidates_for_job(
 
 async def _bg_auto_source_job(job_id: int) -> None:
     """Background task: run live Apna sourcing for a newly-created job."""
+    import os
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        # This task runs on AsyncSessionLocal — the REAL database — while tests
+        # use an isolated in-memory one. Under pytest the job_id points at the
+        # test DB, so looking it up here hits an unrelated LIVE job (that exact
+        # collision once sourced 120 mock candidates into the real HR Executive
+        # pipeline and mailed 40 of them). Never run during tests.
+        return
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         try:

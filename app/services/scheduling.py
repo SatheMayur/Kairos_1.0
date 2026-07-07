@@ -190,7 +190,12 @@ async def send_interview_reminders(db: AsyncSession) -> int:
                     + schedule_block(designation=job.title, scheduled_at=interview.scheduled_at)
                     + "\n\nPlease arrive 10 minutes early. 👍"
                 )
-                db.add(WAQueue(phone=wa_phone, message=wa_msg))
+                db.add(WAQueue(
+                    phone=wa_phone,
+                    message=wa_msg,
+                    job_id=job.id,
+                    candidate_id=candidate.id
+                ))
             except Exception:
                 pass
         interview.reminder_sent = True

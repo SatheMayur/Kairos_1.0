@@ -43,6 +43,72 @@
 
 <div style="height:16px"></div>
 
+<!-- Recruitment Velocity & Stage Duration -->
+<div class="card">
+  <div class="card-header"><span class="card-title">⏱ Recruitment Velocity & Stage Duration</span></div>
+  <div class="card-body" id="a-velocity" style="padding: 12px 20px 20px 20px;">
+    <div class="velocity-container" style="display:flex; flex-direction:column; gap:20px;">
+      <!-- Total Velocity Indicators -->
+      <div style="display:flex; gap:16px; flex-wrap:wrap;">
+        <div style="flex:1; min-width:200px; padding:16px; background:var(--bg-overlay); border-radius:6px; border-left:4px solid var(--accent); display:flex; flex-direction:column; gap:6px;">
+          <div style="font-size:11px; text-transform:uppercase; color:var(--text-secondary); font-weight:700;">Average Time to Hire</div>
+          <div style="font-size:24px; font-weight:800; color:var(--accent);"><span id="vel-hire">–</span> <span style="font-size:14px; font-weight:500;">days</span></div>
+          <div style="font-size:12px; color:var(--text-muted);">From shortlisting to final hire decision</div>
+        </div>
+        <div style="flex:1; min-width:200px; padding:16px; background:var(--bg-overlay); border-radius:6px; border-left:4px solid var(--red); display:flex; flex-direction:column; gap:6px;">
+          <div style="font-size:11px; text-transform:uppercase; color:var(--text-secondary); font-weight:700;">Average Time to Reject</div>
+          <div style="font-size:24px; font-weight:800; color:var(--red);"><span id="vel-reject">–</span> <span style="font-size:14px; font-weight:500;">days</span></div>
+          <div style="font-size:12px; color:var(--text-muted);">From shortlisting to rejection/dropped stage</div>
+        </div>
+      </div>
+
+      <!-- Stage Transition Steps -->
+      <div>
+        <div style="font-size:13px; font-weight:700; color:var(--text-secondary); margin-bottom:12px;">Average Stage Duration (Time-in-Stage)</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; background:var(--bg-overlay); padding:20px; border-radius:6px;">
+          
+          <!-- Shortlisted to Contacted -->
+          <div style="flex:1; min-width:120px; text-align:center;">
+            <div style="font-size:20px; font-weight:800; color:var(--blue);"><span id="trans-contact">–</span> <span style="font-size:12px; font-weight:500;">days</span></div>
+            <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-top:4px;">Sourcing</div>
+            <div style="font-size:11px; color:var(--text-muted);">Shortlisted → Contacted</div>
+          </div>
+          
+          <div style="color:var(--text-muted); font-size:18px; display:flex; align-items:center; justify-content:center;">➔</div>
+
+          <!-- Contacted to Interested -->
+          <div style="flex:1; min-width:120px; text-align:center;">
+            <div style="font-size:20px; font-weight:800; color:var(--yellow);"><span id="trans-interest">–</span> <span style="font-size:12px; font-weight:500;">days</span></div>
+            <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-top:4px;">Engagement</div>
+            <div style="font-size:11px; color:var(--text-muted);">Contacted → Interested</div>
+          </div>
+
+          <div style="color:var(--text-muted); font-size:18px; display:flex; align-items:center; justify-content:center;">➔</div>
+
+          <!-- Interested to Interview -->
+          <div style="flex:1; min-width:120px; text-align:center;">
+            <div style="font-size:20px; font-weight:800; color:var(--purple,#a78bfa);"><span id="trans-interview">–</span> <span style="font-size:12px; font-weight:500;">days</span></div>
+            <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-top:4px;">Scheduling</div>
+            <div style="font-size:11px; color:var(--text-muted);">Interested → Scheduled</div>
+          </div>
+
+          <div style="color:var(--text-muted); font-size:18px; display:flex; align-items:center; justify-content:center;">➔</div>
+
+          <!-- Interview to Hired -->
+          <div style="flex:1; min-width:120px; text-align:center;">
+            <div style="font-size:20px; font-weight:800; color:var(--accent);"><span id="trans-hire">–</span> <span style="font-size:12px; font-weight:500;">days</span></div>
+            <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-top:4px;">Decision</div>
+            <div style="font-size:11px; color:var(--text-muted);">Scheduled → Hired</div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="height:16px"></div>
+
 <!-- Outreach effectiveness -->
 <div class="grid-2">
   <div class="card" style="margin-bottom:0">
@@ -89,12 +155,23 @@ async function loadAnalytics() {
     renderSummary(d.summary);
     renderFunnel(d.funnel);
     renderScores(d.score_distribution);
+    renderVelocity(d.velocity);
     renderOutreach(d.outreach);
     renderSources(d.sources);
     renderJobs(d.jobs);
   } catch(e) {
     showToast('Failed to load analytics: ' + e.message, 'error');
   }
+}
+
+function renderVelocity(v) {
+  if (!v) return;
+  document.getElementById('vel-hire').textContent = v.avg_time_to_hire_days;
+  document.getElementById('vel-reject').textContent = v.avg_time_to_reject_days;
+  document.getElementById('trans-contact').textContent = v.shortlist_to_contact_days;
+  document.getElementById('trans-interest').textContent = v.contact_to_interest_days;
+  document.getElementById('trans-interview').textContent = v.interest_to_interview_days;
+  document.getElementById('trans-hire').textContent = v.interview_to_hire_days;
 }
 
 function renderSummary(s) {

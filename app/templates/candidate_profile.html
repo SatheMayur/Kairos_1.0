@@ -209,6 +209,8 @@ async function loadConversation() {
   try {
     const d = await api('/api/v1/candidates/'+CAND_ID+'/conversation');
     if (!d.exists) return;
+    // Guard: never render a thread that isn't explicitly linked to THIS candidate.
+    if (d.candidate_id != null && Number(d.candidate_id) !== Number(CAND_ID)) return;
     document.getElementById('c-conv-card').style.display = 'block';
     const st = document.getElementById('c-conv-status');
     st.textContent = (d.needs_human ? 'Needs you' : (d.status || '')).replace(/_/g,' ');
@@ -216,12 +218,42 @@ async function loadConversation() {
       : d.status === 'SCHEDULING' ? 'badge-purple'
       : d.status === 'NOT_INTERESTED' ? 'badge-red' : 'badge-green');
     const col = d.collected || {};
-    const labels = {expected_ctc:'Expected CTC', current_ctc:'Current CTC', notice_period:'Notice', location:'Location', availability:'Availability'};
+    // Every fact the agent has extracted from the chat lives HERE as a structured
+    // chip — the thread below shows only the actual WhatsApp messages.
+    const labels = {
+      full_name:'Name', stated_phone:'Phone (stated in chat)', designation:'Designation',
+      total_experience:'Experience', current_company:'Company', current_ctc:'Current CTC',
+      expected_ctc:'Expected CTC', notice_period:'Notice', joining_month:'Joining',
+      reason_for_change:'Reason for change', location:'Location',
+      location_comfort:'Location OK', age:'Age', availability:'Availability'
+    };
     const chips = Object.keys(labels).filter(k=>col[k]).map(k=>`<span class="badge badge-blue" style="font-size:10px">${esc(labels[k])}: ${esc(col[k])}</span>`).join('');
     document.getElementById('c-conv-collected').innerHTML = chips || '<span class="text-muted text-sm">No details collected yet</span>';
+    // When the candidate has more than one thread (e.g. they first messaged
+    // from a different number and the records were merged), draw a divider
+    // where each later thread begins so old messages aren't read as current.
+    let lastThread = null;
     document.getElementById('c-conv-thread').innerHTML = (d.history||[]).map(h=>{
+      let divider = '';
+      if ((d.thread_count||1) > 1 && h.thread != null && h.thread !== lastThread) {
+        if (lastThread != null) {
+          const th = (d.threads||[])[h.thread] || {};
+          let when = '';
+          if (th.started_at) {
+            const t = new Date(th.started_at);
+            if (!isNaN(t)) when = ' · ' + t.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
+          }
+          divider = `<div style="align-self:center;display:flex;align-items:center;gap:8px;width:100%;margin:10px 0 4px;color:var(--text-muted);font-size:10.5px"><span style="flex:1;border-top:1px dashed var(--border-default)"></span>New conversation started${esc(when)}<span style="flex:1;border-top:1px dashed var(--border-default)"></span></div>`;
+        }
+        lastThread = h.thread;
+      }
       const inbound = h.dir === 'in';
-      return `<div style="align-self:${inbound?'flex-start':'flex-end'};max-width:80%;background:${inbound?'var(--bg-surface)':'var(--accent-dim)'};border:1px solid ${inbound?'var(--border-default)':'var(--accent-border)'};border-radius:10px;padding:7px 11px;font-size:12px;color:var(--text-secondary)">${esc(h.text)}</div>`;
+      let ts = '';
+      if (h.ts) {
+        const t = new Date(h.ts);
+        if (!isNaN(t)) ts = `<div style="font-size:9.5px;color:var(--text-muted);margin-top:3px;text-align:right">${t.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</div>`;
+      }
+      return divider + `<div style="align-self:${inbound?'flex-start':'flex-end'};max-width:80%;background:${inbound?'var(--bg-surface)':'var(--accent-dim)'};border:1px solid ${inbound?'var(--border-default)':'var(--accent-border)'};border-radius:10px;padding:7px 11px;font-size:12px;color:var(--text-secondary)">${esc(h.text)}${ts}</div>`;
     }).join('');
   } catch(e) { /* non-blocking */ }
 }
@@ -262,6 +294,7 @@ function renderProfile(d) {
   actionsEl.innerHTML = `
     ${phone ? `<a href="https://wa.me/91${phone.replace(/\D/g,'').slice(-10)}" target="_blank" class="btn btn-secondary btn-sm">💬 WhatsApp</a>` : ''}
     ${d.email ? `<a href="mailto:${esc(d.email)}" class="btn btn-secondary btn-sm">✉ Email</a>` : ''}
+    ${d.resume_url ? `<a href="${esc(d.resume_url)}" target="_blank" download class="btn btn-secondary btn-sm">📄 View Resume</a>` : ''}
   `;
 
   // Jobs / shortlist
@@ -274,7 +307,7 @@ function renderProfile(d) {
     const sEl = document.getElementById('c-strengths');
     sEl.innerHTML = withAI.ai_strengths.map(s=>`<div style="font-size:12px;color:var(--accent)">✓ ${esc(s)}</div>`).join('') || '<span class="text-muted text-sm">–</span>';
     const cEl = document.getElementById('c-concerns');
-    cEl.innerHTML = withAI.ai_concerns.map(c=>`<div style="font-size:12px;color:var(--red)">⚠ ${esc(c)}</div>`).join('') || '<span class="text-muted text-sm">None</span>';
+    cEl.innerHTML = (withAI.ai_concerns||[]).map(c=>`<div style="font-size:12px;color:var(--red)">⚠ ${esc(c)}</div>`).join('') || '<span class="text-muted text-sm">None</span>';
     if (withAI.ai_reasoning) {
       const r = document.getElementById('c-reasoning');
       r.textContent = withAI.ai_reasoning;
@@ -409,7 +442,11 @@ async function profSendWA() {
   try {
     const d = await api('/api/v1/candidates/'+CAND_ID+'/profile');
     const phone = d.whatsapp || d.phone || '';
-    if (!phone) { showToast('Candidate has no phone number', 'error'); return; }
+    if (!phone) {
+      showToast('Candidate has no phone number', 'error');
+      btn.disabled = false; btn.textContent = '📤 Send';   // was stuck on "Sending…"
+      return;
+    }
     await api('/api/v1/wa/dashboard/send', {method:'POST', body:{phone, message: msg}});
     result.innerHTML = '<div class="alert alert-success">✓ Message queued — will be sent in a few seconds.</div>';
     result.style.display = 'block';

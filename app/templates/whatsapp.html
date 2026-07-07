@@ -732,6 +732,7 @@
 <script>
 // ─── State ──────────────────────────────────────────────────────────────
 let waConversations = [];
+let waDedupedConversations = [];
 let waStatus = '';
 let waPollTimer = null;
 let waSelectedId = null;
@@ -860,6 +861,123 @@ async function waLoadStats() {
 }
 
 // ─── Conversations ──────────────────────────────────────────────────────
+// Helper: Normalize any Indian phone number format into bare 10 digits
+function normalizePhoneNumber(phone) {
+  if (!phone) return '';
+  let clean = String(phone).replace(/[\s\-\(\)\+\.\,]/g, '');
+  if (clean.length === 11 && clean.startsWith('0')) {
+    clean = clean.substring(1);
+  }
+  if (clean.length === 12 && clean.startsWith('91')) {
+    clean = clean.substring(2);
+  } else if (clean.length === 13 && clean.startsWith('091')) {
+    clean = clean.substring(3);
+  }
+  if (clean.length === 10 && /^[6-9]/.test(clean)) {
+    return clean;
+  }
+  return clean.length >= 10 ? clean.substring(clean.length - 10) : clean;
+}
+
+// Helper: Generate a stable grouping key for each unique conversation
+function getConversationGroupKey(c) {
+  if (!c) return '';
+  const waId = c.wa_account_id || c.whatsapp_account_id || 'default';
+  const phone = normalizePhoneNumber(c.candidate_phone || c.candidate_reply_phone || '');
+  if (phone) {
+    return waId + '_' + phone;
+  }
+  return waId + '_cand_' + c.candidate_id;
+}
+
+// Helper: Safely get the latest activity timestamp (in ms) from all possible fields
+function getConversationLastActivity(c) {
+  if (!c) return 0;
+  let timestamps = [];
+  if (c.last_activity_at) timestamps.push(new Date(c.last_activity_at).getTime());
+  if (c.updated_at) timestamps.push(new Date(c.updated_at).getTime());
+  if (c.latest_message_time) timestamps.push(new Date(c.latest_message_time).getTime());
+  if (c.last_message_at) timestamps.push(new Date(c.last_message_at).getTime());
+  if (c.sent_at) timestamps.push(new Date(c.sent_at).getTime());
+  if (c.replied_at) timestamps.push(new Date(c.replied_at).getTime());
+  if (c.created_at) timestamps.push(new Date(c.created_at).getTime());
+  if (c.history && Array.isArray(c.history)) {
+    c.history.forEach(h => {
+      if (h.ts) timestamps.push(new Date(h.ts).getTime());
+    });
+  }
+  const valid = timestamps.filter(t => !isNaN(t));
+  return valid.length ? Math.max(...valid) : 0;
+}
+
+// Helper: Deduplicate conversations globally by grouping by phone/account
+function dedupeConversations(conversations) {
+  if (!Array.isArray(conversations)) return [];
+  const groups = {};
+  conversations.forEach(c => {
+    const key = getConversationGroupKey(c);
+    if (!groups[key]) {
+      groups[key] = [];
+    }
+    groups[key].push(c);
+  });
+
+  const deduped = [];
+  Object.keys(groups).forEach(key => {
+    const thread = groups[key];
+    thread.sort((a, b) => getConversationLastActivity(b) - getConversationLastActivity(a));
+    const rep = Object.assign({}, thread[0]); // newest = representative
+    
+    // Combine names if there are different candidates sharing the phone number
+    const names = [...new Set(thread.map(t => waDisplayName(t)).filter(Boolean))];
+    if (names.length > 1) {
+      rep.candidate_name = names.join(' & ');
+    }
+
+    // Combine job titles if the candidate applied to multiple jobs
+    const jobs = [...new Set(thread.map(t => t.job_title).filter(Boolean))];
+    if (jobs.length > 1) {
+      rep.job_title = jobs.join(' & ');
+    }
+    
+    // Merge history arrays if present to show the full conversation history
+    let mergedHistory = [];
+    thread.forEach(entry => {
+      if (entry.history && Array.isArray(entry.history)) {
+        mergedHistory = mergedHistory.concat(entry.history);
+      }
+    });
+    
+    // Deduplicate history turns based on timestamp, direction, and text snippet
+    const seenTurns = new Set();
+    const uniqueHistory = [];
+    mergedHistory.forEach(turn => {
+      const turnKey = (turn.ts || '') + '_' + (turn.dir || '') + '_' + (turn.text || '').substring(0, 100);
+      if (!seenTurns.has(turnKey)) {
+        seenTurns.add(turnKey);
+        uniqueHistory.push(turn);
+      }
+    });
+    
+    // Sort history chronologically
+    uniqueHistory.sort((a, b) => new Date(a.ts || 0) - new Date(b.ts || 0));
+    rep.history = uniqueHistory;
+
+    deduped.push(rep);
+  });
+
+  return deduped;
+}
+
+// Helper: Sort conversation array by latest activity time descending
+function sortConversationsByLatestActivity(conversations) {
+  if (!Array.isArray(conversations)) return [];
+  return conversations.sort((a, b) => {
+    return getConversationLastActivity(b) - getConversationLastActivity(a);
+  });
+}
+
+// ─── Conversations ──────────────────────────────────────────────────────
 async function waLoadConversations() {
   const listBody = document.getElementById('wa-list-body');
   try {
@@ -920,7 +1038,7 @@ function waFilter() {
   const stageFilter = document.getElementById('wa-filter-stage').value;
   const jobFilter = document.getElementById('wa-filter-job').value;
 
-  const filtered = waConversations.filter(c => {
+  let filtered = waConversations.filter(c => {
     const phoneText = c.candidate_phone || c.candidate_reply_phone || '';
     const matchSearch = !search ||
       (c.candidate_name || '').toLowerCase().includes(search) ||
@@ -940,6 +1058,10 @@ function waFilter() {
     }
     return matchSearch && matchStatus && matchStage && matchJob;
   });
+
+  filtered = dedupeConversations(filtered);
+  filtered = sortConversationsByLatestActivity(filtered);
+  waDedupedConversations = filtered;
 
   waRenderList(filtered);
 }
@@ -1016,10 +1138,24 @@ function waTimeAgo(iso) {
 }
 
 // ─── Select / deselect conversation ─────────────────────────────────────
+// Drafts are kept PER conversation so a message (or template) typed for one
+// candidate can never be sent to — or even appear under — a different one.
+const waDrafts = {};
+
 function waSelectConversation(id) {
+  const prevId = waSelectedId;
   waSelectedId = id;
-  const c = waConversations.find(x => String(x.id) === String(id));
+  const c = waDedupedConversations.find(x => String(x.id) === String(id)) || waConversations.find(x => String(x.id) === String(id));
   if (!c) return;
+
+  // Switching candidates: stash the old draft, restore this conversation's own.
+  if (String(prevId) !== String(id)) {
+    const draftEl = document.getElementById('wa-reply-message');
+    if (prevId != null) waDrafts[prevId] = draftEl.value;
+    draftEl.value = waDrafts[id] || '';
+    const tplSel = document.getElementById('wa-template-select');
+    if (tplSel) tplSel.value = '';
+  }
 
   document.getElementById('wa-detail-empty').style.display = 'none';
   document.getElementById('wa-detail-active').style.display = 'flex';
@@ -1083,6 +1219,9 @@ function waSelectConversation(id) {
 }
 
 function waDeselectConversation() {
+  if (waSelectedId != null) {
+    waDrafts[waSelectedId] = document.getElementById('wa-reply-message').value;
+  }
   waSelectedId = null;
   document.getElementById('wa-detail-empty').style.display = 'flex';
   document.getElementById('wa-detail-active').style.display = 'none';
@@ -1090,6 +1229,7 @@ function waDeselectConversation() {
   document.getElementById('wa-info-active').style.display = 'none';
   document.getElementById('wa-inbox').classList.remove('detail-open', 'info-open');
   const msgEl = document.getElementById('wa-reply-message');
+  msgEl.value = '';
   msgEl.disabled = true;
   msgEl.placeholder = 'Type your reply…';
   document.getElementById('wa-reply-btn').disabled = true;
@@ -1257,7 +1397,8 @@ async function waReply() {
       resultEl.innerHTML = '<div class="alert alert-success text-sm">Message queued — will be sent in a few seconds.</div>';
       msgEl.value = '';
       showToast('Reply queued — sending shortly', 'success');
-      setTimeout(waLoadStats, 3000);
+      await waSoftRefresh();
+      setTimeout(waLoadStats, 1000);
     } else {
       const e = await r.json().catch(() => ({}));
       resultEl.innerHTML = '<div class="alert alert-error text-sm">Could not send: ' + esc(e.detail || 'Unknown error') + '</div>';
@@ -1279,7 +1420,10 @@ function waInsertTemplate() {
   if (!val) return;
 
   const c = waSelectedId ? waConversations.find(x => String(x.id) === String(waSelectedId)) : null;
-  const name = c ? waDisplayName(c).split(' ')[0] : '';
+  // Greet by first name only when it looks like a real one — placeholder labels
+  // ("WhatsApp user ••1234") or an empty name fall back to a safe "there".
+  let name = c ? waDisplayName(c).split(' ')[0] : '';
+  if (!name || /whatsapp|user|lead|unknown|•|\d/i.test(name)) name = 'there';
   const job = c ? (c.job_title || 'the position') : 'the position';
 
   const templates = {
@@ -1322,7 +1466,8 @@ async function waSend() {
       resultEl.innerHTML = '<div class="alert alert-success">Message queued — will be sent in a few seconds.</div>';
       document.getElementById('wa-send-phone').value = '';
       document.getElementById('wa-send-message').value = '';
-      setTimeout(waLoadStats, 3000);
+      await waSoftRefresh();
+      setTimeout(waLoadStats, 1000);
     } else {
       const e = await r.json().catch(() => ({}));
       resultEl.innerHTML = '<div class="alert alert-error">Could not send: ' + esc(e.detail || 'Unknown error') + '</div>';
@@ -1367,14 +1512,12 @@ async function waRetryNow() {
   } catch { showToast('Could not retry — please refresh', 'error'); }
 }
 
-// Soft refresh: reload conversations and re-render the open chat so delivery
-// ticks update as the bridge reports new real statuses.
 async function waSoftRefresh() {
   try {
     await waLoadConversations();
     if (waSelectedId != null) {
-      const c = waConversations.find(x => String(x.id) === String(waSelectedId));
-      if (c) waBuildChat(c);
+      const c = waDedupedConversations.find(x => String(x.id) === String(waSelectedId)) || waConversations.find(x => String(x.id) === String(waSelectedId));
+      if (c) waSelectConversation(waSelectedId);
     }
   } catch {}
 }
