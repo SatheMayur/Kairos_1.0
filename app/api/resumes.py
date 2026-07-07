@@ -89,6 +89,42 @@ def _snippet(text: Optional[str], n: int = 220) -> str:
     return s[:n] + ("…" if len(s) > n else "")
 
 
+def _file_type(filename: Optional[str]) -> Optional[str]:
+    """PDF / DOC / DOCX / TXT from the filename extension, else None."""
+    if not filename or "." not in filename:
+        return None
+    ext = filename.rsplit(".", 1)[-1].strip().lower()
+    return {"pdf": "PDF", "doc": "DOC", "docx": "DOCX", "txt": "TXT"}.get(ext)
+
+
+async def _resume_job_map(db: AsyncSession, candidate_ids: list[int]) -> dict[int, dict]:
+    """candidate_id → {job_id, job_title} from that candidate's most recent
+    shortlist entry. Read-only derivation (no schema change): a resume inherits
+    the job folder of the candidate it belongs to. Batched — no N+1.
+
+    TODO(backend, needs approval): to let HR *reassign* a resume to a different
+    job folder, ResumeDoc would need its own nullable job_id column (schema
+    change + migration). Until then the folder is derived from the candidate's
+    pipeline, which is correct for the vast majority of cases.
+    """
+    if not candidate_ids:
+        return {}
+    from app.models.shortlist import ShortlistEntry
+    from app.models.job import Job
+
+    rows = (await db.execute(
+        select(ShortlistEntry.candidate_id, ShortlistEntry.job_id, Job.title, ShortlistEntry.created_at)
+        .join(Job, Job.id == ShortlistEntry.job_id, isouter=True)
+        .where(ShortlistEntry.candidate_id.in_(candidate_ids))
+        .order_by(ShortlistEntry.created_at.asc())
+    )).all()
+    # asc() so the LAST write per candidate wins = most recent shortlist entry.
+    out: dict[int, dict] = {}
+    for cand_id, job_id, title, _created in rows:
+        out[cand_id] = {"job_id": job_id, "job_title": title}
+    return out
+
+
 @router.get("")
 async def list_resumes(
     q: Optional[str] = None,
@@ -96,7 +132,13 @@ async def list_resumes(
     db: AsyncSession = Depends(get_db),
     _user: SessionUser = Depends(get_current_user),
 ):
-    """List Resume Bank entries (newest first). `q` filters by name or text."""
+    """List Resume Bank entries (newest first). `q` filters by name or text.
+
+    Each row also carries the job folder it belongs to (`job_id`/`job_title`,
+    derived from the candidate's pipeline), the original-file availability
+    (`has_file`), and the `file_type` — all additive fields; existing consumers
+    are unaffected.
+    """
     limit = max(1, min(limit, 500))
     stmt = (
         select(ResumeDoc, Candidate)
@@ -105,22 +147,35 @@ async def list_resumes(
     )
     if q:
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Candidate.name.ilike(like), ResumeDoc.text.ilike(like)))
+        stmt = stmt.where(or_(
+            Candidate.name.ilike(like), ResumeDoc.text.ilike(like),
+            ResumeDoc.filename.ilike(like),
+        ))
     stmt = stmt.limit(limit)
 
     rows = (await db.execute(stmt)).all()
+    job_map = await _resume_job_map(
+        db, [doc.candidate_id for doc, _c in rows if doc.candidate_id]
+    )
     out = []
     for doc, cand in rows:
+        job = job_map.get(doc.candidate_id or -1, {})
         out.append({
             "id": doc.id,
             "candidate_id": doc.candidate_id,
             "candidate_name": cand.name if cand else None,
+            "candidate_phone": (cand.phone or cand.whatsapp) if cand else None,
+            "candidate_email": cand.email if cand else None,
             "filename": doc.filename,
+            "file_type": _file_type(doc.filename),
             "source": doc.source,
             "from_contact": doc.from_contact,
             "received_at": doc.received_at.isoformat() if doc.received_at else None,
             "snippet": _snippet(doc.text),
             "download_url": doc.file_path,
+            "has_file": bool(doc.file_path),
+            "job_id": job.get("job_id"),
+            "job_title": job.get("job_title"),
         })
     return out
 

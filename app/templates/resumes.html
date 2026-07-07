@@ -4,54 +4,72 @@
 <div class="topbar">
   <div class="topbar-left">
     <h1>Resume Bank</h1>
-    <p class="text-muted text-sm">Every CV we have on file. Search by name or by anything written in the CV.</p>
+    <p class="text-muted text-sm">CVs organized by job position, with original resume files preserved.</p>
+  </div>
+  <div class="topbar-right">
+    <button class="btn btn-secondary btn-sm" onclick="rbLoad()">↺ Refresh</button>
+    <button class="btn btn-primary btn-sm" onclick="rbOpenUpload()">📤 Upload CV</button>
   </div>
 </div>
 
 <div id="alert-area"></div>
 
-<div class="grid-2" style="margin-bottom:20px">
-  <!-- Upload a CV -->
-  <div class="card">
-    <div class="card-header"><span class="card-title">📄 Add a CV</span></div>
-    <div class="card-body">
-      <p class="text-muted text-sm" style="margin-bottom:12px">
-        Choose a CV file (PDF, Word or text). We read the text out of it and file it
-        under the right person automatically.
-      </p>
-      <div class="form-group">
-        <input type="file" id="cv-file" accept=".pdf,.doc,.docx,.txt" style="width:100%">
-      </div>
-      <button class="btn btn-primary" id="cv-btn" onclick="uploadCV()">📤 Add to Resume Bank</button>
-    </div>
-  </div>
+<!-- Summary cards -->
+<div class="kpi-grid" style="grid-template-columns:repeat(5,1fr)">
+  <div class="kpi"><div class="kpi-label">Total CVs</div><div class="kpi-value" id="rb-k-total">–</div><div class="kpi-sub">on file</div></div>
+  <div class="kpi green"><div class="kpi-label">Job Folders</div><div class="kpi-value" id="rb-k-folders">–</div><div class="kpi-sub">with resumes</div></div>
+  <div class="kpi blue"><div class="kpi-label">Original Files</div><div class="kpi-value" id="rb-k-files">–</div><div class="kpi-sub">viewable / downloadable</div></div>
+  <div class="kpi yellow"><div class="kpi-label">Text Only</div><div class="kpi-value" id="rb-k-textonly">–</div><div class="kpi-sub">no original file</div></div>
+  <div class="kpi red"><div class="kpi-label">Unassigned</div><div class="kpi-value" id="rb-k-unassigned">–</div><div class="kpi-sub">no job linked</div></div>
+</div>
 
-  <!-- Search -->
-  <div class="card">
-    <div class="card-header"><span class="card-title">🔎 Search</span></div>
-    <div class="card-body">
-      <div class="form-group">
-        <label>Search by name or words inside the CV</label>
-        <input type="text" id="cv-search" placeholder="e.g. Kavya, or “Adobe Photoshop”"
-               onkeyup="if(event.key==='Enter')loadResumes()">
-      </div>
-      <button class="btn btn-secondary" onclick="loadResumes()">Search</button>
-      <button class="btn btn-ghost" onclick="document.getElementById('cv-search').value='';loadResumes()">Clear</button>
-    </div>
+<!-- Tabs + search -->
+<div class="rb-bar">
+  <div class="rb-tabs">
+    <button class="rb-tab active" data-view="folders" onclick="rbSetView('folders')">Job Folders</button>
+    <button class="rb-tab" data-view="all" onclick="rbSetView('all')">All CVs</button>
+    <button class="rb-tab" data-view="unassigned" onclick="rbSetView('unassigned')">Unassigned</button>
+    <button class="rb-tab" data-view="recent" onclick="rbSetView('recent')">Recent</button>
+  </div>
+  <div class="rb-search">
+    <input type="text" id="rb-search" placeholder="Search name, phone, email, file, skill, JD text…"
+           oninput="rbRender()">
   </div>
 </div>
 
-<div class="card">
-  <div class="card-header"><span class="card-title">CVs on File</span></div>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>Name</th><th>Where it came from</th><th>File</th><th>Received</th><th></th></tr>
-      </thead>
-      <tbody id="resume-rows">
-        <tr><td colspan="5" style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></td></tr>
-      </tbody>
-    </table>
+<!-- Folder-open header (hidden until a folder is opened) -->
+<div id="rb-folder-head" class="rb-folder-head" style="display:none">
+  <button class="btn btn-ghost btn-sm" onclick="rbCloseFolder()">← Back to Resume Bank</button>
+  <div class="rb-folder-title">
+    <span id="rb-folder-name">—</span>
+    <span class="badge badge-grey" id="rb-folder-count" style="margin-left:8px"></span>
+  </div>
+</div>
+
+<div id="rb-body">
+  <div class="rb-loading"><div class="spinner" style="margin:0 auto 8px"></div><div class="text-sm text-muted">Loading resumes…</div></div>
+</div>
+
+<!-- Upload modal -->
+<div class="modal-overlay" id="rb-upload-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title">Upload CV</div>
+      <button class="btn btn-ghost btn-sm" onclick="rbCloseUpload()">✕</button>
+    </div>
+    <p class="text-muted text-sm" style="margin-bottom:12px">
+      Choose a CV (PDF, Word or text). We save the original file <strong>and</strong> read its text
+      so it's searchable. It's filed under the right person automatically; the job folder follows
+      that person's pipeline.
+    </p>
+    <div class="form-group">
+      <input type="file" id="cv-file" accept=".pdf,.doc,.docx,.txt" style="width:100%">
+    </div>
+    <div id="rb-upload-note" class="text-xs text-muted" style="margin:8px 0 14px;line-height:1.5">
+      Newly uploaded CVs appear under the person's job folder — or under
+      <strong>Unassigned</strong> until they're shortlisted for a job.
+    </div>
+    <button class="btn btn-primary" id="cv-btn" onclick="uploadCV()" style="width:100%">📤 Add to Resume Bank</button>
   </div>
 </div>
 
@@ -66,47 +84,216 @@
     <pre id="cv-modal-text" style="white-space:pre-wrap;font-family:var(--font);font-size:12.5px;color:var(--text-secondary);background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:14px;max-height:55vh;overflow:auto"></pre>
   </div>
 </div>
+
+<style>
+.rb-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+.rb-tabs{display:inline-flex;gap:2px;background:var(--bg-overlay);border:1px solid var(--border-subtle);border-radius:8px;padding:3px}
+.rb-tab{border:none;background:transparent;color:var(--text-muted);font-size:12.5px;font-weight:600;padding:6px 14px;border-radius:6px;cursor:pointer;transition:background .12s,color .12s}
+.rb-tab:hover{color:var(--text-primary)}
+.rb-tab.active{background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-sm)}
+.rb-search{flex:1;min-width:220px;max-width:420px}
+.rb-search input{width:100%;padding:8px 12px;font-size:12.5px;border:1px solid var(--border-default);border-radius:var(--radius-sm);background:var(--bg-surface);color:var(--text-primary);outline:none}
+.rb-search input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-bg)}
+
+.rb-folder-head{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.rb-folder-title{font-size:16px;font-weight:700;color:var(--text-primary);display:flex;align-items:center}
+
+.rb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.rb-folder{
+  background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);
+  padding:16px;cursor:pointer;transition:border-color .12s,box-shadow .12s,transform .08s;display:flex;flex-direction:column;gap:10px;
+}
+.rb-folder:hover{border-color:var(--accent-border);box-shadow:var(--shadow-md);transform:translateY(-1px)}
+.rb-folder.unassigned{border-style:dashed}
+.rb-folder-top{display:flex;align-items:flex-start;gap:12px}
+.rb-folder-icon{width:40px;height:40px;flex-shrink:0;color:var(--accent);opacity:.9}
+.rb-folder.unassigned .rb-folder-icon{color:var(--text-muted)}
+.rb-folder-name{font-size:13.5px;font-weight:700;color:var(--text-primary);line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.rb-folder-count{font-size:11px;color:var(--text-muted);margin-top:3px}
+.rb-folder-meta{display:flex;flex-wrap:wrap;gap:5px;margin-top:auto}
+.rb-folder-foot{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;color:var(--text-dim);border-top:1px solid var(--border-subtle);padding-top:10px}
+
+.rb-src{font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:99px;letter-spacing:.3px}
+.rb-src.whatsapp{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.rb-src.upload{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
+.rb-src.email{background:#f5f3ff;color:#5b21b6;border:1px solid #ddd6fe}
+.rb-src.other{background:#f4f4f5;color:#52525b;border:1px solid #e4e4e7}
+
+.rb-ftype{font-size:9px;font-weight:800;padding:2px 6px;border-radius:4px;letter-spacing:.4px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.rb-ftype.docx,.rb-ftype.doc{background:#eff6ff;color:#1e40af;border-color:#bfdbfe}
+.rb-ftype.txt{background:#f4f4f5;color:#52525b;border-color:#e4e4e7}
+.rb-textonly{font-size:9px;font-weight:700;padding:2px 6px;border-radius:4px;background:#fefce8;color:#854d0e;border:1px solid #fde68a}
+
+.rb-empty{text-align:center;padding:48px 24px;color:var(--text-muted)}
+.rb-empty-icon{font-size:40px;opacity:.25;margin-bottom:12px}
+.rb-loading{padding:48px;text-align:center}
+
+@media(max-width:900px){ .rb-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))} }
+@media(max-width:640px){ .rb-grid{grid-template-columns:1fr} .table-wrap table{font-size:12px} }
+</style>
 {% endblock %}
 
 {% block scripts %}
 <script>
-const SRC_BADGE = {UPLOAD:'badge-blue', WHATSAPP:'badge-green', EMAIL:'badge-purple'};
-const SRC_LABEL = {UPLOAD:'Uploaded', WHATSAPP:'WhatsApp', EMAIL:'Email'};
+const SRC_LABEL = {UPLOAD:'Manual', WHATSAPP:'WhatsApp', EMAIL:'Email', PORTAL:'Portal'};
+const UNASSIGNED = 'Unassigned / Unmatched CVs';
 
-function fmtDate(s){ return tISTdate(s); }   // UTC -> IST date (global helper)
+let rbAll = [];          // all resume rows from the API
+let rbView = 'folders';  // folders | all | unassigned | recent
+let rbOpenFolderName = null;
 
-async function loadResumes(){
-  const q = document.getElementById('cv-search').value.trim();
-  const tbody = document.getElementById('resume-rows');
-  tbody.innerHTML = '<tr><td colspan="5" style="padding:24px;text-align:center"><div class="spinner" style="margin:0 auto"></div></td></tr>';
+function fmtDate(s){ return tISTdate(s); }
+function srcClass(s){ return ({WHATSAPP:'whatsapp',UPLOAD:'upload',EMAIL:'email'})[s] || 'other'; }
+function srcLabel(s){ return SRC_LABEL[s] || (s ? esc(s) : 'Not Available'); }
+function folderOf(r){ return r.job_title || UNASSIGNED; }
+
+async function rbLoad(){
+  const body = document.getElementById('rb-body');
+  body.innerHTML = '<div class="rb-loading"><div class="spinner" style="margin:0 auto 8px"></div><div class="text-sm text-muted">Loading resumes…</div></div>';
   try{
-    const rows = await api('/api/v1/resumes' + (q?('?q='+encodeURIComponent(q)):''));
-    if(!rows.length){
-      tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-state-icon">▤</div><p>No CVs yet. Add one above to get started.</p></div></td></tr>';
-      return;
-    }
-    tbody.innerHTML = rows.map(r=>{
-      const badge = SRC_BADGE[r.source]||'badge-grey';
-      const label = SRC_LABEL[r.source]||esc(r.source||'—');
-      const name = r.candidate_id
-        ? `<a href="/ui/candidate/${r.candidate_id}" style="color:var(--blue)">${esc(r.candidate_name||'View person')}</a>`
-        : esc(r.candidate_name||'Unknown');
-      return `<tr>
-        <td>${name}</td>
-        <td><span class="badge ${badge}">${label}</span>${r.from_contact?` <span class="text-dim text-xs">${esc(r.from_contact)}</span>`:''}</td>
-        <td class="text-muted text-sm">${esc(r.filename||'—')}</td>
-        <td class="text-muted text-sm">${fmtDate(r.received_at)}</td>
-        <td style="text-align:right">
-          ${r.download_url ? `<a href="${esc(r.download_url)}" target="_blank" download class="btn btn-secondary btn-sm" style="margin-right:6px">Download</a>` : ''}
-          <button class="btn btn-ghost btn-sm" onclick="viewCV(${r.id})">View</button>
-        </td>
-      </tr>`;
-    }).join('');
+    rbAll = await api('/api/v1/resumes?limit=500');
+    rbUpdateSummary();
+    rbRender();
   }catch(e){
-    tbody.innerHTML = `<tr><td colspan="5"><div class="alert alert-error">${esc(e.message)}</div></td></tr>`;
+    body.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
 }
 
+function rbUpdateSummary(){
+  const total = rbAll.length;
+  const withFile = rbAll.filter(r=>r.has_file).length;
+  const folders = new Set(rbAll.filter(r=>r.job_title).map(r=>r.job_title));
+  const unassigned = rbAll.filter(r=>!r.job_title).length;
+  document.getElementById('rb-k-total').textContent = total;
+  document.getElementById('rb-k-folders').textContent = folders.size;
+  document.getElementById('rb-k-files').textContent = withFile;
+  document.getElementById('rb-k-textonly').textContent = total - withFile;
+  document.getElementById('rb-k-unassigned').textContent = unassigned;
+}
+
+function rbSetView(v){
+  rbView = v; rbOpenFolderName = null;
+  document.querySelectorAll('.rb-tab').forEach(t=>t.classList.toggle('active', t.dataset.view===v));
+  rbRender();
+}
+
+function rbMatches(r, needle){
+  if(!needle) return true;
+  const hay = [r.candidate_name, r.candidate_phone, r.candidate_email, r.filename,
+               r.job_title, r.source, r.snippet].map(x=>(x||'').toLowerCase()).join(' ');
+  return hay.includes(needle);
+}
+
+function rbRender(){
+  const body = document.getElementById('rb-body');
+  const needle = (document.getElementById('rb-search').value||'').trim().toLowerCase();
+  const head = document.getElementById('rb-folder-head');
+
+  // A folder is open → show its resume list regardless of tab.
+  if(rbOpenFolderName !== null){
+    head.style.display = 'flex';
+    document.getElementById('rb-folder-name').textContent = rbOpenFolderName;
+    const rows = rbAll.filter(r => folderOf(r)===rbOpenFolderName && rbMatches(r, needle));
+    document.getElementById('rb-folder-count').textContent = rows.length + ' CV' + (rows.length===1?'':'s');
+    body.innerHTML = rows.length ? rbTable(rows)
+      : `<div class="rb-empty"><div class="rb-empty-icon">▤</div><p>No resumes match your search in this folder.</p></div>`;
+    return;
+  }
+  head.style.display = 'none';
+
+  if(rbView === 'folders'){
+    // Group by job folder
+    const groups = {};
+    rbAll.filter(r=>rbMatches(r,needle)).forEach(r=>{
+      const f = folderOf(r); (groups[f] = groups[f] || []).push(r);
+    });
+    const names = Object.keys(groups).sort((a,b)=>{
+      if(a===UNASSIGNED) return 1; if(b===UNASSIGNED) return -1;   // Unassigned last
+      return groups[b].length - groups[a].length;                 // biggest first
+    });
+    if(!names.length){
+      body.innerHTML = `<div class="rb-empty"><div class="rb-empty-icon">🗂️</div><p>No CVs on file yet. Upload one to get started.</p></div>`;
+      return;
+    }
+    body.innerHTML = '<div class="rb-grid">' + names.map(name=>rbFolderCard(name, groups[name])).join('') + '</div>';
+    return;
+  }
+
+  // Flat list views
+  let rows = rbAll.filter(r=>rbMatches(r,needle));
+  if(rbView === 'unassigned') rows = rows.filter(r=>!r.job_title);
+  if(rbView === 'recent') rows = rows.slice(0, 25);   // API already newest-first
+
+  if(!rows.length){
+    const msg = rbView==='unassigned'
+      ? 'No unassigned CVs — every resume is linked to a job folder. 🎉'
+      : 'No CVs match your search.';
+    body.innerHTML = `<div class="rb-empty"><div class="rb-empty-icon">▤</div><p>${esc(msg)}</p></div>`;
+    return;
+  }
+  body.innerHTML = rbTable(rows);
+}
+
+function rbFolderCard(name, rows){
+  const isUn = name===UNASSIGNED;
+  const withFile = rows.filter(r=>r.has_file).length;
+  const srcs = {};
+  rows.forEach(r=>{ srcs[r.source] = (srcs[r.source]||0)+1; });
+  const srcBadges = Object.keys(srcs).map(s=>`<span class="rb-src ${srcClass(s)}">${srcLabel(s)} ${srcs[s]}</span>`).join('');
+  const last = rows.map(r=>r.received_at).filter(Boolean).sort().slice(-1)[0];
+  const icon = isUn
+    ? `<svg class="rb-folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M12 11v3M12 16.5v.01" stroke-linecap="round"/></svg>`
+    : `<svg class="rb-folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>`;
+  return `<div class="rb-folder ${isUn?'unassigned':''}" onclick="rbOpenFolder(${JSON.stringify(name).replace(/"/g,'&quot;')})">
+    <div class="rb-folder-top">
+      ${icon}
+      <div style="flex:1;min-width:0">
+        <div class="rb-folder-name">${esc(name)}</div>
+        <div class="rb-folder-count">${rows.length} CV${rows.length===1?'':'s'} · ${withFile} with original file</div>
+      </div>
+    </div>
+    <div class="rb-folder-meta">${srcBadges}</div>
+    <div class="rb-folder-foot">
+      <span>Last: ${last?fmtDate(last):'Not Available'}</span>
+      <span style="color:var(--accent);font-weight:700">Open →</span>
+    </div>
+  </div>`;
+}
+
+function rbTable(rows){
+  const body = rows.map(r=>{
+    const name = r.candidate_id
+      ? `<a href="/ui/candidate/${r.candidate_id}" style="color:var(--blue);font-weight:600">${esc(r.candidate_name||'View person')}</a>`
+      : esc(r.candidate_name||'Unknown');
+    const contact = r.candidate_phone || r.candidate_email || r.from_contact;
+    const ftype = r.file_type ? `<span class="rb-ftype ${(''+r.file_type).toLowerCase()}">${esc(r.file_type)}</span>` : '';
+    const fileCell = r.has_file
+      ? `${ftype} <span class="text-muted text-xs" title="${esc(r.filename||'')}">${esc((r.filename||'').slice(0,28))}${(r.filename||'').length>28?'…':''}</span>`
+      : `<span class="rb-textonly">Text Only</span>`;
+    const job = r.job_title ? esc(r.job_title) : '<span class="text-dim">Unassigned</span>';
+    const actions = [
+      r.has_file ? `<a href="${esc(r.download_url)}" target="_blank" download class="btn btn-secondary btn-sm">Download</a>` : '',
+      `<button class="btn btn-ghost btn-sm" onclick="viewCV(${r.id})">View</button>`,
+    ].join(' ');
+    return `<tr>
+      <td>${name}${contact?`<div class="text-dim text-xs">${esc(contact)}</div>`:''}</td>
+      <td><span class="rb-src ${srcClass(r.source)}">${srcLabel(r.source)}</span></td>
+      <td class="text-sm">${job}</td>
+      <td>${fileCell}</td>
+      <td class="text-muted text-sm">${fmtDate(r.received_at)}</td>
+      <td style="text-align:right;white-space:nowrap">${actions}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="card" style="margin-bottom:0"><div class="table-wrap"><table>
+    <thead><tr><th>Candidate</th><th>Source</th><th>Job Folder</th><th>File</th><th>Received</th><th></th></tr></thead>
+    <tbody>${body}</tbody>
+  </table></div></div>`;
+}
+
+function rbOpenFolder(name){ rbOpenFolderName = name; rbRender(); }
+function rbCloseFolder(){ rbOpenFolderName = null; rbRender(); }
+
+// ── View (extracted text + original download) ──────────────────────────────
 async function viewCV(id){
   try{
     const d = await api('/api/v1/resumes/'+id);
@@ -115,15 +302,21 @@ async function viewCV(id){
     if(d.candidate&&d.candidate.email) parts.push('Email: '+d.candidate.email);
     if(d.candidate&&d.candidate.phone) parts.push('Phone: '+d.candidate.phone);
     if(d.filename) parts.push('File: '+d.filename);
-    let metaText = parts.join('   •   ');
-    if (d.download_url) {
-      metaText += `   •   <a href="${esc(d.download_url)}" target="_blank" download style="color:var(--accent);font-weight:600;text-decoration:underline">Download Original Document</a>`;
+    let metaText = parts.map(esc).join('   •   ');
+    if(d.download_url){
+      metaText += `   •   <a href="${esc(d.download_url)}" target="_blank" download style="color:var(--accent);font-weight:600;text-decoration:underline">Download Original File</a>`;
+    } else {
+      metaText += `   •   <span style="color:var(--yellow);font-weight:600">Original file missing — extracted text below</span>`;
     }
     document.getElementById('cv-modal-meta').innerHTML = metaText;
     document.getElementById('cv-modal-text').textContent = d.text || '(no text)';
     document.getElementById('cv-modal').style.display='block';
   }catch(e){ showToast(e.message,'error'); }
 }
+
+// ── Upload (unchanged API) ─────────────────────────────────────────────────
+function rbOpenUpload(){ document.getElementById('rb-upload-modal').style.display='block'; }
+function rbCloseUpload(){ document.getElementById('rb-upload-modal').style.display='none'; }
 
 async function uploadCV(){
   const input = document.getElementById('cv-file');
@@ -140,12 +333,12 @@ async function uploadCV(){
     if(data.duplicate){ showToast('This CV is already in the bank.','info'); }
     else if(data.matched){ showToast('Added — filed under '+(data.candidate_name||'an existing person')+'.','success'); }
     else{ showToast('Added a new person from this CV: '+(data.candidate_name||'Unknown')+'.','success'); }
-    input.value='';
-    loadResumes();
+    input.value=''; rbCloseUpload();
+    rbLoad();
   }catch(e){ showToast(e.message,'error'); }
   finally{ btn.disabled=false; btn.textContent='📤 Add to Resume Bank'; }
 }
 
-loadResumes();
+rbLoad();
 </script>
 {% endblock %}
