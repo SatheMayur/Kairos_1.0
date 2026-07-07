@@ -240,6 +240,12 @@ async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depen
     if len(content) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="That file is too large (over 5 MB). Please upload a smaller file.")
 
+    # A "something.docx" that is really an old binary Word file (OLE magic bytes
+    # instead of a zip) is common — Word's "Save As" dialog and WhatsApp forwards
+    # both produce them. Route it down the .doc path instead of failing.
+    if ext == "docx" and content[:4] == b"\xd0\xcf\x11\xe0":
+        ext = "doc"
+
     text = ""
     try:
         if ext == "txt":
@@ -251,10 +257,19 @@ async def analyze_jd_file(file: UploadFile = File(...), db: AsyncSession = Depen
         elif ext == "docx":
             import docx
             doc = docx.Document(io.BytesIO(content))
-            text = "\n".join(p.text for p in doc.paragraphs)
+            parts = [p.text for p in doc.paragraphs]
+            # JDs are very often laid out in tables — read those too.
+            for table in doc.tables:
+                for row in table.rows:
+                    parts.append("\t".join(cell.text for cell in row.cells))
+            text = "\n".join(parts)
         elif ext == "doc":
             # Old binary .doc — no reliable pure-Python parser; best-effort, else ask for PDF/DOCX.
             text = "".join(ch for ch in content.decode("latin-1", errors="ignore") if ch.isprintable() or ch in "\n\r\t ")
+    except ImportError as exc:
+        logger.error("JD file extraction missing library (%s): %s", ext, exc)
+        raise HTTPException(status_code=500,
+                            detail="The server is missing its document-reading library — please tell the administrator (pip install -r requirements.txt).")
     except Exception as exc:
         logger.warning("JD file extraction failed (%s): %s", ext, exc)
         raise HTTPException(status_code=422,

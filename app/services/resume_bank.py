@@ -58,6 +58,10 @@ def extract_text(file_bytes: bytes, filename: str) -> str:
     """
     name = (filename or "").lower()
     ext = name.rsplit(".", 1)[-1] if "." in name else ""
+    # A ".docx" that is really an old binary Word file (OLE magic, not a zip)
+    # is common in the wild — read it down the .doc path instead of failing.
+    if ext == "docx" and file_bytes[:4] == b"\xd0\xcf\x11\xe0":
+        ext = "doc"
     text = ""
     try:
         if ext == "pdf":
@@ -67,7 +71,12 @@ def extract_text(file_bytes: bytes, filename: str) -> str:
         elif ext == "docx":
             import docx
             doc = docx.Document(io.BytesIO(file_bytes))
-            text = "\n".join(p.text for p in doc.paragraphs)
+            parts = [p.text for p in doc.paragraphs]
+            # Résumés are very often laid out in tables — read those too.
+            for table in doc.tables:
+                for row in table.rows:
+                    parts.append("\t".join(cell.text for cell in row.cells))
+            text = "\n".join(parts)
         elif ext == "doc":
             # Old binary .doc — no reliable pure-Python parser; best-effort.
             text = "".join(
