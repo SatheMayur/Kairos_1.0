@@ -469,6 +469,10 @@ def _live_to_raw(c: dict) -> _Opt[RawCandidate]:
         # before calling this, so BOTH must be read here or they're lost.
         phone=_s(c.get("phone") or c.get("phoneNumber") or c.get("mobile")),
         email=_s(c.get("email") or c.get("emailId")),
+        # Resume link comes back on unlock (injected into the dict by the sourcing
+        # layer). Capture it or it's lost — Apna candidates then have a real CV
+        # link on their profile instead of contact details only.
+        resume_url=_s(c.get("resume_url") or c.get("resume_link") or c.get("resumeLink")),
         skills=_live_skills(c), experience_years=_exp_years(c),
         # Apna only gives current salary; use it as the expected-salary proxy too
         # so salary-fit scoring (which reads expected_salary) actually applies.

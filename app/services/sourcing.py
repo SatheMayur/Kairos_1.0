@@ -1032,12 +1032,16 @@ async def _source_from_apna_with_keywords(
                 info = unlocked_map[apna_id]
                 ph = info.get("phone")
                 em = info.get("email")
-                if ph or em:
+                resume = info.get("resume_link")
+                if ph or em or resume:
                     c = dict(c)  # don't mutate the adapter's response dict
                     if ph and not (c.get("phone") or c.get("phoneNumber") or c.get("mobile")):
                         c["phone"] = ph
                     if em and not c.get("email"):
                         c["email"] = em
+                    # Carry the unlocked resume link through to the candidate.
+                    if resume and not c.get("resume_url"):
+                        c["resume_url"] = resume
             rc = _live_to_raw(c)
             if rc:
                 results.append(rc)
@@ -1102,6 +1106,10 @@ async def _upsert_candidate(raw: RawCandidate, db: AsyncSession) -> Candidate:
             patched = True
         if raw.email and not existing.email:
             existing.email = raw.email
+            patched = True
+        # Fill a newly-unlocked resume link onto an already-known candidate.
+        if raw.resume_url and not existing.resume_url:
+            existing.resume_url = raw.resume_url
             patched = True
         if patched:
             logger.info(
