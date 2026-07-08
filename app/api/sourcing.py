@@ -335,6 +335,124 @@ async def _queue_contact_and_wait(key: str, sid: int, timeout: float = 60.0) -> 
     raise TimeoutError("contact relay timed out — is the relay running?")
 
 
+# ── Browser-relay RESUME queue (on-demand CV fetch on explicit click) ──────────
+# Same relay pattern as contact-unlock. Fetching a Naukri resume/CV costs a real
+# view credit, so it only ever runs when HR explicitly clicks "Get Resume" for a
+# candidate — never automatically during search.
+_pending_resume: "deque" = deque(maxlen=50)
+_resume_results: dict = {}
+
+
+@router.get("/naukri-resdex/pending-resume")
+async def get_pending_resume():
+    """Relay polls this. Returns the next queued resume-fetch request or null."""
+    global _last_relay_poll
+    import time as _t
+    _last_relay_poll = _t.time()
+    if not _pending_resume:
+        return {"pending": None}
+    return {"pending": _pending_resume[0]}
+
+
+class BrowserResumeResult(BaseModel):
+    resume_id: str
+    resume_url: Optional[str] = None
+    error: Optional[str] = None
+
+
+@router.post("/naukri-resdex/resume-done")
+async def resume_done(payload: BrowserResumeResult, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Relay posts a resume-fetch result here."""
+    if _pending_resume and _pending_resume[0].get("id") == payload.resume_id:
+        _pending_resume.popleft()
+    _resume_results[payload.resume_id] = {
+        "resume_url": payload.resume_url, "error": payload.error,
+    }
+    return {"ok": True}
+
+
+async def _queue_resume_and_wait(key: str, sid: int, timeout: float = 90.0) -> dict:
+    """Queue a single resume-fetch for the relay; wait up to `timeout`s for the result."""
+    rid = _uuid.uuid4().hex[:12]
+    _pending_resume.append({"id": rid, "key": key, "sid": sid or 0})
+    logger.info("Queued relay resume id=%s key=%s... sid=%s", rid, key[:16], sid)
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(0.5)
+        if rid in _resume_results:
+            return _resume_results.pop(rid)
+    try:
+        _pending_resume.remove(next(x for x in _pending_resume if x.get("id") == rid))
+    except (StopIteration, ValueError):
+        pass
+    raise TimeoutError("resume relay timed out — is the relay running?")
+
+
+class ResumeFetchRequest(BaseModel):
+    candidate_id: int
+    sid: Optional[int] = 0
+
+
+@router.post("/naukri-resdex/get-resume")
+async def naukri_get_resume(
+    payload: ResumeFetchRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """On-demand: fetch ONE Naukri candidate's resume and store it on their record.
+
+    Costs 1 Naukri CV view from quota — only invoked on an explicit HR click.
+    Requires a running relay (the live browser session). The candidate must be a
+    Naukri record whose source_ref is 'naukri:{uniqueId}:{key}'.
+    """
+    from app.models.candidate import Candidate
+
+    cand = (await db.execute(
+        select(Candidate).where(Candidate.id == payload.candidate_id)
+    )).scalar_one_or_none()
+    if not cand:
+        raise HTTPException(status_code=404, detail="Candidate not found.")
+    if cand.resume_url:
+        return {"ok": True, "resume_url": cand.resume_url, "already_had": True}
+
+    ref = (cand.source_ref or "").strip()
+    parts = ref.split(":")
+    if not ref.lower().startswith("naukri:") or len(parts) < 3 or not parts[2]:
+        raise HTTPException(
+            status_code=422,
+            detail=("This candidate isn't a Naukri-sourced profile with a usable key. "
+                    "Re-run the Naukri search to refresh keys, then try again."),
+        )
+    candidate_key = parts[2]
+
+    import time as _t
+    relay_alive = _last_relay_poll and (_t.time() - _last_relay_poll < 12)
+    if not relay_alive:
+        raise HTTPException(
+            status_code=503,
+            detail=("The Naukri relay isn't running. Start it (relay_service.bat) and keep "
+                    "resdex.naukri.com logged in, then click Get Resume again."),
+        )
+
+    try:
+        r = await _queue_resume_and_wait(candidate_key, payload.sid or 0)
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc))
+    if r.get("error"):
+        raise HTTPException(status_code=502, detail=f"Naukri resume fetch failed: {r['error']}")
+
+    resume_url = r.get("resume_url")
+    if not resume_url:
+        return {"ok": False, "resume_url": None,
+                "detail": "No resume is attached to this candidate on Naukri (or the view quota is exhausted)."}
+
+    # Persist onto the candidate so the profile / Resume Bank can show it.
+    cand.resume_url = resume_url
+    await db.flush()
+    await db.commit()
+    return {"ok": True, "resume_url": resume_url}
+
+
 @router.get("/naukri-resdex/search-result/{search_id}")
 async def get_search_result(search_id: str):
     """UI polls this after queuing a browser search."""

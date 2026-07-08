@@ -258,6 +258,32 @@ async function loadConversation() {
   } catch(e) { /* non-blocking */ }
 }
 
+// On-demand Naukri resume fetch. Costs one Naukri CV view, so it's confirmed
+// first and only runs on this explicit click (never during search).
+async function getNaukriResume() {
+  if (!confirm('Fetch this candidate’s resume from Naukri?\n\nThis uses one Naukri CV view from your quota and needs the Naukri relay running.')) return;
+  const btn = document.getElementById('c-get-resume');
+  if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
+  try {
+    const r = await fetch('/api/v1/sourcing/naukri-resdex/get-resume', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ candidate_id: CAND_ID })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || 'Could not fetch the resume.');
+    if (data.resume_url) {
+      showToast('Resume fetched and saved.', 'success');
+      loadProfile();   // re-render so the View Resume button appears
+    } else {
+      showToast(data.detail || 'No resume attached on Naukri for this candidate.', 'info');
+      if (btn) { btn.disabled = false; btn.textContent = '📥 Get Resume from Naukri'; }
+    }
+  } catch (e) {
+    showToast(e.message, 'error');
+    if (btn) { btn.disabled = false; btn.textContent = '📥 Get Resume from Naukri'; }
+  }
+}
+
 function renderProfile(d) {
   document.getElementById('cand-name').textContent = d.name;
   document.getElementById('cand-sub').textContent =
@@ -295,6 +321,8 @@ function renderProfile(d) {
     ${phone ? `<a href="https://wa.me/91${phone.replace(/\D/g,'').slice(-10)}" target="_blank" class="btn btn-secondary btn-sm">💬 WhatsApp</a>` : ''}
     ${d.email ? `<a href="mailto:${esc(d.email)}" class="btn btn-secondary btn-sm">✉ Email</a>` : ''}
     ${d.resume_url ? `<a href="${esc(d.resume_url)}" target="_blank" download class="btn btn-secondary btn-sm">📄 View Resume</a>` : ''}
+    ${(!d.resume_url && (d.source||'').toUpperCase()==='NAUKRI' && d.source_ref)
+      ? `<button class="btn btn-secondary btn-sm" id="c-get-resume" onclick="getNaukriResume()">📥 Get Resume from Naukri</button>` : ''}
   `;
 
   // Jobs / shortlist
