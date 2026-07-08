@@ -197,9 +197,21 @@ async def ai_classify_reply(
                       "ready", "available", "confirm", "want", "join"}
     lone_negatives = {"no", "stop", "quit", "remove"}
     salary_words = {"salary", "ctc", "pay", "package", "lakh", "lpa", "compensation",
-                    "stipend", "hike", "money"}
+                    "stipend", "hike", "money", "kitni", "kitna"}
     schedule_words = {"when", "time", "date", "slot", "schedule", "interview", "meet",
-                      "call", "reschedule", "timing"}
+                      "reschedule", "timing"}
+    # New, more specific intents (checked before the broad ones above).
+    transport_words = {"bus", "transport", "pickup", "pick up", "pick-up", "route", "vehicle",
+                       "conveyance", "gadi", "gaadi", "aana jana", "aana-jana"}
+    call_words = {"call karo", "call me", "call kar", "phone karo", "call chahiye", "ring me",
+                  "please call", "call back", "callback"}
+    wrong_number_words = {"wrong number", "galat number", "galat no", "wrong no", "not me",
+                          "kisi aur", "different person"}
+    location_words = {"location", "kaha", "kahan", "where", "address", "area", "place", "jagah"}
+    hours_words = {"working hours", "timing kya", "shift", "duty hours", "office hours",
+                   "kitne baje", "kaam ka time"}
+    whichjob_words = {"which job", "kis job", "kaunsi job", "kaunsi vacancy", "which role",
+                      "kis role", "kis post", "which position"}
 
     def _kw(words: set) -> bool:
         # Whole-word match for single words (so "no" doesn't match "notice"/"know"),
@@ -213,16 +225,28 @@ async def ai_classify_reply(
         return False
 
     keyword_intent = None
-    if _kw(strong_negatives):
+    if _kw(wrong_number_words):
+        keyword_intent = "WRONG_NUMBER"
+    elif _kw(strong_negatives):
         keyword_intent = "NOT_INTERESTED"
-    elif _kw(positive_words):
-        keyword_intent = "INTERESTED"
-    elif _kw(lone_negatives):
-        keyword_intent = "NOT_INTERESTED"
+    elif _kw(call_words):
+        keyword_intent = "CALL_REQUEST"
+    elif _kw(transport_words):
+        keyword_intent = "TRANSPORT_QUERY"
+    elif _kw(whichjob_words):
+        keyword_intent = "WHICH_JOB"
+    elif _kw(hours_words):
+        keyword_intent = "HOURS_QUERY"
     elif _kw(salary_words):
         keyword_intent = "SALARY_QUERY"
     elif _kw(schedule_words):
         keyword_intent = "SCHEDULE_QUERY"
+    elif _kw(location_words):
+        keyword_intent = "LOCATION_QUERY"
+    elif _kw(positive_words):
+        keyword_intent = "INTERESTED"
+    elif _kw(lone_negatives):
+        keyword_intent = "NOT_INTERESTED"
 
     if llm_provider() == "none":
         # Return keyword-based result

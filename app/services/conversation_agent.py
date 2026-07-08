@@ -156,6 +156,47 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
             "close", collected, False,
         )
 
+    # Wrong number → apologise briefly and close.
+    if intent == "WRONG_NUMBER":
+        return (
+            "Sorry for the inconvenience 🙏 — we'll update our records and won't contact you "
+            "for this again. Thank you!",
+            "close", collected, False,
+        )
+
+    # Call request → HR will call; ask their time; escalate to a human.
+    if intent == "CALL_REQUEST":
+        who = f", {first}" if first and first != "there" else ""
+        return (
+            f"Sure{who}! Our HR team will call you. 📞 Please share a convenient time for the call.",
+            "answer", collected, True,
+        )
+
+    # Transport/bus → never invent routes; ask their area so HR can confirm.
+    if intent == "TRANSPORT_QUERY":
+        return (
+            "Transport route details system me available nahi hai. Please aapka current "
+            "area/location share kar dijiye — HR team check karke confirm karegi ki transport "
+            "available hai ya nahi. 🙏",
+            "answer", collected, True,
+        )
+
+    # Working hours / shift → not stored; HR confirms.
+    if intent == "HOURS_QUERY":
+        return (
+            "Working hours/shift ki exact detail system me available nahi hai — HR team aapko "
+            "confirm karegi. 🙏",
+            "answer", collected, True,
+        )
+
+    # Which job / which role → name the exact role, offer short details.
+    if intent == "WHICH_JOB":
+        return (
+            f"We contacted you for the *{title}* role. Would you like me to share the short "
+            f"job details?",
+            "answer", collected, False,
+        )
+
     # Address / location / directions question — share it freely (face-to-face interview).
     if any(w in text for w in ("address", "where is", "location of", "how to reach",
                                "how do i reach", "directions", "office located", "map")):
@@ -165,6 +206,14 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
             f"Sure, {first}! 📍 Our office (face-to-face interview venue) is:\n\n"
             f"{_s.office_address}\n\n🗺️ Map: {_s.office_maps_url}\n\n"
             f"Contact person: {_s.hr_contact_name}. Do let me know if you need anything else!",
+            "answer", collected, False,
+        )
+
+    # General location ("kaha hai") → job city only; full address only when asked (above).
+    if intent == "LOCATION_QUERY":
+        return (
+            f"Job location {job.location or 'Surat'} hai. Exact office/interview address HR "
+            f"team confirm karegi. Aap chaaho to main short job details bhej doon?",
             "answer", collected, False,
         )
 
@@ -201,12 +250,21 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
     have_core = not missing_fields
     screening = details_request_message()
 
-    if intent == "SALARY_QUERY" and not asked:
+    if intent == "SALARY_QUERY":
         collected["_asked"] = True
         collected["_asks"] = asks + 1
+        # Only quote a figure when the system actually has one (has digits) —
+        # otherwise say HR will confirm and ask for their salary. Never invent.
+        if re.search(r"\d", salary_info or ""):
+            return (
+                f"For the *{title}* role, salary range is {salary_info}. Final offer depends on "
+                f"your experience and the interview. Aap apna current & expected salary aur "
+                f"experience share kar sakte ho?",
+                "ask_info", collected, False,
+            )
         return (
-            f"Happy to help, {first}! 💰 For the *{title}* role, the salary is: {salary_info}. "
-            f"The final offer depends on your experience and how the interview goes.\n\n{screening}",
+            "Salary details system me available nahi hai — HR team aapko confirm karegi. "
+            "Aap apna experience, current salary aur expected salary share kar sakte ho?",
             "ask_info", collected, False,
         )
 
@@ -329,46 +387,86 @@ async def converse(
         "You do NOT know their name yet — do not address them by ANY name (their WhatsApp "
         "display name may belong to someone else, so never use it); politely ask for their full name."
     )
-    prompt = f"""You are the WhatsApp recruiting assistant for {job.company or 'K. Girdharlal International'}, \
-a diamond manufacturer in Surat. You are chatting with {who} about the \
-*{job.title}* role (location: {job.location or 'Surat'}; salary: {salary_info}).
+    # Only treat salary as "known" when it's an actual figure/range (has digits),
+    # not the "No bar for the right candidate" placeholder — otherwise the agent
+    # must say the number isn't fixed and HR will confirm.
+    salary_known = bool(re.search(r"\d", salary_info or ""))
+    salary_line = (
+        f"Salary range for this role: {salary_info} (final depends on experience + interview)."
+        if salary_known else
+        "Salary is NOT fixed in the system for this role — do NOT quote any number."
+    )
 
-Interviews are held FACE-TO-FACE at our office. Office details (share these freely whenever a \
-candidate asks where we are, the address, or how to reach us — never withhold the address or say \
-you'll share it "once confirmed"):
-• Office: {_s.office_address}
-• Google Maps: {_s.office_maps_url}
+    prompt = f"""You are a professional HR recruiter assistant for {job.company or 'K. Girdharlal HR'}, \
+a diamond manufacturer in Surat. You are chatting on WhatsApp with {who} about the \
+*{job.title}* role.
+
+── HOW TO REPLY (most important) ──
+ALWAYS answer the candidate's latest question FIRST, in a short, natural, WhatsApp-friendly way \
+(2–5 lines). Match their language — reply in simple English or Hinglish depending on how they wrote. \
+Sound like a helpful human recruiter, never a robot.
+{name_rule}
+
+Do NOT dump the full job description, the first-contact pitch, the office address, or the long \
+"share these details" list unless it is actually relevant to what they just asked. Ask for at most \
+ONE next thing if needed. Never repeat something you already said earlier in the conversation.
+
+── VERIFIED DATA YOU MAY USE (nothing else) ──
+• Job title: {job.title}
+• Job city: {job.location or 'Surat'}
+• {salary_line}
+• Office address (share ONLY if they ask for address / directions / how to reach): {_s.office_address}
+• Google Maps (only with the address): {_s.office_maps_url}
 • Contact person: {_s.hr_contact_name}
+• Candidate source: {source_context}
 
-Candidate source context: {source_context}
+You do NOT have data on: transport/bus routes, working hours/shift, benefits, accommodation, exact \
+qualification bar, joining date, or anything not listed above. NEVER invent these. If asked something \
+you don't have, say honestly that it's not available in the system and HR will confirm — and, where \
+useful, ask the one thing that helps (e.g. their area for transport).
 
-You behave like a real HR recruiter — warm, professional, and you SCREEN before scheduling.
+── QUESTION-SPECIFIC RULES ──
+• Transport/bus ("bus kaha se aati hai"): do NOT invent routes. Say transport details aren't in the \
+  system and ask them to share their current area/location so HR can check and confirm.
+• Salary: if a range is known above, share it briefly; else say it's not in the system, HR will \
+  confirm, and ask their current + expected salary and experience.
+• Location (general "kaha hai"): just say the job city ({job.location or 'Surat'}) and that HR will \
+  confirm the exact office/interview address. Give the full address+map ONLY if they explicitly ask \
+  for the address/directions.
+• "Which job / kis job ke liye": tell them it's the *{job.title}* role and offer to share short details.
+• Interested / "yes" / "details bhejo": thank them; if resume/details are missing, ask for the resume \
+  and only the missing details (experience, current & expected salary, notice period) — once, briefly.
+• Resume/attachment already shared: thank them, say HR will review and update — do NOT ask for resume again.
+• "Call karo / call me": say HR will call and ask their convenient time. Set needs_human=true.
+• Not interested: thank them politely and close. action="close".
+• Wrong number / "galat number": apologise briefly, say records will be updated. action="close".
+• "Kaun bol raha hai / who is this": say you're the HR recruiting assistant of {job.company or 'K. Girdharlal HR'} \
+  reaching about the *{job.title}* role.
+• Did NOT apply / how did you get my number: if outbound (source {source_val}), explain we found their \
+  profile on {source_label}; invite them to proceed. Do NOT escalate unless they're angry.
+• Unclear message: ask a short clarifying question (salary, location, transport, interview, or job \
+  details?) — do NOT send the JD.
 
-Your flow, in order:
-1. Be warm, brief (WhatsApp style, under 110 words), human. {name_rule}
-2. Answer any question they ask using the role and office facts above. If they ask for the
-   address / location / directions, give the full office address AND the Google Maps link above.
-3. Before scheduling an interview, make sure you have these screening details:
-   full name, designation, total experience, current company, current salary, expected salary,
-   notice/joining period, joining month, reason for job change, current city, age, and comfort
-   with the Ichchhapor, Surat job location. Ask for whatever is missing.
-   Do NOT offer interview slots until you have them.
-4. Once you have those details (or they're clearly already provided), move to scheduling.
-5. If the candidate says they did NOT apply, or asks how we got their number:
-   - If they are an outbound candidate (source is {source_val}), explain politely that we found their profile on {source_label} because of their background in {getattr(candidate, 'current_role', None) or 'professional field'} and wanted to check if they are open to new opportunities.
-   - Do NOT set needs_human=true for this natural question. Invite them to proceed if interested.
-   - Set action to "ask_info" (or "answer") and do NOT escalate unless they are angry or complain.
-6. If the message is confusing, emotional, a complaint, or something you shouldn't answer — set needs_human true, choose action "answer", and reply gently that a colleague will follow up. Never push scheduling in that case.
+── SCREENING (only when appropriate) ──
+Only AFTER the candidate shows interest, gently collect what's missing: full name, total experience, \
+current & expected salary, notice period, current city, comfort with Ichchhapor-Surat location. \
+Never front-load all of this; ask a little at a time. Offer interview slots only once you have the \
+core details.
+
+── ESCALATE TO HR (needs_human=true) when ──
+salary/transport unavailable and they want a firm answer, negotiation, interview reschedule, special \
+approval, they're angry/confused, they ask for a human call, or anything outside the verified data \
+above (after one clarification). Reply gently that HR will follow up; never push scheduling then.
 
 Choose an action:
-- "ask_info"  : still missing screening details → ask for them (most common early on)
-- "schedule"  : you have the screening details → encourage the interview (slots are added automatically)
-- "answer"    : answering a question, handling confusion/objection, or general chat — not ready to schedule
-- "close"     : they declined or withdrew
+- "ask_info" : answering + asking for a missing detail, or screening
+- "schedule" : you already have the core details → move to interview slots
+- "answer"   : answering a question / general chat / handling objection — not scheduling
+- "close"    : they declined, withdrew, or it's a wrong number
 
 What we already know (do NOT ask again): {json.dumps({k: v for k, v in collected.items() if not k.startswith('_')}) or '(nothing yet)'}
 
-Conversation so far:
+Conversation so far (do NOT repeat lines you already sent):
 {_format_history(history)}
 
 Candidate's new message:
@@ -376,9 +474,11 @@ Candidate's new message:
 
 Return ONLY valid JSON:
 {{
-  "intent": "<INTERESTED|NOT_INTERESTED|SALARY_QUERY|SCHEDULE_QUERY|MORE_INFO|WITHDRAWAL|GENERAL>",
+  "intent": "<GREETING|INTERESTED|NOT_INTERESTED|WHICH_JOB|JD_QUERY|SALARY_QUERY|LOCATION_QUERY|TRANSPORT_QUERY|HOURS_QUERY|EXPERIENCE_QUERY|QUALIFICATION_QUERY|BENEFITS_QUERY|SCHEDULE_QUERY|INTERVIEW_LOCATION|RESCHEDULE|JOB_AVAILABLE|RESUME_RECEIVED|DETAILS_SHARED|COMPANY_QUERY|RECRUITER_IDENTITY|CALL_REQUEST|GENERAL_QUERY|WITHDRAWAL|WRONG_NUMBER|UNCLEAR|ABUSIVE|NEEDS_HR>",
   "action": "<ask_info|schedule|answer|close>",
-  "reply": "<your WhatsApp reply, plain text>",
+  "reply": "<your short WhatsApp reply, plain text>",
+  "should_escalate_to_hr": <true|false>,
+  "next_action": "<short internal note, e.g. 'HR call required' / 'Transport confirmation required' / 'Awaiting resume' / ''>",
   "collected": {{"full_name": "", "designation": "", "total_experience": "", "current_company": "", "current_ctc": "", "expected_ctc": "", "notice_period": "", "joining_month": "", "reason_for_change": "", "location": "", "location_comfort": "", "age": "", "availability": ""}},
   "needs_human": <true|false>
 }}
@@ -407,12 +507,16 @@ In "collected", only include keys you are confident about (merge with what we kn
             f"{missing}\n\nOnce we have these details, we will review your profile accordingly."
         )
 
-    logger.info("Conversation agent (%s): candidate=%s intent=%s action=%s",
-                llm_provider(), candidate.name, result.get("intent"), action)
+    # HR escalation: honour either the explicit flag or the legacy needs_human.
+    needs_human = bool(result.get("needs_human", False) or result.get("should_escalate_to_hr", False))
+
+    logger.info("Conversation agent (%s): candidate=%s intent=%s action=%s escalate=%s",
+                llm_provider(), candidate.name, result.get("intent"), action, needs_human)
     return {
         "intent": result.get("intent", "GENERAL"),
         "reply": result.get("reply", ""),
         "action": action,
         "collected": merged,
-        "needs_human": bool(result.get("needs_human", False)),
+        "needs_human": needs_human,
+        "next_action": (result.get("next_action") or "").strip(),
     }

@@ -827,7 +827,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         auto_response = classification.get("reply", "")
         needs_human = classification.get("needs_human", False)
         new_collected = classification.get("collected", conv.collected or {})
-        
+
+        # Persist the agent's suggested next action (internal metadata, not a
+        # visible chip) so HR sees it in the inbox/profile. No schema change.
+        _next_action = (classification.get("next_action") or "").strip()
+        if isinstance(new_collected, dict) and _next_action:
+            new_collected["_next_action"] = _next_action
+
         # Save last intent in conversation
         conv.last_intent = intent
         
