@@ -11,6 +11,7 @@ from app.adapters.registry import get_registry
 from app.models.candidate import Candidate
 from app.models.job import Job
 from app.services.scoring import score_candidate
+from app.services.location_match import classify_location, LOCATION_SCORE
 from app.models.shortlist import ADVANCED_STATUSES, ShortlistEntry, ShortlistStatus
 from app.utils.logging import get_logger
 
@@ -298,11 +299,25 @@ async def source_candidates_for_job_live_import(
 
 
 async def _live_import_single_pass(
-    job: Job, db: AsyncSession, keywords: list[str], location: str | None, limit: int
+    job: Job, db: AsyncSession, keywords: list[str], location: str | None, limit: int,
+    *, portals: set[str] | None = None,
 ) -> list[ShortlistEntry]:
-    """One search pass with specific keywords/location — no retry."""
-    registry = get_registry()
+    """One search pass with specific keywords/location — no retry.
 
+    ``portals`` — restrict to these portal names (e.g. {"APNA"}). None = every
+    registered portal + Apna (legacy "all live portals" behaviour). STRICT: when
+    a set is given, ONLY those portals are queried — no implicit fan-out to
+    Naukri/LinkedIn/etc. (fixed 2026-07-09: the "⚡ Apna" button was silently
+    also hitting every registry adapter, so Naukri candidates showed up under an
+    Apna-only search).
+    """
+    registry = get_registry()
+    want = {p.upper() for p in portals} if portals else None
+
+    selected = {
+        name: adapter for name, adapter in registry.items()
+        if want is None or name.upper() in want
+    }
     tasks = [
         adapter.search(
             keywords=keywords,
@@ -311,30 +326,39 @@ async def _live_import_single_pass(
             experience_max=job.experience_max,
             limit=limit,
         )
-        for adapter in registry.values()
+        for adapter in selected.values()
     ]
     results = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
 
     raw_candidates: list[RawCandidate] = []
-    for adapter_name, result in zip(registry.keys(), results):
+    for adapter_name, result in zip(selected.keys(), results):
         if isinstance(result, Exception):
             logger.warning("Adapter %s failed during live import: %s", adapter_name, result)
         else:
             raw_candidates.extend(result)
 
-    apna_raw = await _source_from_apna_with_keywords(job, keywords, location, db)
-    raw_candidates.extend(apna_raw)
+    # Apna lives outside the registry (DB token, not a credential in build_registry),
+    # so it's queried explicitly — but only when APNA is in scope.
+    if want is None or "APNA" in want:
+        apna_raw = await _source_from_apna_with_keywords(job, keywords, location, db)
+        raw_candidates.extend(apna_raw)
 
-    if location:
-        loc_terms = location_search_terms(location)
+    # Location validation: when the job has a city, DROP candidates that classify
+    # as outstation (different city/state, no relocation signal). Local / nearby /
+    # willing-to-relocate / unknown-location candidates pass. Uses the shared
+    # classifier so this matches the rest of the pipeline (2026-07-09) instead of
+    # the old lenient substring match that let wrong-city profiles through.
+    if location and job.location:
         before = len(raw_candidates)
-        raw_candidates = [
-            raw for raw in raw_candidates
-            if not raw.location or any(term in raw.location.lower() for term in loc_terms)
-        ]
+        kept = []
+        for raw in raw_candidates:
+            if classify_location(raw.location, job.location, relocate_text=raw.raw_profile) == "outstation":
+                continue
+            kept.append(raw)
+        raw_candidates = kept
         dropped = before - len(raw_candidates)
         if dropped:
-            logger.info("Live import location filter dropped %d candidates for job %d", dropped, job.id)
+            logger.info("Live import location filter dropped %d outstation candidates for job %d", dropped, job.id)
 
     entries: list[ShortlistEntry] = []
     seen: set[tuple[str, str]] = set()
@@ -352,12 +376,18 @@ async def _live_import_single_pass(
 
 
 async def source_candidates_for_job_live_import_with_retry(
-    job: Job, db: AsyncSession, *, limit: int = 20, max_attempts: int = 4
+    job: Job, db: AsyncSession, *, limit: int = 20, max_attempts: int = 4,
+    portals: set[str] | None = None, broaden_location: bool = True,
 ) -> tuple[list[ShortlistEntry], dict]:
     """Search live portals with up to max_attempts broadening strategies.
 
     Returns (entries, diagnostic) so callers can surface exactly why zero
     results came back (expired token, wrong location, no keywords, etc.).
+
+    ``portals`` — restrict to these portals (e.g. {"APNA"}); None = all (legacy).
+    ``broaden_location`` — when False AND the job has a city, the no-location
+    fallback strategies are dropped so the search NEVER silently widens to other
+    cities (Issue: a Surat job was returning candidates from unrelated cities).
     """
     # Only ACTIVE openings get sourced (same gate as source_candidates_for_job).
     if getattr(job.status, "value", job.status) != "ACTIVE":
@@ -399,7 +429,17 @@ async def source_candidates_for_job_live_import_with_retry(
         {"keywords": very_broad, "location": None,      "label": "broad (no location)"},
     ]
 
-    diagnostic: dict = {"attempts": 0, "strategies_tried": [], "detail": ""}
+    # Strict location: drop the no-location fallbacks so a located job never
+    # widens to other cities. Only the keyword breadth still varies.
+    if not broaden_location and city_only:
+        strategies = [
+            {"keywords": primary,               "location": city_only, "label": f"JD keywords + city ({city_only})"},
+            {"keywords": top_skills or primary, "location": city_only, "label": f"skills + city ({city_only})"},
+            {"keywords": broad,                 "location": city_only, "label": f"broad keywords + city ({city_only})"},
+            {"keywords": very_broad,            "location": city_only, "label": f"widest keywords + city ({city_only})"},
+        ]
+
+    diagnostic: dict = {"attempts": 0, "strategies_tried": [], "detail": "", "portals": sorted(portals) if portals else "all"}
 
     for attempt, strategy in enumerate(strategies[:max_attempts], 1):
         diagnostic["attempts"] = attempt
@@ -416,6 +456,7 @@ async def source_candidates_for_job_live_import_with_retry(
                 keywords=strategy["keywords"],
                 location=strategy["location"],
                 limit=limit,
+                portals=portals,
             )
         except Exception as exc:
             logger.warning("Sourcing attempt %d failed for job %d: %s", attempt, job.id, exc)
@@ -643,9 +684,11 @@ async def source_candidates_mixed_portals(
     }
 
     # ── Step 3: Combine, deduplicate, upsert ─────────────────────────────────
-    # Both Apna and Naukri already apply location filtering in their search
-    # APIs, so a post-filter here would double-filter and silently drop
-    # candidates whose profile location string doesn't match the city name.
+    # The portals apply location filtering in their search APIs, but the Naukri
+    # relay's location suggestor can silently fail (all-India results), so every
+    # candidate is CLASSIFIED against the job location on save: outstation ones
+    # land as PENDING with location_status=outstation (visible for review, never
+    # auto-contacted) instead of being silently dropped OR silently shortlisted.
     all_raw = apna_raw + naukri_raw
 
     seen: set[tuple[str, str]] = set()
@@ -707,6 +750,17 @@ async def source_recent_top_candidates(
                 jd_skills.add(tok)
     jd_title_words = [w for w in (job.title or "").lower().split() if len(w) > 3]
 
+    _loc_cache: dict[int, str] = {}
+
+    def loc_class(raw: RawCandidate) -> str:
+        """Candidate-vs-job location class (cached per raw object)."""
+        k = id(raw)
+        if k not in _loc_cache:
+            _loc_cache[k] = classify_location(
+                raw.location, job.location, relocate_text=raw.raw_profile,
+            )
+        return _loc_cache[k]
+
     def score(raw: RawCandidate) -> float:
         text = " ".join([
             raw.current_role or "", " ".join(raw.skills or []), raw.raw_profile or "",
@@ -718,6 +772,11 @@ async def source_recent_top_candidates(
             hi = job.experience_max or 50
             if lo <= raw.experience_years <= hi:
                 s += 1.0
+        # Location matters: local strongly up, nearby up, outstation strongly down —
+        # the portals SHOULD have location-filtered already, but the Naukri relay's
+        # location suggestor can silently fail (all-India results), so we can't trust
+        # that (job 9, 2026-07-07: Hyderabad/Bengaluru saved+contacted for a Surat job).
+        s += LOCATION_SCORE.get(loc_class(raw), 0.0)
         return s
 
     # ── Naukri: relay search, last 7 days, NO contacts ────────────────────────
@@ -757,15 +816,38 @@ async def source_recent_top_candidates(
         logger.warning("Recent-source: Apna error for job %d: %s", job.id, exc)
 
     # ── Rank + take top_n per portal ──────────────────────────────────────────
-    naukri_top = sorted(naukri_raw, key=score, reverse=True)[:top_n]
-    apna_top   = sorted(apna_raw,   key=score, reverse=True)[:top_n]
+    # For an on-site job, OUTSTATION candidates never occupy top-pick slots (no
+    # contact unlock, no approach). They're still saved further down — as PENDING,
+    # tagged location_status=outstation — so HR can review them separately.
+    def split_outstation(raws: list[RawCandidate]) -> tuple[list[RawCandidate], list[RawCandidate]]:
+        ok, out = [], []
+        for r in raws:
+            (out if loc_class(r) == "outstation" else ok).append(r)
+        return ok, out
+
+    naukri_ok, naukri_out = split_outstation(naukri_raw)
+    apna_ok, apna_out     = split_outstation(apna_raw)
+    naukri_top = sorted(naukri_ok, key=score, reverse=True)[:top_n]
+    apna_top   = sorted(apna_ok,   key=score, reverse=True)[:top_n]
+    # Keep the best few outstation ones for the "Location Mismatch" review section.
+    outstation_kept = (
+        sorted(naukri_out, key=score, reverse=True)[:top_n]
+        + sorted(apna_out, key=score, reverse=True)[:top_n]
+    )
+    if naukri_out or apna_out:
+        logger.info(
+            "Recent-source job %d: %d Naukri + %d Apna outstation candidates kept "
+            "out of top picks (saved for review, never auto-contacted)",
+            job.id, len(naukri_out), len(apna_out),
+        )
 
     logger.info("Recent top picks for job %d (last 7 & 15 days merged, no contacts fetched):", job.id)
     for label, picks in (("Naukri", naukri_top), ("Apna", apna_top)):
         for i, r in enumerate(picks, 1):
             logger.info(
-                "  [%s #%d] %s | %s | skills=%s | score=%.1f",
+                "  [%s #%d] %s | %s | loc=%s(%s) | skills=%s | score=%.1f",
                 label, i, r.name, r.current_role or "-",
+                r.location or "-", loc_class(r),
                 ",".join((r.skills or [])[:6]), score(r),
             )
 
@@ -777,6 +859,10 @@ async def source_recent_top_candidates(
     if approach and naukri_top:
         from app.api.sourcing import _queue_contact_and_wait
         for raw in naukri_top:
+            # Contact views cost quota — spend them only on candidates we can
+            # actually auto-approach (location verified local/nearby/relocate).
+            if loc_class(raw) == "missing":
+                continue
             parts = (raw.source_ref or "").split(":")
             nk = parts[2] if len(parts) >= 3 else ""
             if not nk:
@@ -797,15 +883,19 @@ async def source_recent_top_candidates(
 
     # ── Save picks (upsert + shortlist) so they're visible in Kairos ───────────
     entries: list[ShortlistEntry] = []
+    outstation_entries: list[ShortlistEntry] = []
     seen: set[tuple[str, str]] = set()
-    for raw in naukri_top + apna_top:
+    for raw in naukri_top + apna_top + outstation_kept:
         key = (raw.source_ref or "", (raw.email or "").lower())
         if key != ("", "") and key in seen:
             continue
         seen.add(key)
         candidate = await _upsert_candidate(raw, db)
-        entry     = await _import_without_score(candidate, job, db)
-        entries.append(entry)
+        entry     = await _import_without_score(candidate, job, db,
+                                                location_status=loc_class(raw))
+        # Outstation entries are saved for the review section but are NOT part of
+        # the approach list below.
+        (outstation_entries if loc_class(raw) == "outstation" else entries).append(entry)
     await db.flush()
 
     # ── Optional: approach the reachable top picks ─────────────────────────────
@@ -838,14 +928,176 @@ async def source_recent_top_candidates(
         "contacts_fetched": naukri_contacts_fetched,
         "approached":    approached,
         "approach_diagnostic": approach_result,
+        "outstation_found": len(naukri_out) + len(apna_out),
+        "outstation_saved_for_review": len(outstation_entries),
     }
     logger.info(
-        "Recent-source job %d: naukri=%d apna=%d -> top naukri=%d apna=%d -> %d saved, "
-        "%d naukri-contacts, %d approached",
+        "Recent-source job %d: naukri=%d apna=%d -> top naukri=%d apna=%d -> %d saved "
+        "(+%d outstation for review), %d naukri-contacts, %d approached",
         job.id, len(naukri_raw), len(apna_raw), len(naukri_top), len(apna_top),
-        len(entries), naukri_contacts_fetched, approached,
+        len(entries), len(outstation_entries), naukri_contacts_fetched, approached,
     )
-    return entries, diagnostic
+    return entries + outstation_entries, diagnostic
+
+
+async def preview_grouped_candidates(
+    job: Job,
+    db: AsyncSession,
+    *,
+    portals: set[str],
+    per_portal: int = 5,
+) -> dict:
+    """STRICT, GROUPED, READ-ONLY multi-portal preview.
+
+    Searches ONLY the portals in ``portals`` (e.g. {"APNA"} or {"APNA","NAUKRI"}),
+    ranks each portal's pool against the JD, drops candidates that fail location
+    validation (classify_location == 'outstation'), and returns up to ``per_portal``
+    candidates PER PORTAL as separate groups — never merged, never cross-filled.
+
+    Persists NOTHING and sends NO outreach (safe to call for a live preview). Contacts
+    that the portal already returned are surfaced; Naukri contacts that need a paid
+    unlock are left for an explicit per-row action (quota-safe), flagged accordingly.
+
+    Returns:
+        {
+          "groups": {"APNA": [cand, ...], "NAUKRI": [cand, ...]},   # only requested portals
+          "diagnostic": {...},
+        }
+    """
+    from app.config import get_settings
+    settings = get_settings()
+
+    want = {p.upper() for p in portals}
+    raw_loc = job.location or ""
+    city_only = raw_loc.split(",")[0].strip() or None
+    auto_keywords = jd_to_search_keywords(job.title, job.description, job.skills)
+    title_raw = job.title or ""
+    primary = auto_keywords[:2] or ([title_raw] if title_raw else [])
+
+    jd_skills: set[str] = set()
+    for s in (job.skills or []):
+        for tok in re.split(r"[,/]", s or ""):
+            tok = tok.strip().lower()
+            if len(tok) >= 2:
+                jd_skills.add(tok)
+    jd_title_words = [w for w in (job.title or "").lower().split() if len(w) > 3]
+
+    def loc_class(raw: RawCandidate) -> str:
+        return classify_location(raw.location, job.location, relocate_text=raw.raw_profile)
+
+    def score(raw: RawCandidate) -> float:
+        text = " ".join([raw.current_role or "", " ".join(raw.skills or []), raw.raw_profile or ""]).lower()
+        s = float(sum(1 for sk in jd_skills if sk in text))
+        s += sum(0.5 for w in jd_title_words if w in text)
+        if raw.experience_years is not None and (job.experience_min or job.experience_max):
+            lo, hi = (job.experience_min or 0), (job.experience_max or 50)
+            if lo <= raw.experience_years <= hi:
+                s += 1.0
+        s += LOCATION_SCORE.get(loc_class(raw), 0.0)
+        return s
+
+    def match_reason(raw: RawCandidate) -> str:
+        bits = []
+        lc = loc_class(raw)
+        bits.append({
+            "local": f"Located in {job.location}",
+            "nearby": f"Near {city_only or job.location}",
+            "relocate": "Open to relocating",
+            "any": "Location not restricted for this job",
+            "missing": "Location filtered by portal (city not stated on profile)",
+        }.get(lc, lc))
+        text = " ".join([raw.current_role or "", " ".join(raw.skills or [])]).lower()
+        hit = [sk for sk in jd_skills if sk in text][:4]
+        if hit:
+            bits.append("skills: " + ", ".join(hit))
+        if raw.experience_years is not None and (job.experience_min or job.experience_max):
+            lo, hi = (job.experience_min or 0), (job.experience_max or 50)
+            if lo <= raw.experience_years <= hi:
+                bits.append(f"{raw.experience_years}y exp fits {lo:g}–{hi:g}y")
+        return " · ".join(bits)
+
+    def to_dict(raw: RawCandidate, portal: str) -> dict:
+        parts = (raw.source_ref or "").split(":")
+        needs_unlock = portal == "NAUKRI" and not (raw.phone or raw.email)
+        return {
+            "name": raw.name,
+            "location": raw.location,
+            "location_status": loc_class(raw),
+            "experience_years": raw.experience_years,
+            "current_role": raw.current_role,
+            "current_employer": raw.current_employer,
+            "skills": raw.skills or [],
+            "expected_salary": raw.expected_salary,
+            "phone": raw.phone or raw.whatsapp or None,
+            "email": raw.email or None,
+            "source": portal,
+            "profile_url": raw.resume_url or None,
+            "source_ref": raw.source_ref,
+            "match_reason": match_reason(raw),
+            "needs_contact_unlock": needs_unlock,
+            "score": round(score(raw), 1),
+        }
+
+    def rank_group(raws: list[RawCandidate], portal: str) -> list[dict]:
+        # Location validation: reject outstation. local/nearby/relocate/missing pass
+        # (missing only survives because the portals filter by city server-side).
+        valid = [r for r in raws if loc_class(r) != "outstation"]
+        top = sorted(valid, key=score, reverse=True)[:per_portal]
+        return [to_dict(r, portal) for r in top]
+
+    groups: dict[str, list[dict]] = {}
+    diagnostic: dict = {"portals": sorted(want), "location": city_only, "keywords": primary,
+                        "per_portal": per_portal, "errors": {}}
+
+    # ── Apna ──────────────────────────────────────────────────────────────────
+    if "APNA" in want:
+        try:
+            apna_raw = await _source_from_apna_with_keywords(
+                job, primary, city_only, db, unlock_contacts=False,
+            )
+            groups["APNA"] = rank_group(apna_raw, "APNA")
+            diagnostic["apna_found"] = len(apna_raw)
+        except Exception as exc:
+            groups["APNA"] = []
+            diagnostic["errors"]["APNA"] = str(exc)[:150]
+            logger.warning("Grouped preview: Apna error for job %d: %s", job.id, exc)
+
+    # ── Naukri (relay, recent, no paid contact unlock) ──────────────────────────
+    if "NAUKRI" in want:
+        naukri_cookies = settings.naukri_resdex_cookies or ""
+        if not (naukri_cookies and "UNPC=" in naukri_cookies):
+            groups["NAUKRI"] = []
+            diagnostic["errors"]["NAUKRI"] = "no_naukri_cookies"
+        else:
+            try:
+                from app.adapters.naukri_resdex import NaukriResdexAdapter
+                from app.api.sourcing import _queue_browser_search_and_wait
+                adapter = NaukriResdexAdapter(naukri_cookies)
+                result = await _queue_browser_search_and_wait(
+                    keywords=primary, location=city_only,
+                    experience_min=job.experience_min, experience_max=job.experience_max,
+                    limit=20, timeout=120.0, active_in=[7, 15], skip_contacts=True,
+                )
+                if result.get("error"):
+                    groups["NAUKRI"] = []
+                    diagnostic["errors"]["NAUKRI"] = result["error"]
+                else:
+                    naukri_raw = [adapter._to_raw(t) for t in (result.get("tuples") or [])]
+                    groups["NAUKRI"] = rank_group(naukri_raw, "NAUKRI")
+                    diagnostic["naukri_found"] = len(naukri_raw)
+            except TimeoutError:
+                groups["NAUKRI"] = []
+                diagnostic["errors"]["NAUKRI"] = "relay_not_running"
+            except Exception as exc:
+                groups["NAUKRI"] = []
+                diagnostic["errors"]["NAUKRI"] = str(exc)[:150]
+                logger.warning("Grouped preview: Naukri error for job %d: %s", job.id, exc)
+
+    logger.info(
+        "Grouped preview job %d portals=%s -> %s",
+        job.id, sorted(want), {k: len(v) for k, v in groups.items()},
+    )
+    return {"groups": groups, "diagnostic": diagnostic}
 
 
 async def _source_from_apna_with_keywords(
@@ -1142,7 +1394,27 @@ async def _upsert_candidate(raw: RawCandidate, db: AsyncSession) -> Candidate:
     return candidate
 
 
-async def _import_without_score(candidate: Candidate, job: Job, db: AsyncSession) -> ShortlistEntry:
+async def _import_without_score(
+    candidate: Candidate, job: Job, db: AsyncSession,
+    *, location_status: str | None = None,
+) -> ShortlistEntry:
+    if location_status is None:
+        location_status = classify_location(
+            candidate.location, job.location, relocate_text=candidate.raw_profile,
+        )
+    breakdown = {
+        "auto_import": True,
+        "source": "live_portal",
+        "match_type": "portal_location_title",
+        "location_status": location_status,
+    }
+    # Outstation candidates are kept visible (separate "Location Mismatch" section)
+    # but land as PENDING, never SHORTLISTED — bulk outreach defaults to
+    # SHORTLISTED-only, so they can't be auto-contacted.
+    import_status = (
+        ShortlistStatus.PENDING if location_status == "outstation"
+        else ShortlistStatus.SHORTLISTED
+    )
     result = await db.execute(
         select(ShortlistEntry).where(
             ShortlistEntry.job_id == job.id,
@@ -1150,16 +1422,11 @@ async def _import_without_score(candidate: Candidate, job: Job, db: AsyncSession
         )
     )
     existing = result.scalar_one_or_none()
-    breakdown = {
-        "auto_import": True,
-        "source": "live_portal",
-        "match_type": "portal_location_title",
-    }
     if existing is not None:
         existing.score = 0.0
         existing.score_breakdown = breakdown
         if existing.status not in ADVANCED_STATUSES:
-            existing.status = ShortlistStatus.SHORTLISTED
+            existing.status = import_status
         return existing
 
     entry = ShortlistEntry(
@@ -1167,7 +1434,7 @@ async def _import_without_score(candidate: Candidate, job: Job, db: AsyncSession
         candidate_id=candidate.id,
         score=0.0,
         score_breakdown=breakdown,
-        status=ShortlistStatus.SHORTLISTED,
+        status=import_status,
     )
     db.add(entry)
     await db.flush()
@@ -1232,6 +1499,9 @@ async def _score_and_shortlist(
     }
 
     breakdown = {**(scored.breakdown or {}), **ai_insights}
+    breakdown["location_status"] = classify_location(
+        candidate.location, job.location, relocate_text=candidate.raw_profile,
+    )
     new_status = status_map[scored.decision]
 
     if existing is not None:

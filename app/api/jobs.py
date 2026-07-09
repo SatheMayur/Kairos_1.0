@@ -16,6 +16,7 @@ from app.services.sourcing import (
     source_candidates_for_job_live_import_with_retry,
     source_candidates_mixed_portals,
     source_recent_top_candidates,
+    preview_grouped_candidates,
 )
 from app.utils.logging import get_logger
 
@@ -191,7 +192,11 @@ async def _bg_auto_source_job(job_id: int) -> None:
             job = await db.get(Job, job_id)
             if not job:
                 return
-            entries, diagnostic = await source_candidates_for_job_live_import_with_retry(job, db, max_attempts=4)
+            # Apna-only + strict location — this is the "source from Apna" flow,
+            # not a multi-portal fan-out (2026-07-09 fix).
+            entries, diagnostic = await source_candidates_for_job_live_import_with_retry(
+                job, db, max_attempts=4, portals={"APNA"}, broaden_location=False,
+            )
             await db.commit()
             logger.info(
                 "Auto-source on job creation: %d candidates for job %d | %s",
@@ -590,9 +595,12 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
             "message": expired_token_message(token),
         }
 
-    # ── Step 1: Source with up to 4 broadening strategies ──────────────────────
+    # ── Step 1: Source from Apna ONLY, strict location ─────────────────────────
+    # The "⚡ Apna" button is Apna-only by contract — it must NOT fan out to
+    # Naukri/LinkedIn/etc. (2026-07-09: the registry fan-out was leaking Naukri
+    # candidates into this Apna search) and must not widen past the job's city.
     entries, src_diag = await source_candidates_for_job_live_import_with_retry(
-        job, db, limit=20, max_attempts=4
+        job, db, limit=20, max_attempts=4, portals={"APNA"}, broaden_location=False,
     )
     logger.info(
         "Source result for job %d: %d candidates | %s",
@@ -662,6 +670,40 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
     }
 
 
+_VALID_PORTALS = {"APNA", "NAUKRI"}
+
+
+@router.post("/{job_id}/source-grouped", summary="Strict per-portal grouped candidate preview (read-only)")
+async def source_grouped(
+    job_id: int,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """Search each SELECTED portal independently and return up to N candidates PER
+    portal as separate groups (never merged, never cross-filled). Read-only — saves
+    nothing, sends no outreach. Body: {"portals": ["APNA","NAUKRI"], "per_portal": 5}.
+
+    Strict portal selection (only the portals you pass are searched) and strict
+    location validation (outstation candidates rejected)."""
+    job = await _get_or_404(job_id, db)
+    raw_portals = payload.get("portals") or []
+    portals = {str(p).upper() for p in raw_portals} & _VALID_PORTALS
+    if not portals:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Select at least one valid portal from {sorted(_VALID_PORTALS)}.",
+        )
+    per_portal = max(1, min(int(payload.get("per_portal") or 5), 20))
+    result = await preview_grouped_candidates(job, db, portals=portals, per_portal=per_portal)
+    return {
+        "job_id": job_id,
+        "job_location": job.location,
+        "groups": result["groups"],
+        "diagnostic": result["diagnostic"],
+    }
+
+
 @router.post("/{job_id}/source-mixed", summary="Source recent (7/15-day) top-5 best-fit candidates and auto-approach them")
 async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """RECENT-TOP flow: from BOTH Apna and Naukri, pull candidates active in the last
@@ -693,6 +735,25 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         note = f" ⚠️ Naukri: {str(naukri_err)[:120]}"
     else:
         note = ""
+    # Apna silently skips itself when its token is missing/expired — say it LOUDLY
+    # here, or "0 Apna candidates" looks like an empty market (2026-07-09: token had
+    # been expired for 3 days and nobody knew).
+    try:
+        from app.services.app_settings import get_setting
+        from app.adapters.apna import token_is_expired
+        _apna_tok = await get_setting(db, "apna_token")
+        if not _apna_tok:
+            note += (" ⚠️ Apna token saved nahi hai — Chrome me employer.apna.co kholo "
+                     "(Kairos extension token auto-save karega).")
+        elif token_is_expired(_apna_tok):
+            note += (" ⚠️ Apna token EXPIRE ho gaya hai — Chrome me employer.apna.co "
+                     "khol ke login karo, extension fresh token auto-save kar dega.")
+    except Exception:
+        pass
+    outstation = diag.get("outstation_saved_for_review", 0)
+    if outstation:
+        note += (f" {outstation} outstation candidate(s) alag 'Location Mismatch' "
+                 f"section me rakhe — auto-contact NAHI kiya.")
 
     if entries and approached > 0:
         message = (
@@ -903,6 +964,7 @@ async def contact_all_for_job(
     job_id: int,
     include_pending: bool = False,
     include_paused: bool = False,
+    include_outstation: bool = False,
     limit: int = 0,
     db: AsyncSession = Depends(get_db),
     _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
@@ -911,9 +973,11 @@ async def contact_all_for_job(
     for this job, on the live channel (WhatsApp if connected, else email).
 
     Safe by default: only human-approved (SHORTLISTED) candidates on an ACTIVE job
-    are contacted. Set ``include_pending=true`` to also message AI-suggested
-    (PENDING) candidates, and ``include_paused=true`` to override the paused-job
-    guard. Idempotent — anyone already contacted or unreachable is skipped."""
+    are contacted, and — for an on-site job — only local/nearby/willing-to-relocate
+    ones. Set ``include_pending=true`` to also message AI-suggested (PENDING)
+    candidates, ``include_paused=true`` to override the paused-job guard, and
+    ``include_outstation=true`` to also message outstation / location-missing
+    candidates. Idempotent — anyone already contacted or unreachable is skipped."""
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
     from app.services.auto_outreach import (
         contact_job_entries, _DEFAULT_BULK_STATUSES, _ALL_OPEN_STATUSES,
@@ -929,6 +993,7 @@ async def contact_all_for_job(
     )).scalars().all()
     res = await contact_job_entries(
         db, job, entries, statuses=statuses, require_active_job=not include_paused,
+        require_location_match=not include_outstation,
         limit=limit,
     )
     if res.get("skipped_inactive_job"):
@@ -1007,6 +1072,7 @@ async def job_candidates(
     job_id: int,
     band: Optional[str] = None,            # strong | medium | weak
     status: Optional[str] = None,
+    location: Optional[str] = None,        # local | nearby | relocate | outstation | missing
     reachable_only: bool = False,
     needs_contact: bool = False,
     include_closed: bool = True,
@@ -1017,15 +1083,19 @@ async def job_candidates(
 ):
     """The ranked candidate list for a job — match score, per-dimension match,
     status, last activity, and the recommended next action. Built in a handful of
-    queries (no per-candidate round-trips)."""
+    queries (no per-candidate round-trips). Every row carries a location_status
+    (local/nearby/relocate/outstation/missing/any vs THIS job's city) — computed
+    fresh so legacy entries saved before location tracking get it too. Filter
+    with ``location=``."""
     from app.models.shortlist import ShortlistStatus
     from app.models.outreach import OutreachLog
     from app.services.data_quality import is_reachable
+    from app.services.location_match import classify_candidate_for_job
     from app.services.job_intelligence import (
         band_of, match_dimensions, recommended_action, STATUS_LABEL, CLOSED_STATUSES,
     )
 
-    await _get_or_404(job_id, db)
+    job = await _get_or_404(job_id, db)
     entries, cands = await _job_entries_and_candidates(job_id, db)
 
     # Latest activity per candidate for this job — one query, grouped in Python.
@@ -1057,9 +1127,12 @@ async def job_candidates(
         b = band_of(e.score)
         ok = is_reachable(c)
         st = e.status
+        loc_status = classify_candidate_for_job(c, job)
         if band and b != band:
             continue
         if status and st.value != status:
+            continue
+        if location and loc_status != location:
             continue
         if reachable_only and not ok:
             continue
@@ -1096,6 +1169,7 @@ async def job_candidates(
             "skills": c.skills or [],
             "experience_years": c.experience_years,
             "location": c.location,
+            "location_status": loc_status,
             "current_role": c.current_role,
             "current_employer": c.current_employer,
             "expected_salary": c.expected_salary,
@@ -1111,7 +1185,9 @@ async def job_candidates(
             "updated_at": e.updated_at.isoformat() if e.updated_at else None,
         })
 
-    rows.sort(key=lambda r: (r["score"] or 0), reverse=True)
+    # Score order, but outstation candidates always sink below everyone else —
+    # a wrong-city profile must never look like a top match for an on-site job.
+    rows.sort(key=lambda r: (r["location_status"] == "outstation", -(r["score"] or 0)))
     return {"job_id": job_id, "count": len(rows), "candidates": rows[:limit]}
 
 

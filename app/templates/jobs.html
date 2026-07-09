@@ -244,6 +244,29 @@
     </div>
   </div>
 </div>
+
+<!-- Grouped per-portal candidate finder — reads /jobs/{id}/source-grouped (read-only,
+     saves nothing, sends no outreach). Strict portal + strict location. -->
+<div id="find-modal" class="modal-overlay">
+  <div class="modal-box" style="max-width:900px;width:94vw">
+    <div class="modal-header">
+      <span class="modal-title">Find Candidates <span id="find-job-label" style="color:var(--text-muted);font-weight:400"></span></span>
+      <button class="btn btn-ghost btn-sm" onclick="hideModal('find-modal')">✕</button>
+    </div>
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <span style="font-size:12px;font-weight:700;color:var(--text-secondary)">Search portals:</span>
+      <label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer"><input type="checkbox" id="find-p-apna" checked style="accent-color:var(--blue)"> Apna</label>
+      <label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer"><input type="checkbox" id="find-p-naukri" checked style="accent-color:var(--blue)"> Naukri</label>
+      <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted)">Per portal <input type="number" id="find-per" value="5" min="1" max="20" style="width:54px;padding:4px 6px"></label>
+      <button class="btn btn-primary btn-sm" id="find-go" onclick="runFind()" style="margin-left:auto">🔍 Search</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px">
+      Each selected portal is searched independently and returns up to N candidates in its own group.
+      Only candidates matching the job location are shown — no merging, no cross-portal fill.
+    </div>
+    <div id="find-results" style="max-height:64vh;overflow-y:auto"></div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -271,6 +294,45 @@ const STATUS_LABEL = {
 const DEACTIVATION_LABEL = {
   PAUSED:'Paused', CLOSED:'Closed', TESTING:'Testing', NO_LONGER_NEEDED:'No Longer Needed',
 };
+
+// ── candidate-location vs job-location badge (display only — the authoritative
+//    classification/gating lives server-side in app/services/location_match.py) ──
+const _LOC_ALIASES = {
+  surat: ['surat','ichchhapor','ichhapore','pal','adajan','katargam','varachha','vesu','piplod','hazira','udhna','sachin','kamrej'],
+  ahmedabad: ['ahmedabad','amdavad','ambli','bopal','sg highway','satellite','maninagar','naroda','vastrapur','gota','chandkheda'],
+};
+const _LOC_NEARBY = {
+  surat: ['navsari','bardoli','kadodara','olpad','kim','kosamba','ankleshwar','bharuch','valsad','vapi','vyara','mandvi'],
+  ahmedabad: ['gandhinagar','sanand','kalol','mehsana','nadiad','kheda'],
+};
+function locClass(candLoc, jobLoc){
+  if(!jobLoc || !jobLoc.trim() || /remote|wfh|work from home|pan[\s-]?india|anywhere/i.test(jobLoc)) return 'any';
+  if(!candLoc || !candLoc.trim()) return 'missing';
+  const cl = candLoc.toLowerCase(), jl = jobLoc.toLowerCase();
+  let base = null;
+  for(const b in _LOC_ALIASES){ if(jl.includes(b) || _LOC_ALIASES[b].some(a=>jl.includes(a))){ base=b; break; } }
+  if(base){
+    if(_LOC_ALIASES[base].some(a=>cl.includes(a))) return 'local';
+    if((_LOC_NEARBY[base]||[]).some(a=>cl.includes(a))) return 'nearby';
+  } else {
+    const jw = jl.split(',')[0].trim();
+    if(jw && cl.includes(jw)) return 'local';
+  }
+  if(/relocat|willing to shift|ready to shift/i.test(candLoc)) return 'relocate';
+  return 'outstation';
+}
+const LOC_BADGE = {
+  local:      ['Local','badge-green'],
+  nearby:     ['Nearby','badge-blue'],
+  relocate:   ['Open to relocate','badge-purple'],
+  outstation: ['Location mismatch','badge-red'],
+  missing:    ['Location N/A','badge-orange'],
+};
+function locBadgeFor(candLoc){
+  const jobLoc = _panelJobDetail ? (_panelJobDetail.location || '') : '';
+  const b = LOC_BADGE[locClass(candLoc, jobLoc)];
+  return b ? ` <span class="badge ${b[1]}" style="font-size:9px">${b[0]}</span>` : '';
+}
 
 function switchTab(tab){
   for (const t of ['jd','upload','manual']){
@@ -495,8 +557,9 @@ function renderJobTable(jobs, counts) {
         </td>
         <td class="tr-action" onclick="event.stopPropagation()">
           <div class="flex gap-2">
-            <button class="btn btn-secondary btn-sm" onclick="triggerSourcing(${j.id},this)" title="Source from Apna only" ${!isActive ? 'disabled' : ''}>⚡ Apna</button>
-            <button class="btn btn-secondary btn-sm" onclick="triggerMixedSourcing(${j.id},this)" title="Source from Apna + Naukri combined" ${!isActive ? 'disabled' : ''} style="background:var(--bg-surface);border:1px solid var(--border)">⚡ Both</button>
+            <button class="btn btn-secondary btn-sm" onclick="openFind(${j.id})" title="Find candidates per portal (preview, saves nothing)" ${!isActive ? 'disabled' : ''}>🔍 Find</button>
+            <button class="btn btn-secondary btn-sm" onclick="triggerSourcing(${j.id},this)" title="Source from Apna only + auto-approach" ${!isActive ? 'disabled' : ''}>⚡ Apna</button>
+            <button class="btn btn-secondary btn-sm" onclick="triggerMixedSourcing(${j.id},this)" title="Source from Apna + Naukri combined + auto-approach" ${!isActive ? 'disabled' : ''} style="background:var(--bg-surface);border:1px solid var(--border)">⚡ Both</button>
             ${canDelete() ? `<button class="btn btn-danger btn-sm" onclick="deleteJob(${j.id},this)" title="Delete">🗑</button>` : ''}
           </div>
         </td>
@@ -866,7 +929,7 @@ function renderPanelCandidates() {
       <div style="flex:1;min-width:0">
         <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.name||'Unknown')}</div>
         <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
-        <div style="font-size:11px;color:var(--text-muted)">${c.location?esc(c.location):''}${c.experience_years?' · '+c.experience_years+'y exp':''}</div>
+        <div style="font-size:11px;color:var(--text-muted)">${c.location?esc(c.location):'<i>Location N/A</i>'}${c.experience_years?' · '+c.experience_years+'y exp':''}${locBadgeFor(c.location)}</div>
         ${c.skills&&c.skills.length ? `<div style="margin-top:3px">${(c.skills||[]).slice(0,3).map(s=>`<span class="badge badge-grey" style="font-size:9.5px;margin:1px">${esc(s)}</span>`).join('')}</div>` : ''}
       </div>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
@@ -883,6 +946,91 @@ function closePanel() {
   document.getElementById('detail-panel').style.display = 'none';
   document.getElementById('panel-edit-job').style.display = 'none';
   document.querySelectorAll('[data-job-id]').forEach(r => r.style.background = '');
+}
+
+// ── Grouped per-portal candidate finder (read-only preview) ──────────────────
+let _findJobId = null;
+const LOC_BADGE_FIND = {
+  local:['Local','badge-green'], nearby:['Nearby','badge-blue'],
+  relocate:['Relocate','badge-purple'], missing:['Loc N/A','badge-orange'], any:['—','badge-grey'],
+};
+
+function openFind(jobId){
+  _findJobId = jobId;
+  const job = _allJobs.find(j => j.id === jobId);
+  document.getElementById('find-job-label').textContent =
+    job ? `— ${job.title}${job.location ? ' · ' + job.location : ''}` : '';
+  document.getElementById('find-results').innerHTML =
+    '<div class="empty-state" style="padding:28px"><p>Pick portals and hit Search.</p></div>';
+  showModal('find-modal');
+}
+
+async function runFind(){
+  const portals = [];
+  if (document.getElementById('find-p-apna').checked) portals.push('APNA');
+  if (document.getElementById('find-p-naukri').checked) portals.push('NAUKRI');
+  if (!portals.length){ showToast('Select at least one portal', 'error'); return; }
+  const perPortal = parseInt(document.getElementById('find-per').value) || 5;
+  const go = document.getElementById('find-go');
+  const box = document.getElementById('find-results');
+  go.disabled = true; go.textContent = 'Searching…';
+  box.innerHTML = '<div style="padding:36px;text-align:center"><div class="spinner" style="margin:0 auto"></div><div style="margin-top:10px;font-size:12px;color:var(--text-muted)">Searching each portal independently…</div></div>';
+  try{
+    const res = await api('/api/v1/jobs/' + _findJobId + '/source-grouped',
+      { method:'POST', body:{ portals, per_portal: perPortal } });
+    renderFindGroups(res);
+  }catch(e){
+    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+  go.disabled = false; go.textContent = '🔍 Search';
+}
+
+function findCandCard(c){
+  const lb = LOC_BADGE_FIND[c.location_status] || ['?','badge-grey'];
+  const contact = c.phone || c.email
+    ? `${c.phone?('📞 '+esc(c.phone)):''}${c.phone&&c.email?' · ':''}${c.email?('✉ '+esc(c.email)):''}`
+    : (c.needs_contact_unlock ? '<span style="color:var(--text-muted)">Contact locked — unlock on this portal</span>'
+                             : '<span style="color:var(--text-muted)">No contact on file</span>');
+  return `<div style="border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:11px 13px;margin-bottom:8px">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+      <div style="font-weight:600;font-size:13px">${esc(c.name||'—')}
+        <span class="badge ${lb[1]}" style="font-size:9px;margin-left:4px">${lb[0]}</span></div>
+      <div style="font-size:11px;color:var(--text-muted);white-space:nowrap">${c.experience_years!=null?c.experience_years+'y exp':''}${c.expected_salary?' · ₹'+Math.round(c.expected_salary).toLocaleString('en-IN'):''}</div>
+    </div>
+    <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''} · ${esc(c.location||'—')}</div>
+    <div style="margin-top:4px">${(c.skills||[]).slice(0,6).map(s=>`<span class="badge badge-grey" style="font-size:9px;margin:1px">${esc(s)}</span>`).join('')}</div>
+    <div style="font-size:11px;margin-top:5px">${contact}</div>
+    <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">✓ ${esc(c.match_reason||'')}${c.profile_url?` · <a href="${esc(c.profile_url)}" target="_blank" rel="noopener" style="color:var(--accent)">Profile</a>`:''}</div>
+  </div>`;
+}
+
+function renderFindGroups(res){
+  const box = document.getElementById('find-results');
+  const groups = res.groups || {};
+  const errs = (res.diagnostic || {}).errors || {};
+  const portals = Object.keys(groups);
+  if (!portals.length){ box.innerHTML = '<div class="empty-state" style="padding:28px"><p>No results.</p></div>'; return; }
+  box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(${portals.length},1fr);gap:16px">
+    ${portals.map(p => {
+      const cands = groups[p] || [];
+      const err = errs[p];
+      const errNote = err ? `<div class="alert alert-error" style="font-size:11px;padding:7px 10px">${esc(portalErr(err))}</div>` : '';
+      return `<div>
+        <div style="font-weight:700;font-size:13px;margin-bottom:8px;padding-bottom:6px;border-bottom:2px solid var(--border-default)">
+          ${p} <span style="color:var(--text-muted);font-weight:400">· ${cands.length} candidate${cands.length!==1?'s':''}</span></div>
+        ${errNote}
+        ${cands.length ? cands.map(findCandCard).join('')
+                       : (err ? '' : '<div class="empty-state" style="padding:20px"><p style="font-size:12px">No location-matching candidates.</p></div>')}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+function portalErr(code){
+  return {
+    relay_not_running: 'Naukri relay band hai — relay_service.bat chalu karo.',
+    no_naukri_cookies: 'Naukri session missing — Chrome extension se login sync karo.',
+  }[code] || ('Naukri/Apna error: ' + code);
 }
 
 async function triggerSourcing(jobId, btn){

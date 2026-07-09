@@ -71,6 +71,7 @@ async def contact_job_entries(
     statuses: tuple[ShortlistStatus, ...] = _DEFAULT_BULK_STATUSES,
     require_active_job: bool = True,
     require_phone: bool = False,
+    require_location_match: bool = True,
     limit: int = 0,
 ) -> dict:
     """Send initial contact to every reachable, not-yet-contacted eligible entry for
@@ -86,8 +87,16 @@ async def contact_job_entries(
         valid phone/whatsapp are skipped even if they have an email. Ensures we
         never send email-only approaches to portal-sourced candidates whose unlock
         call failed.
+      • ``require_location_match`` — for a job with a location (on-site), only
+        local / nearby / willing-to-relocate candidates are auto-messaged;
+        outstation AND location-missing ones are skipped and reported. A recruiter
+        contacting one person explicitly should pass False (their call). Remote /
+        pan-India / location-less jobs are never gated. Added after 2026-07-07:
+        a Surat Admin Executive sourcing run auto-messaged Hyderabad/Bengaluru/
+        Haryana candidates because a failed Naukri location filter went unchecked.
     """
     from app.utils.phone import normalize_indian_mobile
+    from app.services.location_match import classify_candidate_for_job
 
     if require_active_job and job.status != JobStatus.ACTIVE:
         return {"sent": 0, "contacted": 0, "skipped_unreachable": 0, "platform": 0,
@@ -102,6 +111,7 @@ async def contact_job_entries(
     cand_by_id: dict[int, Candidate] = {}
     skipped_unreachable = 0
     skipped_no_phone = 0
+    skipped_location = 0
     for entry in entries:
         if entry.status not in statuses:
             continue
@@ -109,6 +119,16 @@ async def contact_job_entries(
         if not c:
             continue
         cand_by_id[c.id] = c
+        if require_location_match:
+            loc_status = classify_candidate_for_job(c, job)
+            if loc_status in ("outstation", "missing"):
+                skipped_location += 1
+                logger.info(
+                    "Skipping location-%s candidate %d (%s, loc=%r) for job %d (%r) — "
+                    "auto-outreach only messages local/nearby/relocating candidates",
+                    loc_status, c.id, c.name, c.location, job.id, job.location,
+                )
+                continue
         has_phone = bool(normalize_indian_mobile(c.phone) or normalize_indian_mobile(c.whatsapp))
         if require_phone and not has_phone:
             skipped_no_phone += 1
@@ -135,6 +155,7 @@ async def contact_job_entries(
     if not eligible:
         return {"sent": 0, "contacted": 0, "skipped_unreachable": skipped_unreachable,
                 "skipped_no_phone": skipped_no_phone,
+                "skipped_location_mismatch": skipped_location,
                 "platform": 0, "remaining": max(0, remaining), "channel": channel.value}
 
     # delay_seconds=0: sends only ENQUEUE to the WhatsApp bridge / email queue,
@@ -164,6 +185,7 @@ async def contact_job_entries(
     return {"sent": sent, "contacted": contacted,
             "skipped_unreachable": skipped_unreachable,
             "skipped_no_phone": skipped_no_phone,
+            "skipped_location_mismatch": skipped_location,
             "platform": platform, "remaining": max(0, remaining),
             "channel": channel.value}
 
@@ -216,11 +238,13 @@ async def contact_candidate_now(db: AsyncSession, candidate_id: int) -> dict:
         job = await db.get(Job, job_id)
         if not job:
             continue
-        # Explicit recruiter action on a chosen candidate: PENDING is allowed and
-        # the job's paused state doesn't block (they clicked Contact on purpose).
+        # Explicit recruiter action on a chosen candidate: PENDING is allowed, the
+        # job's paused state doesn't block, and the location gate is off (they
+        # clicked Contact on purpose — outstation is their call here).
         res = await contact_job_entries(
             db, job, job_entries, channel=channel,
             statuses=_ALL_OPEN_STATUSES, require_active_job=False,
+            require_location_match=False,
         )
         total_contacted += res.get("contacted", 0)
         jobs_done.append({"job_id": job_id, **res})

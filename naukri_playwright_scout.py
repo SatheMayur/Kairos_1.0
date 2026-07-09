@@ -427,18 +427,39 @@ async def _dismiss_modals(page):
         pass
 
 
+async def _location_committed(page) -> bool:
+    """A committed location suggestor entry becomes a chip and CLEARS the input.
+    If the input still holds the typed text, the suggestion dropdown never fired
+    and the search would silently run ALL-INDIA (how a Surat job once got
+    Hyderabad/Bengaluru candidates saved + contacted). Detect that here."""
+    try:
+        val = await page.locator('input[name="locations"]').first.input_value()
+        return not (val or "").strip()
+    except Exception:
+        return True   # can't read the input — don't block the search on it
+
+
 async def ui_search(page, keywords, location, exp_min, exp_max):
-    """Drive the search form; return (status, body, req_body)."""
+    """Drive the search form; return (status, body, req_body, loc_verified)."""
     await _dismiss_modals(page)
     if not await _ensure_form(page):
-        return 0, "", None
+        return 0, "", None, False
     await asyncio.sleep(1)
     await _dismiss_modals(page)
 
     for k in keywords:
         await _fill_suggestor(page, 'input[name="ezKeywordsAny"]', k, f"keyword '{k}'")
+    loc_verified = True
     if location:
         await _fill_suggestor(page, 'input[name="locations"]', location, "location")
+        loc_verified = await _location_committed(page)
+        if not loc_verified:
+            logline(f"Location '{location}' did NOT commit as a chip — retrying once ...")
+            await _fill_suggestor(page, 'input[name="locations"]', location, "location(retry)")
+            loc_verified = await _location_committed(page)
+            if not loc_verified:
+                logline(f"WARNING: location '{location}' still uncommitted — results may be "
+                        "ALL-INDIA; tuples will be tagged _location_unverified for Kairos to post-filter.")
     if exp_min is not None:
         try: await page.locator('input[name="minExp"]').first.fill(str(exp_min))
         except Exception: pass
@@ -454,10 +475,10 @@ async def ui_search(page, keywords, location, exp_min, exp_max):
         ) as ri:
             await page.locator('#adv-search-btn').first.click(timeout=10000)
         resp = await ri.value
-        return resp.status, await resp.text(), (resp.request.post_data or "")
+        return resp.status, await resp.text(), (resp.request.post_data or ""), loc_verified
     except Exception as e:
         logline(f"search-click wait error: {e}")
-        return 0, "", None
+        return 0, "", None, loc_verified
 
 
 def search_matches_intent(req_body, keywords) -> bool:
@@ -469,10 +490,10 @@ def search_matches_intent(req_body, keywords) -> bool:
 
 
 async def search_with_captcha_retry(page, keywords, location, exp_min, exp_max):
-    """Run ui_search, handle CAPTCHA, validate intent. Returns (status, body)."""
-    status, body, req_body = await ui_search(page, keywords, location, exp_min, exp_max)
+    """Run ui_search, handle CAPTCHA, validate intent. Returns (status, body, loc_verified)."""
+    status, body, req_body, loc_ok = await ui_search(page, keywords, location, exp_min, exp_max)
     logline(f"UI search: status={status} len={len(body)} "
-            f"intent_match={search_matches_intent(req_body, keywords)}")
+            f"intent_match={search_matches_intent(req_body, keywords)} loc_verified={loc_ok}")
     attempts = 0
     while status == 403 and "aptcha" in (body or "") and attempts < 3:
         attempts += 1
@@ -482,14 +503,14 @@ async def search_with_captcha_retry(page, keywords, location, exp_min, exp_max):
         logline("=" * 60)
         for _ in range(60):
             await asyncio.sleep(1)
-        status, body, req_body = await ui_search(page, keywords, location, exp_min, exp_max)
+        status, body, req_body, loc_ok = await ui_search(page, keywords, location, exp_min, exp_max)
         logline(f"UI search retry {attempts}: status={status} "
-                f"intent_match={search_matches_intent(req_body, keywords)}")
+                f"intent_match={search_matches_intent(req_body, keywords)} loc_verified={loc_ok}")
     if status == 200 and not search_matches_intent(req_body, keywords):
         logline("WARNING: fired search did not contain our keywords — rejecting "
                 "(likely auto-fired/unfiltered). req_body[:200]: " + (req_body or "")[:200])
-        return 0, ""
-    return status, body
+        return 0, "", loc_ok
+    return status, body, loc_ok
 
 
 # ── Refine to recent (last N days) ─────────────────────────────────────────────
@@ -657,7 +678,7 @@ async def run_scout(keywords, location, exp_min=None, exp_max=None, limit=20,
             await context.close()
             return None
 
-        status, body = await search_with_captcha_retry(page, keywords, location, exp_min, exp_max)
+        status, body, _loc_ok = await search_with_captcha_retry(page, keywords, location, exp_min, exp_max)
         if status != 200 or not body:
             logline(f"Search FAILED (status={status}).")
             await context.close()
@@ -828,17 +849,24 @@ async def run_relay(poll_interval=2.0):
                 if cs3:
                     nonlocal_ids["cid"], nonlocal_ids["uid"], _ = extract_session_ids(cs3)
 
-            status, body = await search_with_captcha_retry(page, kws, loc, exp_min, exp_max)
+            status, body, loc_ok = await search_with_captcha_retry(page, kws, loc, exp_min, exp_max)
             if (status != 200 or not body) and ("login" in page.url.lower() or "resdex.naukri.com" not in page.url):
                 logline("Bounced to login mid-search — quick recover, retrying once ...")
                 if await quick_recover():
-                    status, body = await search_with_captcha_retry(page, kws, loc, exp_min, exp_max)
+                    status, body, loc_ok = await search_with_captcha_retry(page, kws, loc, exp_min, exp_max)
             if status != 200 or not body:
                 logline(f"Search failed (status={status}); reporting error to Kairos.")
                 post_search_done(sid_req, [], 0, error=f"scout_search_failed_status_{status}")
                 return "search_failed"
 
             tuples, total, sid = parse_search_body(body)
+            if loc and not loc_ok:
+                # Location filter never committed — these may be ALL-INDIA results.
+                # Tag every tuple; Kairos classifies candidate-vs-job location on
+                # save anyway, so mismatches are quarantined instead of shortlisted.
+                for t in tuples:
+                    if isinstance(t, dict):
+                        t["_location_unverified"] = True
             if sid:
                 nonlocal_ids["last_sid"] = sid   # reused for on-demand contact unlocks
             logline(f"Found {len(tuples)}/{total} (sid={sid})")

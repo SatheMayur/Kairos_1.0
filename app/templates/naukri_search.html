@@ -155,7 +155,7 @@ function renderResults(data) {
         <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_employer || '')}</div>
       </td>
       <td>${c.experience_years != null ? c.experience_years + ' yrs' : '—'}</td>
-      <td>${esc(c.location || '—')}</td>
+      <td>${esc(c.location || '—')}${searchLocBadge(c.location)}</td>
       <td>${recencyBadge(c.recency_days)}</td>
       <td style="max-width:150px">${skillHtml || '<span class="text-muted">—</span>'}</td>
       <td>${ctc}</td>
@@ -190,6 +190,35 @@ function renderResults(data) {
       </table>
     </div>
     <div id="nk-save-result" style="margin-top:12px"></div>`;
+}
+
+// ── Location badge vs the SEARCHED location (display-only sanity check: if the
+//    relay's location filter ever fails silently, mismatches glow red here) ─────
+const _NK_ALIASES = {
+  surat: ['surat','ichchhapor','ichhapore','pal','adajan','katargam','varachha','vesu','piplod','hazira','udhna','sachin','kamrej'],
+  ahmedabad: ['ahmedabad','amdavad','ambli','bopal','sg highway','satellite','maninagar','naroda','vastrapur','gota','chandkheda'],
+};
+const _NK_NEARBY = {
+  surat: ['navsari','bardoli','kadodara','olpad','kim','kosamba','ankleshwar','bharuch','valsad','vapi','vyara','mandvi'],
+  ahmedabad: ['gandhinagar','sanand','kalol','mehsana','nadiad','kheda'],
+};
+function searchLocBadge(candLoc) {
+  const jobLoc = (document.getElementById('nk-location').value || '').trim();
+  if (!jobLoc) return '';
+  if (!candLoc || !candLoc.trim())
+    return ' <span class="badge badge-orange" style="font-size:9px">Location N/A</span>';
+  const cl = candLoc.toLowerCase(), jl = jobLoc.toLowerCase();
+  let base = null;
+  for (const b in _NK_ALIASES) { if (jl.includes(b) || _NK_ALIASES[b].some(a => jl.includes(a))) { base = b; break; } }
+  if (base) {
+    if (_NK_ALIASES[base].some(a => cl.includes(a)))
+      return ' <span class="badge badge-green" style="font-size:9px">Local</span>';
+    if ((_NK_NEARBY[base] || []).some(a => cl.includes(a)))
+      return ' <span class="badge badge-blue" style="font-size:9px">Nearby</span>';
+  } else if (cl.includes(jl.split(',')[0].trim())) {
+    return ' <span class="badge badge-green" style="font-size:9px">Local</span>';
+  }
+  return ' <span class="badge badge-red" style="font-size:9px">Location mismatch</span>';
 }
 
 // ── Recency badge (how recently the candidate was active) ─────────────────────

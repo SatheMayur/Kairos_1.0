@@ -143,6 +143,69 @@ async def test_contact_all_for_job_endpoint(client, db_session):
     assert r.json()["contacted"] == 1
 
 
+# ── location gate (added after the 2026-07-07 Surat-job/Hyderabad-candidate leak) ──
+
+async def _setup_located(db, cand_location, job_location="Surat"):
+    job = Job(title="Admin Executive", company="KGL", skills=["Excel"],
+              location=job_location)
+    db.add(job); await db.flush()
+    c = Candidate(
+        name="Loc Test", source=CandidateSource.NAUKRI, skills=["Excel"],
+        phone="9876543210", email="loc.test@gmail.com", location=cand_location,
+    )
+    db.add(c); await db.flush()
+    e = ShortlistEntry(job_id=job.id, candidate_id=c.id, score=85,
+                       status=ShortlistStatus.SHORTLISTED)
+    db.add(e); await db.flush()
+    return job, c, e
+
+
+@pytest.mark.asyncio
+async def test_outstation_candidate_not_auto_contacted(db_session):
+    """A Hyderabad candidate must never be bulk-messaged for an on-site Surat job."""
+    job, c, e = await _setup_located(db_session, "Hyderabad")
+    res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
+    assert res["sent"] == 0
+    assert res["skipped_location_mismatch"] == 1
+    assert e.status == ShortlistStatus.SHORTLISTED  # not falsely CONTACTED
+
+
+@pytest.mark.asyncio
+async def test_missing_location_not_auto_contacted(db_session):
+    """Unknown location ≠ local: needs manual review before any auto-message."""
+    job, c, e = await _setup_located(db_session, None)
+    res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
+    assert res["sent"] == 0
+    assert res["skipped_location_mismatch"] == 1
+    assert e.status == ShortlistStatus.SHORTLISTED
+
+
+@pytest.mark.asyncio
+async def test_local_and_nearby_candidates_still_contacted(db_session):
+    job, c, e = await _setup_located(db_session, "Pal, Surat")
+    res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
+    assert res["contacted"] == 1
+    job2, c2, e2 = await _setup_located(db_session, "Navsari")
+    res2 = await contact_job_entries(db_session, job2, [e2], channel=OutreachChannel.EMAIL)
+    assert res2["contacted"] == 1
+
+
+@pytest.mark.asyncio
+async def test_explicit_contact_now_bypasses_location_gate(db_session):
+    """HR clicking Contact on a chosen outstation candidate is their call."""
+    job, c, e = await _setup_located(db_session, "Hyderabad")
+    res = await contact_candidate_now(db_session, c.id)
+    assert res["contacted"] == 1
+    assert e.status == ShortlistStatus.CONTACTED
+
+
+@pytest.mark.asyncio
+async def test_remote_job_has_no_location_gate(db_session):
+    job, c, e = await _setup_located(db_session, "Hyderabad", job_location="Remote")
+    res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
+    assert res["contacted"] == 1
+
+
 @pytest.mark.asyncio
 async def test_contact_candidate_endpoint_refuses_unreachable(client, db_session):
     job, c, e = await _setup(db_session, reachable=False)

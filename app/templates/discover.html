@@ -26,13 +26,25 @@ let _jobs = [];
 let _jobId = null;
 let _stats = null;
 let _cands = [];       // enriched candidate rows for the selected job
-let _filter = { band:'', status:'', q:'', reachable:false, needs_contact:false };
+let _filter = { band:'', status:'', q:'', loc:'', reachable:false, needs_contact:false };
 
 const STATUS_CLASS = {
   PENDING:'badge-grey', SHORTLISTED:'badge-green', REJECTED:'badge-red',
   CONTACTED:'badge-blue', INTERESTED:'badge-green', NOT_INTERESTED:'badge-red',
   INTERVIEW_SCHEDULED:'badge-purple', HIRED:'badge-green', DROPPED:'badge-grey',
 };
+// Candidate-location vs job-location badge (location_status from the API).
+const LOC_BADGE = {
+  local:      ['Local match','badge-green','Candidate is in the job\'s city'],
+  nearby:     ['Nearby','badge-blue','Neighbouring/commutable city'],
+  relocate:   ['Open to relocate','badge-purple','Different city but willing to relocate'],
+  outstation: ['Location mismatch','badge-red','Different city/state, no relocation signal'],
+  missing:    ['Location not available','badge-orange','Candidate location unknown — review manually'],
+};
+function locBadge(c){
+  const b = LOC_BADGE[c.location_status];
+  return b ? ` <span class="badge ${b[1]}" style="font-size:9px" title="${b[2]}">${b[0]}</span>` : '';
+}
 const BAND_COLOR = { strong:'var(--accent)', medium:'var(--yellow)', weak:'var(--red)' };
 const BAND_LABEL = { strong:'Strong', medium:'Good', weak:'Weak' };
 
@@ -134,7 +146,9 @@ function recsHTML(){
       <button class="btn btn-primary btn-sm" onclick="contactAll(this)">💬 Contact all eligible now</button>
     </div><div class="card-body" style="padding:12px 18px;font-size:12px;color:var(--text-muted)">
       Sends a first message to every shortlisted / to-review candidate who has a phone or email,
-      on WhatsApp (if connected) or email. People with no contact info are skipped automatically.
+      on WhatsApp (if connected) or email. People with no contact info are skipped automatically —
+      and for an on-site job, so are outstation / location-mismatch candidates (contact those
+      individually if you want them).
     </div></div>` : '';
   if(!recs.length) return contactAll;
   return contactAll + `<div class="card"><div class="card-header"><span class="card-title">✅ Recommended next steps</span></div>
@@ -184,6 +198,14 @@ function filterBarHTML(){
         <option value="HIRED"${_filter.status==='HIRED'?' selected':''}>Hired</option>
         <option value="REJECTED"${_filter.status==='REJECTED'?' selected':''}>Rejected</option>
       </select>
+      <select class="filter-select" onchange="_filter.loc=this.value;renderList()" title="Candidate location vs this job's location">
+        <option value="">Location: default (local first)</option>
+        <option value="local"${_filter.loc==='local'?' selected':''}>Same city only</option>
+        <option value="nearby"${_filter.loc==='nearby'?' selected':''}>Nearby cities</option>
+        <option value="relocate"${_filter.loc==='relocate'?' selected':''}>Open to relocate</option>
+        <option value="outstation"${_filter.loc==='outstation'?' selected':''}>Outstation only</option>
+        <option value="missing"${_filter.loc==='missing'?' selected':''}>Location missing</option>
+      </select>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);white-space:nowrap">
         <input type="checkbox" ${_filter.reachable?'checked':''} onchange="_filter.reachable=this.checked;renderList()" style="width:auto"> Reachable only
       </label>
@@ -199,6 +221,7 @@ function filtered(){
   let d = _cands;
   if(_filter.band) d = d.filter(c=>c.band===_filter.band);
   if(_filter.status) d = d.filter(c=>c.status===_filter.status);
+  if(_filter.loc) d = d.filter(c=>c.location_status===_filter.loc);
   if(_filter.reachable) d = d.filter(c=>c.reachable);
   if(_filter.needs_contact) d = d.filter(c=>c.needs_contact);
   const q = (_filter.q||'').toLowerCase();
@@ -244,6 +267,38 @@ function actionBtn(c){
   return `<span class="badge badge-grey" style="font-size:10px">${esc(a.label||'')}</span>`;
 }
 
+function candRowHTML(c){
+  const col = BAND_COLOR[c.band];
+  const m = c.match||{};
+  return `<tr style="cursor:pointer" onclick="window.open('/ui/candidate/'+${c.candidate_id},'_blank')">
+    <td>
+      <div style="font-weight:600;font-size:12.5px">${esc(c.name)}${c.needs_contact?' <span class="badge badge-orange" style="font-size:9px">⚠ No contact</span>':''}</div>
+      <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
+      <div style="font-size:11px;color:var(--text-muted)">${c.location?esc(c.location):'<i>Location not available</i>'}${c.experience_years!=null?' · '+c.experience_years+'y exp':''}${locBadge(c)}</div>
+    </td>
+    <td style="min-width:120px">
+      <div style="display:flex;align-items:baseline;gap:6px">
+        <span style="font-size:18px;font-weight:700;color:${col}">${c.score!=null?c.score:'–'}</span>
+        <span class="badge" style="background:${col}1f;color:${col};border:none;font-size:9.5px">${BAND_LABEL[c.band]}</span>
+      </div>
+      <div style="margin-top:3px;display:flex;flex-direction:column;gap:2px">
+        ${dimBar('Skl', m.skills||0)}${dimBar('Exp', m.experience||0)}${dimBar('Loc', m.location||0)}
+      </div>
+    </td>
+    <td>${(c.skills||[]).slice(0,3).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:9.5px">${esc(s)}</span>`).join('')}${(c.skills||[]).length>3?`<span class="text-muted" style="font-size:10px"> +${c.skills.length-3}</span>`:''}</td>
+    <td><span class="badge ${STATUS_CLASS[c.status]||'badge-grey'}" style="font-size:10px">${esc(c.status_label)}</span></td>
+    <td style="font-size:11px;color:var(--text-muted)">${c.last_activity?esc(c.last_activity.label)+'<br>'+timeAgo(c.last_activity.ts):'—'}</td>
+    <td class="tr-action" onclick="event.stopPropagation()">${actionBtn(c)}</td>
+  </tr>`;
+}
+
+function candTableHTML(list){
+  return `<div class="table-wrap"><table>
+    <thead><tr>
+      <th>Candidate</th><th>Match</th><th>Skills</th><th>Stage</th><th>Last activity</th><th class="tr-action">Next step</th>
+    </tr></thead><tbody>${list.map(candRowHTML).join('')}</tbody></table></div>`;
+}
+
 function renderList(){
   const d = filtered();
   const shown = document.getElementById('cand-shown');
@@ -254,35 +309,26 @@ function renderList(){
     rows.innerHTML = '<div class="empty-state" style="padding:32px"><p>No candidates match these filters.</p></div>';
     return;
   }
-  rows.innerHTML = `<div class="table-wrap"><table>
-    <thead><tr>
-      <th>Candidate</th><th>Match</th><th>Skills</th><th>Stage</th><th>Last activity</th><th class="tr-action">Next step</th>
-    </tr></thead><tbody>
-    ${d.map(c=>{
-      const col = BAND_COLOR[c.band];
-      const m = c.match||{};
-      return `<tr style="cursor:pointer" onclick="window.open('/ui/candidate/'+${c.candidate_id},'_blank')">
-        <td>
-          <div style="font-weight:600;font-size:12.5px">${esc(c.name)}${c.needs_contact?' <span class="badge badge-orange" style="font-size:9px">⚠ No contact</span>':''}</div>
-          <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
-          <div style="font-size:11px;color:var(--text-muted)">${c.location?esc(c.location):''}${c.experience_years!=null?' · '+c.experience_years+'y exp':''}</div>
-        </td>
-        <td style="min-width:120px">
-          <div style="display:flex;align-items:baseline;gap:6px">
-            <span style="font-size:18px;font-weight:700;color:${col}">${c.score!=null?c.score:'–'}</span>
-            <span class="badge" style="background:${col}1f;color:${col};border:none;font-size:9.5px">${BAND_LABEL[c.band]}</span>
-          </div>
-          <div style="margin-top:3px;display:flex;flex-direction:column;gap:2px">
-            ${dimBar('Skl', m.skills||0)}${dimBar('Exp', m.experience||0)}${dimBar('Loc', m.location||0)}
-          </div>
-        </td>
-        <td>${(c.skills||[]).slice(0,3).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:9.5px">${esc(s)}</span>`).join('')}${(c.skills||[]).length>3?`<span class="text-muted" style="font-size:10px"> +${c.skills.length-3}</span>`:''}</td>
-        <td><span class="badge ${STATUS_CLASS[c.status]||'badge-grey'}" style="font-size:10px">${esc(c.status_label)}</span></td>
-        <td style="font-size:11px;color:var(--text-muted)">${c.last_activity?esc(c.last_activity.label)+'<br>'+timeAgo(c.last_activity.ts):'—'}</td>
-        <td class="tr-action" onclick="event.stopPropagation()">${actionBtn(c)}</td>
-      </tr>`;
-    }).join('')}
-    </tbody></table></div>`;
+  // Default view: local/nearby/relocate/missing in the main list, outstation
+  // candidates in their own collapsed "Location Mismatch" section below —
+  // visible if HR wants them, but never mixed in as strong matches. An explicit
+  // location filter shows a single flat list instead.
+  if(_filter.loc){
+    rows.innerHTML = candTableHTML(d);
+    return;
+  }
+  const main = d.filter(c=>c.location_status!=='outstation');
+  const out  = d.filter(c=>c.location_status==='outstation');
+  let html = main.length ? candTableHTML(main)
+    : '<div class="empty-state" style="padding:24px"><p>No local/nearby candidates match these filters.</p></div>';
+  if(out.length){
+    html += `<details style="margin-top:8px;border-top:1px solid var(--border-default)">
+      <summary style="cursor:pointer;padding:10px 14px;font-size:12px;color:var(--text-secondary)">
+        📍 Location Mismatch / Outstation — ${out.length} candidate${out.length>1?'s':''}
+        <span style="color:var(--text-muted)">(different city, not auto-contacted; use their Contact button only if you're OK with an outstation hire)</span>
+      </summary>${candTableHTML(out)}</details>`;
+  }
+  rows.innerHTML = html;
 }
 
 async function contactAll(btn){
@@ -290,9 +336,10 @@ async function contactAll(btn){
   btn.disabled = true; btn.textContent = 'Sending…';
   try{
     const r = await api('/api/v1/jobs/'+_jobId+'/contact-all', {method:'POST'});
+    const locSkip = r.skipped_location_mismatch ? ` · ${r.skipped_location_mismatch} skipped (location mismatch)` : '';
     const msg = r.contacted
-      ? `Contacted ${r.contacted} on ${(r.channel||'').toLowerCase()}` + (r.skipped_unreachable?` · ${r.skipped_unreachable} skipped (no contact info)`:'')
-      : (r.skipped_unreachable ? `No one contacted — ${r.skipped_unreachable} have no contact info` : 'No one eligible to contact right now');
+      ? `Contacted ${r.contacted} on ${(r.channel||'').toLowerCase()}` + (r.skipped_unreachable?` · ${r.skipped_unreachable} skipped (no contact info)`:'') + locSkip
+      : (r.skipped_unreachable||r.skipped_location_mismatch ? `No one contacted —${r.skipped_unreachable?` ${r.skipped_unreachable} without contact info,`:''}${locSkip?locSkip.replace(' ·',''):''}` : 'No one eligible to contact right now');
     showToast(msg, r.contacted?'success':'info', 6000);
     await loadJob();
   }catch(e){ showToast(e.message,'error'); }

@@ -63,6 +63,8 @@ SCOUT_README.md
 
 # Local runtime artifacts, browser profiles, session logs — never commit
 .playwright_naukri_profile/
+.apna_login_profile/
+.apna_session_profile/
 .claude/
 .naukri_cookies.txt
 .naukri_search_template.json
