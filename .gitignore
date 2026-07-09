@@ -37,6 +37,9 @@ node_modules/
 
 # Naukri debug/dev scripts and screenshots
 naukri_*.py
+# ...but the Playwright relay scout is deployed infrastructure (relay_service.bat
+# and the KairosNaukriRelay scheduled task run it) — keep it in version control.
+!naukri_playwright_scout.py
 naukri_*.png
 naukri_*.txt
 naukri_*.json
