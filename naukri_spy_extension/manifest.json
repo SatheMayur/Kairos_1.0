@@ -1,14 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Kairos Naukri Spy",
-  "description": "Auto-captures ALL Naukri Resdex API calls — cookies, contact URLs, response bodies",
-  "version": "2.0",
+  "description": "Auto-captures Naukri Resdex cookies/API calls + Apna Hire login token for Kairos",
+  "version": "2.1",
   "permissions": ["cookies", "alarms", "storage", "tabs", "webRequest", "debugger", "scripting", "notifications"],
   "host_permissions": [
     "*://*.naukri.com/*",
     "*://*.resdex.naukri.com/*",
     "*://resdex.naukri.com/*",
+    "https://employer.apna.co/*",
+    "https://production.apna.co/*",
     "http://localhost/*",
+    "http://127.0.0.1/*",
     "https://*.railway.app/*",
     "https://*.up.railway.app/*"
   ],
@@ -21,6 +24,11 @@
       "js": ["content.js"],
       "run_at": "document_start",
       "all_frames": true
+    },
+    {
+      "matches": ["https://employer.apna.co/*", "https://production.apna.co/*"],
+      "js": ["apna_content.js"],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [

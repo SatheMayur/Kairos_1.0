@@ -319,7 +319,35 @@ chrome.webRequest.onSendHeaders.addListener(
 
 // ── Content script relay (page-level fetch/XHR hooks) ─────────────────────────
 
+// Apna Hire login token → Kairos server (apna_content.js finds it in
+// localStorage; tokens expire every ~7 days, so this keeps sourcing alive).
+const APNA_CONNECTOR_KEY = "6PLfen5AXMJl8R4chybku3FiWCGgTHQUKjVY01vZraDoqsIw";
+
+async function pushApnaToken(token, sendResponse) {
+  try {
+    const r = await fetch(`${KAIROS_BASE}/api/v1/import/apna-token-extension`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Apna-Connector-Key": APNA_CONNECTOR_KEY,
+      },
+      body: JSON.stringify({ token }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || "Kairos rejected the Apna token.");
+    console.log("[KairosSpy] Apna token pushed, expires_at:", d.expires_at);
+    sendResponse({ ok: true, data: d });
+  } catch (e) {
+    console.warn("[KairosSpy] Apna token push failed:", e);
+    sendResponse({ ok: false, error: e.message || String(e) });
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "APNA_TOKEN_FOUND" && msg.token) {
+    pushApnaToken(msg.token, sendResponse);
+    return true;
+  }
   if (msg.action === "page_call_captured") {
     forwardCall(msg.call);
     sendResponse({ ok: true });
