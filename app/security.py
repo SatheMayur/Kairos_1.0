@@ -160,7 +160,9 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
     safe_error = html.escape(error)
     safe_next = html.escape(next_url or "/ui/", quote=True)
     error_html = f'<div class="alert">{safe_error}</div>' if safe_error else ""
-    return HTMLResponse(f"""<!doctype html>
+    # no-store: without it browsers heuristically cache this page and keep
+    # showing a STALE design after every redeploy (bit us 2026-07-09).
+    return HTMLResponse(headers={"Cache-Control": "no-store, must-revalidate"}, content=f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -168,58 +170,99 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
   <title>Sign in - K. Girdharlal HR</title>
   <link rel="icon" type="image/png" href="/static/kg-logo.png">
   <style>
-    :root{{color-scheme:light;--ink:#1e2330;--muted:#6b7280;--border:#e2e5ec;--blue:#2563eb;--blue-dark:#1d4fd7;--danger:#be3c43;--gold:#f5d38b}}
+    :root{{color-scheme:light;--ink:#161b28;--muted:#6b7280;--border:#e2e5ec;--blue:#2563eb;--blue-dark:#1d4fd7;--danger:#be3c43}}
     *{{box-sizing:border-box}}
     body{{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif;color:var(--ink);
-      background:linear-gradient(115deg,#f6f1fb 0%,#efe6fa 38%,#e9defa 62%,#f3ecfd 100%)}}
-    .shell{{height:100vh;display:grid;grid-template-columns:1.5fr 1fr;align-items:center;width:100%;max-width:1440px;margin:0 auto;
-      padding:clamp(40px,5.5vh,56px) 48px;column-gap:clamp(32px,4vw,72px);overflow:hidden}}
-    @media (max-width:1200px){{.shell{{padding-left:32px;padding-right:32px}}}}
+      background:linear-gradient(115deg,#f7f3fc 0%,#efe7fb 40%,#e7ddfa 65%,#f2ebfd 100%);overflow-x:hidden}}
+
+    /* ── Top header bar ──────────────────────────────────── */
+    .top{{position:fixed;top:0;left:0;right:0;z-index:20;max-width:1460px;margin:0 auto;
+      display:flex;align-items:center;justify-content:space-between;padding:14px clamp(20px,2.6vw,40px)}}
+    .top-brand{{display:flex;align-items:center;gap:12px}}
+    .top-brand img{{width:44px;height:auto}}
+    .tb-name{{font-size:19px;font-weight:800;letter-spacing:-.3px;line-height:1.15}}
+    .tb-sub{{font-size:12px;color:var(--muted);font-weight:500}}
+    .help{{display:flex;align-items:center;gap:11px;text-decoration:none}}
+    .help .hp-ic{{width:40px;height:40px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;
+      color:#4b5563;box-shadow:0 6px 18px rgba(109,74,192,.14)}}
+    .help b{{display:block;font-size:13.5px;color:#3f4655;font-weight:700}}
+    .help small{{font-size:12.5px;color:var(--blue);font-weight:700}}
+    .help:hover small{{text-decoration:underline}}
+
+    /* 1460px container, 58/42 split — keeps the card pulled in toward the hero
+       instead of drifting to the screen edge on wide monitors. overflow:hidden:
+       the decorative aura/blob boxes extend past the viewport and would otherwise
+       add phantom scroll height; the shell is min 100vh and grows with content,
+       so real content is never cut — only off-page decoration. */
+    .shell{{min-height:100vh;display:grid;grid-template-columns:1.4fr 1fr;align-items:center;width:100%;max-width:1460px;margin:0 auto;
+      padding:clamp(68px,9vh,88px) clamp(20px,2.6vw,40px) clamp(36px,5vh,50px);column-gap:clamp(20px,2.6vw,48px);overflow:hidden}}
 
     /* ── Left showcase panel ─────────────────────────────── */
-    .showcase{{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;padding:clamp(8px,2vh,24px) 8px 0;overflow:hidden}}
-    .showcase-inner{{width:100%;max-width:880px;height:100%;display:flex;flex-direction:column}}
-    .headline{{font-size:clamp(34px,2.9vw,50px);font-weight:800;letter-spacing:-1.3px;line-height:1.12;margin:0}}
-    .headline .grad{{background:linear-gradient(90deg,#7c3aed 0%,#2563eb 55%,#db2777 100%);-webkit-background-clip:text;background-clip:text;color:transparent;margin-left:.08em}}
-    .tagline{{margin:14px 0 0;font-size:clamp(15px,1.15vw,19px);color:#4b5563;font-weight:500}}
-    .chips{{flex:1;position:relative;margin-top:20px;min-height:340px}}
-    /* hero: bottom-anchored inside the container, floats free of the viewport edges */
-    .hero{{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:clamp(620px,44vw,880px);z-index:1;pointer-events:none;
+    .showcase{{position:relative;height:100%;display:flex;flex-direction:column;padding:clamp(4px,1.5vh,18px) 8px 0}}
+    /* decoration layer: clips the blurred blobs' ink overflow, which otherwise
+       adds phantom page height (a needless scrollbar) past the viewport */
+    .decor{{position:absolute;inset:0;overflow:hidden;pointer-events:none}}
+    /* Text zone ALWAYS paints above the hero/aura: on short screens the photo can
+       rise this high, and it must never clip the headline (seen 2026-07-09). */
+    .headline,.tagline,.tag-bar{{position:relative;z-index:6}}
+    .headline{{font-size:clamp(36px,3.2vw,56px);font-weight:800;letter-spacing:-1.6px;line-height:1.08;margin:0}}
+    .headline .grad{{background:linear-gradient(90deg,#7c3aed 0%,#2563eb 55%,#db2777 100%);-webkit-background-clip:text;background-clip:text;color:transparent}}
+    .tagline{{margin:16px 0 0;font-size:clamp(15px,1.2vw,19px);color:#4b5563;font-weight:500}}
+    .tag-bar{{width:88px;height:4px;border-radius:99px;background:linear-gradient(90deg,#7c3aed,#d9c1fa);margin-top:16px}}
+    .stage{{flex:1;position:relative;margin-top:12px;min-height:340px}}
+    /* orderly two-column feature grid (left), hero photo (center-right behind).
+       Resized and aligned for visual balance (220x58). */
+    .grid-chips{{position:absolute;left:-15px;bottom:4%;z-index:7;display:grid;grid-template-columns:repeat(2,220px);
+      row-gap:14px;column-gap:16px}}
+    .chip{{display:flex;align-items:center;gap:10px;width:100%;height:58px;min-width:0;background:#fff;
+      border:1px solid #f1edfa;border-radius:12px;padding:0 12px;white-space:nowrap;overflow:hidden;
+      box-shadow:0 4px 12px rgba(76,49,140,.08);transition:transform .2s ease,box-shadow .2s ease}}
+    .chip:hover{{transform:translateY(-2px);box-shadow:0 8px 20px rgba(76,49,140,.14)}}
+    .chip .ico{{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}}
+    .chip .ct{{display:flex;flex-direction:column;justify-content:center;line-height:1.25;min-width:0}}
+    .chip .ct b{{font-size:12px;font-weight:700;color:#2f3542;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+    .chip .ct small{{font-size:10px;color:#8a8fa3;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+    /* smaller laptops: slightly narrower cards so the grid claims less of the photo */
+    @media (max-width:1440px){{
+      .grid-chips{{grid-template-columns:repeat(2,200px);row-gap:12px;column-gap:14px;left:-10px}}
+      .chip{{height:56px;padding:0 10px}}
+      .chip .ico{{width:36px;height:36px}}
+      .chip .ct b{{font-size:11.5px}}
+      .chip .ct small{{font-size:9.5px}}
+      .hero img{{margin-left:20%}}
+    }}
+    /* tablets: 1-column grid so chips stack on the left and never cover the face or laptop */
+    @media (max-width:1200px){{
+      .grid-chips{{grid-template-columns:210px;row-gap:10px;left:0}}
+      .chip{{height:54px}}
+      .hero img{{margin-left:10%}}
+    }}
+    /* Hero is sized by VIEWPORT HEIGHT (not width) so it can never grow tall
+       enough to reach the headline; anchored to the stage bottom. */
+    /* Centered in the stage (slight right bias toward the card, like the target),
+       sized by viewport height so it fills the middle without reaching the text. */
+    .hero{{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;z-index:2;pointer-events:none;
       animation:heroFloat 9s ease-in-out infinite}}
-    @keyframes heroFloat{{0%,100%{{transform:translateX(-50%) translateY(0)}}50%{{transform:translateX(-50%) translateY(-4px)}}}}
-    /* aura: extends the image's own bg color outward, then fades into the page —
-       the image edge always sits on its own color, so no seam can ever show */
-    .hero::before{{content:'';position:absolute;inset:-14% -18%;z-index:-1;
-      background:radial-gradient(ellipse 58% 56% at 50% 46%,rgb(232,221,250) 55%,rgba(232,221,250,0) 82%);
-      animation:auraPulse 12s ease-in-out infinite}}
-    @keyframes auraPulse{{0%,100%{{opacity:1}}50%{{opacity:.82}}}}
-    .hero img{{width:100%;height:auto;display:block;
-      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 90%,transparent 100%);
+    @keyframes heroFloat{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-4px)}}}}
+    .hero-in{{position:relative;display:block}}
+    /* NO aura layer: any flat halo color eventually mismatches the page gradient
+       and reads as a grey slab. The wide mask fades below do all the blending —
+       the photo's own background dissolves into the page over ~100px. */
+    .hero img{{height:clamp(350px,62vh,600px);width:auto;max-width:100%;margin-left:24%;object-fit:contain;object-position:bottom;display:block;
+      -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 18%,#000 82%,transparent 100%),linear-gradient(180deg,transparent 0,#000 16%,#000 88%,transparent 100%);
       -webkit-mask-composite:source-in;
-      mask-image:linear-gradient(90deg,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 90%,transparent 100%);
+      mask-image:linear-gradient(90deg,transparent 0,#000 18%,#000 82%,transparent 100%),linear-gradient(180deg,transparent 0,#000 16%,#000 88%,transparent 100%);
       mask-composite:intersect}}
-    .chip{{position:absolute;z-index:2;--rot:0deg;display:inline-flex;align-items:center;gap:11px;
-      background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
-      border:1px solid rgba(255,255,255,.85);border-radius:13px;
-      padding:8px 14px;white-space:nowrap;
-      box-shadow:0 14px 38px rgba(109,74,192,.15),inset 0 1px 0 rgba(255,255,255,.9);
-      animation:float 7s ease-in-out infinite}}
-    .chip .ico{{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}}
-    .chip .ct{{display:flex;flex-direction:column;line-height:1.2}}
-    .chip .ct b{{font-size:13px;font-weight:700;color:#2f3542}}
-    .chip .ct small{{font-size:10.5px;color:#8a8fa3;font-weight:500}}
-    /* mockup layout: organic stagger, tiny random rotations for a hand-placed feel */
-    .chip:nth-of-type(1){{top:4%;left:11%;--rot:-2deg;animation-delay:0s}}
-    .chip:nth-of-type(2){{top:4%;right:12%;--rot:1.5deg;animation-delay:3s}}
-    .chip:nth-of-type(3){{top:26%;left:0;--rot:1deg;animation-delay:1s}}
-    .chip:nth-of-type(4){{top:28%;right:6%;--rot:-1.5deg;animation-delay:4s}}
-    .chip:nth-of-type(5){{top:47%;left:3%;--rot:2deg;animation-delay:2s}}
-    .chip:nth-of-type(6){{top:53%;right:0;--rot:-1deg;animation-delay:5s}}
-    .chip:nth-of-type(7){{top:67%;left:0;--rot:1.5deg;animation-delay:2.5s}}
-    @keyframes float{{0%,100%{{transform:translateY(0) rotate(var(--rot))}}50%{{transform:translateY(-6px) rotate(var(--rot))}}}}
+    /* floating decorative bubbles (people / doc / paper-plane), as in the mockup */
+    .bub{{position:absolute;border-radius:50%;display:flex;align-items:center;justify-content:center;z-index:4;pointer-events:none;
+      box-shadow:0 12px 30px rgba(109,74,192,.16);animation:float 7s ease-in-out infinite}}
+    .bub.people{{width:62px;height:62px;background:#ece2fb;top:2%;left:52%;color:#7c3aed;animation-delay:1s}}
+    .bub.doc{{width:58px;height:58px;background:#fbe4f1;top:38%;right:0;color:#db2777;animation-delay:3s}}
+    .plane{{position:absolute;top:5%;right:10%;z-index:4;color:#0ea5b7;transform:rotate(-12deg);pointer-events:none;animation:float 8s ease-in-out infinite;animation-delay:2s}}
+    @keyframes float{{0%,100%{{transform:translateY(0)}}50%{{transform:translateY(-7px)}}}}
     .blob{{position:absolute;border-radius:50%;filter:blur(70px);opacity:.5;pointer-events:none}}
     .blob.b1{{width:340px;height:340px;background:#d8c5f7;top:-60px;left:-80px}}
-    .blob.b2{{width:280px;height:280px;background:#c9d8fb;bottom:-40px;right:0}}
+    .blob.b2{{width:280px;height:280px;background:#c9d8fb;bottom:0;right:0}}
     .blob.b3{{width:220px;height:220px;background:#f3c6e8;top:38%;right:-70px;opacity:.32}}
     .pt{{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff 0%,rgba(255,255,255,0) 70%);pointer-events:none;animation:drift 9s ease-in-out infinite}}
     .pt.p1{{width:10px;height:10px;top:16%;left:10%;animation-delay:0s}}
@@ -229,49 +272,94 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
     .pt.p5{{width:6px;height:6px;top:44%;left:16%;animation-delay:6s}}
     .pt.p6{{width:9px;height:9px;top:12%;right:24%;animation-delay:5s}}
     @keyframes drift{{0%,100%{{transform:translateY(0);opacity:.3}}50%{{transform:translateY(-14px);opacity:.65}}}}
+    .foot-page{{position:fixed;bottom:10px;left:0;right:0;text-align:center;font-size:12.5px;color:#8a8fa3;z-index:5;pointer-events:none}}
 
     /* ── Right login card ────────────────────────────────── */
-    .card-wrap{{display:flex;align-items:center;justify-content:center;padding:24px 0}}
-    .card{{width:min(480px,100%);background:#fff;border-radius:24px;padding:clamp(30px,2.6vw,38px) clamp(32px,2.8vw,42px);box-shadow:0 30px 80px rgba(76,49,140,.16)}}
-    .brand{{display:flex;align-items:center;gap:14px;margin-bottom:32px}}
-    .mark{{width:54px;height:54px;border-radius:14px;background:linear-gradient(150deg,#eef7fc,#dbeff8);border:1.5px solid #cfe8f2;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 4px 14px rgba(30,147,181,.18)}}
-    .mark img{{width:34px;height:auto;display:block}}
-    .brand-name{{font-size:22px;font-weight:800;letter-spacing:-.4px}}
+    /* z-index above the showcase: the positioned hero/aura must NEVER be able to
+       paint over the login form, whatever size the photo ends up at. */
+    .card-wrap{{position:relative;z-index:10;display:flex;align-items:center;justify-content:center;padding:12px 0}}
+    .card{{width:min(500px,100%);background:#fff;border-radius:26px;padding:clamp(26px,2.4vw,36px) clamp(28px,2.6vw,40px);box-shadow:0 30px 80px rgba(76,49,140,.16)}}
+    .brand{{display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:26px}}
+    .mark{{width:56px;height:56px;border-radius:14px;background:linear-gradient(150deg,#eef7fc,#dbeff8);border:1.5px solid #cfe8f2;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:0 4px 14px rgba(30,147,181,.18)}}
+    .mark img{{width:36px;height:auto;display:block}}
+    .brand-name{{font-size:23px;font-weight:800;letter-spacing:-.4px}}
     .brand-sub{{font-size:13px;color:var(--muted);margin-top:2px}}
-    label{{display:block;margin:18px 0 8px;color:#374151;font-size:14px;font-weight:600}}
+    label{{display:block;margin:16px 0 8px;color:#374151;font-size:14px;font-weight:700}}
     .field{{position:relative}}
-    input[type=text],input[type=password]{{width:100%;border:1.5px solid transparent;border-radius:11px;background:#f2f5fc;color:var(--ink);padding:15px 16px;font-size:15px;outline:none;transition:border-color .12s,box-shadow .12s,background .12s}}
-    input:focus{{background:#fff;border-color:var(--blue);box-shadow:0 0 0 3.5px rgba(37,99,235,.13)}}
+    .fi{{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#9aa1b2;display:flex;pointer-events:none}}
+    input[type=text],input[type=password]{{width:100%;border:1.5px solid #e4e7ef;border-radius:12px;background:#fff;color:var(--ink);padding:14px 16px 14px 44px;font-size:15px;outline:none;transition:border-color .12s,box-shadow .12s}}
+    input:focus{{border-color:var(--blue);box-shadow:0 0 0 3.5px rgba(37,99,235,.13)}}
     .eye{{position:absolute;right:12px;top:50%;transform:translateY(-50%);cursor:pointer;color:#9ca3af;font-size:17px;user-select:none;background:none;border:0;padding:2px;width:auto;margin:0;box-shadow:none}}
     .eye:hover{{color:#4b5563}}
-    .row{{display:flex;align-items:center;justify-content:space-between;margin-top:20px}}
-    .remember{{display:flex;align-items:center;gap:9px;font-size:14.5px;color:#374151;cursor:pointer;font-weight:500}}
-    .remember input{{width:17px;height:17px;accent-color:var(--blue);cursor:pointer}}
+    .row{{display:flex;align-items:center;justify-content:space-between;margin-top:18px}}
+    .remember{{display:flex;align-items:center;gap:9px;font-size:14.5px;color:#374151;cursor:pointer;font-weight:500;margin:0}}
+    .remember input{{width:17px;height:17px;accent-color:var(--blue);cursor:pointer;padding:0}}
     .forgot{{font-size:14.5px;color:var(--blue);font-weight:700;text-decoration:none;cursor:pointer}}
     .forgot:hover{{text-decoration:underline}}
     .hint{{display:none;margin-top:10px;font-size:12.5px;color:#6b7280;background:#f3f4f6;border-radius:8px;padding:9px 12px;line-height:1.5}}
-    .btn{{width:100%;margin-top:28px;border:0;border-radius:14px;background:var(--blue);color:#fff;font-weight:800;font-size:17px;padding:16px 14px;cursor:pointer;transition:background .12s;box-shadow:0 12px 30px rgba(37,99,235,.28)}}
+    .btn{{position:relative;width:100%;margin-top:24px;border:0;border-radius:999px;background:var(--blue);color:#fff;font-weight:800;font-size:17px;padding:15px 14px;cursor:pointer;transition:background .12s;box-shadow:0 12px 30px rgba(37,99,235,.28)}}
     .btn:hover{{background:var(--blue-dark)}}
+    .btn .arr{{position:absolute;right:20px;top:50%;transform:translateY(-50%);font-weight:800}}
+    .or{{display:flex;align-items:center;gap:12px;margin:22px 0 14px;color:#9aa1b2;font-size:11.5px;font-weight:700;letter-spacing:.09em}}
+    .or::before,.or::after{{content:'';flex:1;height:1px;background:#e7eaf1}}
+    .sso{{display:grid;grid-template-columns:1fr 1fr;gap:12px}}
+    .sso button{{display:flex;align-items:center;justify-content:center;gap:9px;background:#fff;border:1.5px solid #e4e7ef;border-radius:12px;
+      padding:12px 10px;font-size:14.5px;font-weight:700;color:#374151;cursor:pointer;transition:border-color .12s,box-shadow .12s}}
+    .sso button:hover{{border-color:#c9cfdd;box-shadow:0 4px 14px rgba(60,66,87,.08)}}
+    .secure{{margin-top:18px;display:flex;gap:8px;align-items:center;justify-content:center;font-size:12.5px;color:#6b7280}}
     .alert{{border:1px solid #efb7bc;background:#fde9ea;color:var(--danger);padding:10px 12px;border-radius:8px;font-size:13px;margin-bottom:14px}}
-    .foot{{margin-top:22px;text-align:center;font-size:12px;color:#9ca3af}}
 
+    /* Short windows (debug bars, small laptops): tighten paddings so the card
+       fits without cutting; if it truly can't fit, the page scrolls (never clips). */
+    @media (max-height:720px){{
+      .shell{{padding-top:62px;padding-bottom:20px}}
+      .card{{padding:20px 28px}}
+      .brand{{margin-bottom:16px}}
+      .btn{{margin-top:18px;padding:13px 14px}}
+      .or{{margin:16px 0 12px}}
+      .secure{{margin-top:12px}}
+      .foot-page{{display:none}}
+    }}
     @media (max-width:940px){{
-      .shell{{grid-template-columns:1fr;padding:20px}}
+      .shell{{grid-template-columns:1fr;padding:84px 16px 56px}}
       .showcase{{display:none}}
+      .help b{{display:none}}
+      .top-brand img{{width:34px}}
+      .tb-name{{font-size:15.5px;white-space:nowrap}}
+      .tb-sub{{display:none}}
     }}
   </style>
 </head>
 <body>
+  <header class="top">
+    <div class="top-brand">
+      <img src="/static/kg-logo.png" alt="K. Girdharlal logo">
+      <div>
+        <div class="tb-name">K. Girdharlal HR</div>
+        <div class="tb-sub">AI Recruitment Operations</div>
+      </div>
+    </div>
+    <a class="help" href="mailto:Kirti@kgirdharlal.com">
+      <span class="hp-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 18 0"/><path d="M3 12v4a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z" fill="currentColor" stroke="none"/><path d="M21 12v4a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z" fill="currentColor" stroke="none"/></svg></span>
+      <span><b>Need Help?</b><small>Kirti@kgirdharlal.com</small></span>
+    </a>
+  </header>
   <div class="shell">
     <div class="showcase">
-      <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
-      <span class="pt p1"></span><span class="pt p2"></span><span class="pt p3"></span>
-      <span class="pt p4"></span><span class="pt p5"></span><span class="pt p6"></span>
-      <div class="showcase-inner">
-      <h1 class="headline">K. Girdharlal <span class="grad">talent hub</span></h1>
+      <div class="decor">
+        <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+        <span class="pt p1"></span><span class="pt p2"></span><span class="pt p3"></span>
+        <span class="pt p4"></span><span class="pt p5"></span><span class="pt p6"></span>
+      </div>
+      <h1 class="headline">K. Girdharlal<br><span class="grad">talent hub</span></h1>
       <p class="tagline">Sourcing se hiring tak — sab kuch ek hi jagah.</p>
-      <div class="chips">
-        <div class="hero"><img src="/static/login-hero-v2.jpg" alt=""></div>
+      <div class="tag-bar"></div>
+      <div class="stage">
+        <div class="hero"><span class="hero-in"><img src="/static/login-hero-v2.jpg" alt=""></span></div>
+        <span class="bub people"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-7 1.7-7 4v2h14v-2c0-2.3-3.7-4-7-4zm8-2.2a3.4 3.4 0 1 0-2.3-6 5.9 5.9 0 0 1 0 5.9c.7.1 1.5.1 2.3.1zM18 13.2c1.9.8 4 2 4 3.8v2h-4v-2c0-1.5-.8-2.8-2-3.8h2z"/></svg></span>
+        <span class="bub doc"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="M9 15l3 3 3-3"/></svg></span>
+        <span class="plane"><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></span>
+        <div class="grid-chips">
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#8b5cf6,#6d28d9)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" fill="white" stroke="none"/><path d="M19 15l.8 1.9 1.9.8-1.9.8L19 20.4l-.8-1.9-1.9-.8 1.9-.8z" fill="white" stroke="none"/></svg></span><span class="ct"><b>AI Screening</b><small>Smart AI screening</small></span></span>
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#22c55e,#15803d)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.6 0-3.1-.4-4.4-1.2L3 20l1.2-5.1A8.5 8.5 0 1 1 21 11.5z"/></svg></span><span class="ct"><b>WhatsApp Outreach</b><small>Automated outreach</small></span></span>
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#3b82f6,#1d4ed8)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg></span><span class="ct"><b>Resume Bank</b><small>Organized resumes</small></span></span>
@@ -279,7 +367,7 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#f59e0b,#d97706)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><span class="ct"><b>Interviews</b><small>Schedule interviews</small></span></span>
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#06b6d4,#0e7490)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round"><path d="M6 20v-5"/><path d="M12 20V9"/><path d="M18 20V4"/></svg></span><span class="ct"><b>Analytics</b><small>Data driven insights</small></span></span>
         <span class="chip"><span class="ico" style="background:linear-gradient(135deg,#14b8a6,#0f766e)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M15 3v12"/></svg></span><span class="ct"><b>Pipeline Kanban</b><small>Track hiring pipeline</small></span></span>
-      </div>
+        </div>
       </div>
     </div>
 
@@ -295,32 +383,44 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
         {error_html}
         <form method="post" action="/login">
           <input type="hidden" name="next_url" value="{safe_next}">
-          <label for="username">Email ID/Username</label>
+          <label for="username">Email ID / Username</label>
           <div class="field">
-            <input id="username" name="username" type="text" autocomplete="username" autofocus>
+            <span class="fi"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></span>
+            <input id="username" name="username" type="text" autocomplete="username" placeholder="Enter email or username" autofocus>
           </div>
           <label for="password">Password</label>
           <div class="field">
-            <input id="password" name="password" type="password" autocomplete="current-password">
+            <span class="fi"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" style="padding-right:44px">
             <button type="button" class="eye" id="eye" onclick="togglePw()" aria-label="Show password">&#128065;</button>
           </div>
           <div class="row">
-            <label class="remember"><input type="checkbox" name="remember" value="1"> Remember me</label>
+            <label class="remember"><input type="checkbox" name="remember" value="1" checked> Remember me</label>
             <a class="forgot" onclick="document.getElementById('forgot-hint').style.display='block';return false">Forgot password?</a>
           </div>
           <div class="hint" id="forgot-hint">Apne admin se contact karein — woh Users page se aapka password reset kar sakte hain.</div>
-          <button type="submit" class="btn">Log in</button>
+          <button type="submit" class="btn">Log in <span class="arr">&#8594;</span></button>
         </form>
-        <div class="foot">K. Girdharlal International &middot; Recruitment dashboard</div>
+        <div class="or">OR CONTINUE WITH</div>
+        <div class="sso">
+          <button type="button" onclick="ssoHint()"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.4 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.4 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.5-.8-3-.8-4.6s.3-3.1.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.3 0 11.6-2.1 15.6-5.8l-7.7-6c-2.1 1.4-4.8 2.3-7.9 2.3-6.3 0-11.6-3.9-13.5-9.4l-7.9 6.2C6.5 42.6 14.6 48 24 48z"/></svg> Google</button>
+          <button type="button" onclick="ssoHint()"><svg width="17" height="17" viewBox="0 0 23 23"><rect x="1" y="1" width="10" height="10" fill="#F35325"/><rect x="12" y="1" width="10" height="10" fill="#81BC06"/><rect x="1" y="12" width="10" height="10" fill="#05A6F0"/><rect x="12" y="12" width="10" height="10" fill="#FFBA08"/></svg> Microsoft</button>
+        </div>
+        <div class="hint" id="sso-hint">Google / Microsoft login jald aa raha hai — abhi ke liye email/password se login karein.</div>
+        <div class="secure"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg> Secure login protected by industry standard encryption</div>
       </main>
     </div>
   </div>
+  <div class="foot-page">&copy; 2026 K. Girdharlal International &middot; All rights reserved</div>
   <script>
     function togglePw(){{
       var p = document.getElementById('password');
       var e = document.getElementById('eye');
       if (p.type === 'password') {{ p.type = 'text'; e.innerHTML = '&#128584;'; }}
       else {{ p.type = 'password'; e.innerHTML = '&#128065;'; }}
+    }}
+    function ssoHint(){{
+      document.getElementById('sso-hint').style.display = 'block';
     }}
   </script>
 </body>
