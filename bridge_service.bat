@@ -13,6 +13,11 @@ set "LOG=%~dp0bridge_supervisor.log"
 set "NODEDIR=node-v20.18.1-win-x64"
 if exist "%~dp0%NODEDIR%\node.exe" set "PATH=%~dp0%NODEDIR%;%PATH%"
 
+REM bridge.js + node_modules live in the waha-bridge subfolder — run FROM there,
+REM else "node bridge.js" fails with "Cannot find module" and crash-loops
+REM (root cause of the 2026-07-08 bridge outage).
+cd /d "%~dp0waha-bridge"
+
 where node >nul 2>nul
 if %errorlevel% neq 0 (
   echo [%date% %time%] Node not found - run STARTWHATSAPP.bat once first. >> "%LOG%"

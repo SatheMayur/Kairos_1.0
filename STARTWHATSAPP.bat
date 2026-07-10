@@ -33,6 +33,10 @@ set "PATH=%LOCALNODE%;%PATH%"
 for /f "delims=" %%v in ('node --version') do set "NODEV=%%v"
 echo Using Node !NODEV!
 
+REM bridge.js + node_modules live in the waha-bridge subfolder — switch into it
+REM before installing deps or running (else "node bridge.js" can't find the file).
+cd /d "%~dp0waha-bridge"
+
 REM --- 2) Install bridge packages once ---
 if not exist "node_modules" (
   echo Installing the WhatsApp bridge (one time)...
