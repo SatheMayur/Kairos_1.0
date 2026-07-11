@@ -812,6 +812,22 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                                 collected={}, history=[], status="ACTIVE")
             db.add(conv)
 
+        # Job-context signals for the agent (anti-assumption):
+        #  • job_confirmed — did we actually engage this candidate FOR this job?
+        #    An ADVANCED status (CONTACTED/INTERESTED/RESUME_*/INTERVIEW_*/…) means
+        #    yes; a freshly-sourced PENDING/SHORTLISTED lead does not. When not
+        #    confirmed the agent must not assert the role from system state alone.
+        #  • other_active_jobs — real open roles the agent may offer as options,
+        #    so it never invents a role and can clarify with the true menu.
+        from app.models.shortlist import ADVANCED_STATUSES
+        from app.models.job import JobStatus as _JS
+        from app.services.unassigned import is_unassigned_job as _is_unassigned
+        job_confirmed = entry.status in ADVANCED_STATUSES
+        _oa = (await db.execute(
+            select(Job).where(Job.status == _JS.ACTIVE).order_by(Job.id)
+        )).scalars().all()
+        other_active_jobs = [j.title for j in _oa if j.id != job.id and not _is_unassigned(j)]
+
         classification = await converse(
             candidate=candidate,
             job=job,
@@ -820,6 +836,8 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             new_text=body_text,
             salary_info=salary_info,
             name_trusted=name_trusted,
+            job_confirmed=job_confirmed,
+            other_active_jobs=other_active_jobs,
         )
 
         intent = classification.get("intent", "GENERAL")

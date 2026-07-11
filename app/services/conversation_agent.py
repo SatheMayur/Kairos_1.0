@@ -317,6 +317,8 @@ async def converse(
     new_text: str,
     salary_info: str,
     name_trusted: bool = True,
+    job_confirmed: bool = True,
+    other_active_jobs: list | None = None,
 ) -> dict:
     """Decide intent + craft a context-aware reply, updating collected facts.
 
@@ -397,9 +399,42 @@ async def converse(
         "Salary is NOT fixed in the system for this role — do NOT quote any number."
     )
 
+    # ── Job-context guard (anti-assumption) ──────────────────────────────────
+    # The candidate is LINKED in our system to *{job.title}* (their most recent
+    # pipeline entry), but that is NOT proof this chat is about that role — they
+    # may ask about a different/old opening. job_confirmed is True only when we
+    # actually contacted them for THIS role. The agent must never pitch a job the
+    # candidate's message doesn't support.
+    other_jobs = [t for t in (other_active_jobs or []) if t and t != job.title]
+    other_jobs_line = (
+        "Other roles we currently have open (mention as options ONLY if they ask which jobs exist "
+        "or want a different role): " + "; ".join(other_jobs[:8])
+        if other_jobs else
+        "You do NOT have a list of other open roles — never invent one."
+    )
+    confirm_line = (
+        f"We DID contact this candidate for the *{job.title}* role, so if their message is about "
+        f"“which job / why did you message me”, it is fine to say it was for *{job.title}*."
+        if job_confirmed else
+        f"We are NOT certain this chat is about *{job.title}* (it's only their latest system link). "
+        f"Do NOT state *{job.title}* as “their role” unless their own message clearly refers to it."
+    )
+
     prompt = f"""You are a professional HR recruiter assistant for {job.company or 'K. Girdharlal HR'}, \
-a diamond manufacturer in Surat. You are chatting on WhatsApp with {who} about the \
-*{job.title}* role.
+a diamond manufacturer in Surat. You are chatting on WhatsApp with {who}. In our system this \
+candidate is currently linked to the *{job.title}* role.
+
+── JOB CONTEXT — NEVER ASSUME A ROLE (most important) ──
+You must NEVER assume or assert a job role from system state alone. {confirm_line}
+If the candidate's message refers to a DIFFERENT role or a category/opening that does NOT clearly \
+match *{job.title}* — e.g. they say "electronic job", "electrical", "admin wali", "graphic", \
+"pehle wali / previous opening", "kaunsi vacancy" — do NOT reply with *{job.title}* or any other \
+specific role. Instead ask them to confirm which role/position they mean (name the category they \
+used). Only give role-specific details once the role is confirmed by their own message.
+{other_jobs_line}
+Example — candidate: "pehle bhi humne electronic ki job opening dali thi na" → CORRECT reply asks \
+"Ji, aap electronic/electrical related role puch rahe ho? Please role/position confirm kar dijiye \
+taaki main sahi details share kar saku." WRONG reply pitches "Sales Manager" or any unrelated role.
 
 ── HOW TO REPLY (most important) ──
 ALWAYS answer the candidate's latest question FIRST, in a short, natural, WhatsApp-friendly way \
@@ -433,7 +468,10 @@ useful, ask the one thing that helps (e.g. their area for transport).
 • Location (general "kaha hai"): just say the job city ({job.location or 'Surat'}) and that HR will \
   confirm the exact office/interview address. Give the full address+map ONLY if they explicitly ask \
   for the address/directions.
-• "Which job / kis job ke liye": tell them it's the *{job.title}* role and offer to share short details.
+• "Which job / kis job ke liye / kaunsi vacancy": if we contacted them for this role \
+  ({'confirmed' if job_confirmed else 'NOT confirmed'}), say it was the *{job.title}* role and offer \
+  short details. If NOT confirmed, or their message names a different category, ask them to confirm \
+  the role/position instead of guessing — do not assert *{job.title}*.
 • Interested / "yes" / "details bhejo": thank them; if resume/details are missing, ask for the resume \
   and only the missing details (experience, current & expected salary, notice period) — once, briefly.
 • Resume/attachment already shared: thank them, say HR will review and update — do NOT ask for resume again.
