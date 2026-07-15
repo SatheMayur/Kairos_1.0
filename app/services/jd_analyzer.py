@@ -208,6 +208,19 @@ def _extract_experience(text: str) -> tuple[Optional[float], Optional[float]]:
     return None, None
 
 
+def _to_monthly(v: Optional[float]) -> Optional[float]:
+    """Normalise an extracted salary to MONTHLY INR (the unit Job records use).
+
+    LPA/lakh figures arrive as annual rupees (4.8 LPA → 480000) — ₹1L+ per
+    month is implausible for the roles this system handles, so any value at
+    annual scale (>= 1,00,000) is divided by 12. Bare monthly figures
+    ("18000-25000 per month") pass through untouched.
+    """
+    if not v:
+        return v
+    return round(v / 12) if v >= 100_000 else v
+
+
 def _extract_salary(text: str) -> tuple[Optional[float], Optional[float]]:
     # Priority 1: search in a window after a salary keyword
     for km in _SALARY_KEYWORDS.finditer(text):
@@ -221,13 +234,13 @@ def _extract_salary(text: str) -> tuple[Optional[float], Optional[float]]:
             if lo < 1000 and hi < 1000 and lo > 0:  # bare numbers → assume LPA
                 lo *= 100_000
                 hi *= 100_000
-            return lo or None, hi or None
+            return _to_monthly(lo or None), _to_monthly(hi or None)
         ms = _SALARY_SINGLE_RE.search(snippet)
         if ms:
             val = _apply_unit(ms.group(1), ms.group(2))
             if val < 1000:
                 val *= 100_000
-            return val, val
+            return _to_monthly(val), _to_monthly(val)
 
     # Priority 2: scan full text for a range that has explicit currency/unit markers
     for m in _SALARY_RANGE_RE.finditer(text):
@@ -240,7 +253,7 @@ def _extract_salary(text: str) -> tuple[Optional[float], Optional[float]]:
                 lo *= 100_000
             if hi < 1000:
                 hi *= 100_000
-            return lo or None, hi or None
+            return _to_monthly(lo or None), _to_monthly(hi or None)
 
     return None, None
 

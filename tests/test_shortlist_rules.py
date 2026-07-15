@@ -173,3 +173,25 @@ def test_fresher_detection_in_jd_analyzer():
     from app.services.jd_analyzer import analyze_jd
     assert analyze_jd("Electrical Engineer needed. Freshers are welcome. Location: Surat").fresher_allowed is True
     assert analyze_jd("Electrical Engineer. Minimum 3 years experience. Location: Surat").fresher_allowed is None
+
+
+async def test_jd_update_fills_only_blank_job_fields(client, db_session):
+    """Pasting a JD onto an existing job extracts salary/experience into BLANK
+    fields only — HR-entered values are never overwritten."""
+    from app.models.job import Job, JobStatus
+    job = Job(title="Sales Manager", location="Surat", status=JobStatus.ACTIVE,
+              salary_min=None, salary_max=None, experience_min=2.0)
+    db_session.add(job)
+    await db_session.flush()
+
+    jd = ("Sales Manager - Lithium Battery. Location: Surat. "
+          "Salary: 4.8 LPA to 6 LPA. Experience: 3-5 years. Freshers are welcome.")
+    r = await client.patch(f"/api/v1/jobs/{job.id}", json={"raw_jd": jd})
+    assert r.status_code == 200
+    body = r.json()
+    # Blanks filled from JD (LPA converted to monthly)
+    assert body["salary_min"] == 40000.0
+    assert body["salary_max"] == 50000.0
+    assert body["fresher_allowed"] is True
+    # HR-set value untouched (JD says 3, HR said 2)
+    assert body["experience_min"] == 2.0

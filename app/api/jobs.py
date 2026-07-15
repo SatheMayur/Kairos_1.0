@@ -410,6 +410,21 @@ async def update_job(
         if field == "status":
             continue
         setattr(job, field, value)
+
+    # A JD was added/replaced → extract structured fields from it, filling ONLY
+    # blanks. HR-entered values (including ones set in this same request) are
+    # never overwritten — the JD is a fallback, not an authority.
+    if updates.get("raw_jd"):
+        parsed = analyze_jd(updates["raw_jd"])
+        for f in ("salary_min", "salary_max", "experience_min", "experience_max",
+                  "location", "education", "job_type", "fresher_allowed"):
+            current = getattr(job, f)
+            blank = current is None or (isinstance(current, str) and not current.strip())
+            extracted = getattr(parsed, f)
+            if blank and extracted is not None:
+                setattr(job, f, extracted)
+        if not (job.skills or []) and parsed.skills:
+            job.skills = parsed.skills
     if new_status and new_status != old_status:
         from app.models.job import DeactivationReason
         if new_status == JobStatus.ACTIVE:

@@ -63,7 +63,8 @@ def test_empty_jd_returns_defaults():
 
 
 def test_extracts_salary():
+    # Job records store MONTHLY INR — LPA figures must be normalised (÷12).
     jd = "Salary: ₹15 LPA to ₹20 LPA"
     result = analyze_jd(jd)
-    assert result.salary_min == 1_500_000.0
-    assert result.salary_max == 2_000_000.0
+    assert result.salary_min == 125_000.0
+    assert result.salary_max == 166_667.0
