@@ -67,6 +67,9 @@ class CandidateRead(BaseModel):
     current_role: Optional[str]
     source: CandidateSource
     source_ref: Optional[str]
+    # Provenance of current_role: MANUAL / PORTAL / WHATSAPP / RESUME (nullable
+    # on legacy rows). MANUAL means HR-confirmed.
+    designation_source: Optional[str] = None
     created_at: datetime
     # Jobs this candidate is linked to (shortlist rows). Populated only when the
     # list endpoint is called with include_jobs=1; None otherwise so existing

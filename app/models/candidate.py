@@ -68,6 +68,11 @@ class Candidate(Base):
     )
     source_ref: Mapped[Optional[str]] = mapped_column(String(512))
 
+    # Where current_role (the designation) came from: MANUAL / PORTAL / WHATSAPP /
+    # RESUME. MANUAL is HR-confirmed — automated flows must never overwrite it.
+    # Nullable: legacy rows predate the field.
+    designation_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

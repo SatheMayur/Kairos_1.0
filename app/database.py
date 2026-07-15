@@ -304,6 +304,11 @@ async def ensure_schema() -> None:
                         "CREATE UNIQUE INDEX IF NOT EXISTS uq_shortlist_candidate_job "
                         "ON shortlist (candidate_id, job_id)"
                     )
+                    # Duplicate-send guard for the follow-up cadence (NULLs exempt)
+                    await conn.exec_driver_sql(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_outreach_idempotency "
+                        "ON outreach_log (idempotency_key)"
+                    )
             except Exception:
                 pass
 
@@ -379,6 +384,19 @@ async def ensure_schema() -> None:
                     # Provenance of the candidate-job link (APPLIED/SOURCED/…)
                     "ALTER TABLE shortlist ADD COLUMN relationship_type VARCHAR(20)",
                 ],
+                "candidates": [
+                    # Where current_role came from (MANUAL is HR-confirmed)
+                    "ALTER TABLE candidates ADD COLUMN designation_source VARCHAR(20)",
+                ],
+                "outreach_log": [
+                    # 3-attempt cadence tracking + duplicate-send prevention
+                    "ALTER TABLE outreach_log ADD COLUMN attempt_number INTEGER",
+                    "ALTER TABLE outreach_log ADD COLUMN idempotency_key VARCHAR(80)",
+                ],
+                "jobs": [
+                    # Whether the JD explicitly allows freshers (NULL = not configured)
+                    "ALTER TABLE jobs ADD COLUMN fresher_allowed BOOLEAN",
+                ],
             }
             try:
                 async with engine.connect() as conn:
@@ -393,6 +411,11 @@ async def ensure_schema() -> None:
                             col_name = stmt.split("ADD COLUMN ")[1].split()[0]
                             if col_name not in existing:
                                 await conn.exec_driver_sql(stmt)
+                    # Duplicate-send guard for the follow-up cadence (NULLs exempt)
+                    await conn.exec_driver_sql(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_outreach_idempotency "
+                        "ON outreach_log (idempotency_key)"
+                    )
                     await conn.commit()
             except Exception:
                 pass

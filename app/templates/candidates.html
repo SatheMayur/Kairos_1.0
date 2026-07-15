@@ -18,6 +18,10 @@
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);white-space:nowrap">
         <input type="checkbox" id="hide-nocontact" checked onchange="applyFilters()" style="width:auto"> Hide no-contact
       </label>
+      <select id="designation-filter" onchange="applyFilters()" class="filter-select" title="Designation">
+        <option value="">All Designations</option>
+        <option value="__none__">Not Available</option>
+      </select>
       <select id="job-filter" onchange="loadCandidates()" class="filter-select" title="Select Job Opening">
         <option value="">All Candidates</option>
         <option value="unassigned">Unassigned Candidates</option>
@@ -95,6 +99,39 @@ async function loadJobs(){
 // A candidate is reachable for outreach iff they have any email/phone/whatsapp.
 const hasContact = c => !!((c.email && c.email.trim()) || (c.phone && String(c.phone).trim()) || (c.whatsapp && String(c.whatsapp).trim()));
 
+// Designation normalization (mirrors app/utils/roles.py) — grouping only; the
+// original value stays visible.
+function normRole(t){
+  if(!t) return '';
+  let s=String(t).toLowerCase().replace(/[\/\-_,&+()|]/g,' ').replace(/\s+/g,' ').trim();
+  for(let i=0;i<3;i++){
+    const st=s.replace(/^(sr\.?|jr\.?|senior|junior|lead|head|chief|principal|asst\.?|assistant|associate|trainee|deputy)\s+/,'');
+    if(st===s) break; s=st.trim();
+  }
+  return s;
+}
+
+// Rebuild the designation dropdown from the loaded data (dynamic, not hardcoded).
+function refreshDesignationFilter(){
+  const sel=document.getElementById('designation-filter');
+  const keep=sel.value;
+  const groups=new Map(); // normalized -> {label, count} (most common original casing wins)
+  allCandidates.forEach(c=>{
+    const n=normRole(c.current_role);
+    if(!n) return;
+    const g=groups.get(n)||{labels:new Map(),count:0};
+    g.count++;
+    g.labels.set(c.current_role,(g.labels.get(c.current_role)||0)+1);
+    groups.set(n,g);
+  });
+  const opts=[...groups.entries()]
+    .map(([n,g])=>({n,count:g.count,label:[...g.labels.entries()].sort((a,b)=>b[1]-a[1])[0][0]}))
+    .sort((a,b)=>b.count-a.count);
+  sel.innerHTML='<option value="">All Designations</option><option value="__none__">Not Available</option>'+
+    opts.map(o=>`<option value="${esc(o.n)}">${esc(o.label)} (${o.count})</option>`).join('');
+  if([...sel.options].some(o=>o.value===keep)) sel.value=keep;
+}
+
 let trueTotal=null;
 async function loadCandidates(){
   const source=document.getElementById('source-filter').value;
@@ -106,6 +143,7 @@ async function loadCandidates(){
     const [cands,counts]=await Promise.all([api(url),api('/api/v1/analytics/counts').catch(()=>null)]);
     allCandidates=cands;
     trueTotal=counts?counts.candidates:null;
+    refreshDesignationFilter();
     applyFilters();
   }catch(e){
     document.getElementById('cand-table-body').innerHTML=
@@ -116,6 +154,9 @@ async function loadCandidates(){
 function applyFilters(){
   let data=allCandidates;
   if(document.getElementById('hide-nocontact').checked) data=data.filter(hasContact);
+  const desig=document.getElementById('designation-filter').value;
+  if(desig==='__none__') data=data.filter(c=>!normRole(c.current_role));
+  else if(desig) data=data.filter(c=>normRole(c.current_role)===desig);
   const q=document.getElementById('search-input').value.toLowerCase();
   if(q) data=data.filter(c=>
     (c.name||'').toLowerCase().includes(q)||
@@ -161,13 +202,14 @@ function renderTable(data){
   const body=document.getElementById('cand-table-body');
   if(!data.length){body.innerHTML='<div class="empty-state"><div class="empty-state-icon">◎</div><p>No candidates found.</p></div>';return}
   body.innerHTML=`<div class="table-wrap"><table>
-    <thead><tr><th>Name</th><th>Skills</th><th>Exp</th><th>Location</th><th>Expected ₹</th><th>Job Applied / Assigned</th><th>Source</th><th class="tr-action">Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Designation</th><th>Skills</th><th>Exp</th><th>Location</th><th>Expected ₹</th><th>Job Applied / Assigned</th><th>Source</th><th class="tr-action">Actions</th></tr></thead>
     <tbody>${data.map(c=>`<tr>
       <td>
         <div style="font-weight:600;font-size:12.5px">${esc(c.name)}${hasContact(c)?'':' <span class="badge badge-orange" style="font-size:9.5px">⚠ No contact</span>'}</div>
-        <div style="font-size:11px;color:var(--text-muted)">${esc(c.current_role||'')}${c.current_employer?' @ '+esc(c.current_employer):''}</div>
+        ${c.current_employer?`<div style="font-size:11px;color:var(--text-muted)">@ ${esc(c.current_employer)}</div>`:''}
         ${c.email?`<div style="font-size:10.5px;color:var(--text-dim)">${esc(c.email)}</div>`:''}
       </td>
+      <td style="font-size:12px">${c.current_role?esc(c.current_role):'<span class="text-muted" style="font-size:11px">Not Available</span>'}</td>
       <td>${(c.skills||[]).slice(0,3).map(s=>`<span class="badge badge-grey" style="margin:1px;font-size:10px">${esc(s)}</span>`).join('')}${(c.skills||[]).length>3?`<span class="text-muted" style="font-size:10.5px"> +${c.skills.length-3}</span>`:''}</td>
       <td style="color:var(--text-secondary);font-size:12px">${c.experience_years!=null?c.experience_years+'y':'–'}</td>
       <td style="color:var(--text-secondary);font-size:12px">${esc(c.location||'–')}</td>

@@ -160,12 +160,18 @@ def parse_resume(text: str) -> dict:
         except ValueError:
             experience_years = None
 
+    # Designation — conservative: explicit "Designation:" label or a clear
+    # title-looking header line only; never derived from skills.
+    from app.utils.roles import extract_designation_from_resume
+    designation = extract_designation_from_resume(text)
+
     return {
         "email": email,
         "phone": phone,
         "name": name,
         "skills": skills or None,
         "experience_years": experience_years,
+        "designation": designation,
     }
 
 
@@ -259,6 +265,8 @@ async def ingest_resume(
                 whatsapp=match_phone,
                 skills=parsed.get("skills") or [],
                 experience_years=parsed.get("experience_years"),
+                current_role=parsed.get("designation"),
+                designation_source="RESUME" if parsed.get("designation") else None,
                 raw_profile=text[:20000],
                 source=src,
                 resume_url=relative_url,
@@ -268,6 +276,12 @@ async def ingest_resume(
         else:
             if relative_url:
                 candidate.resume_url = relative_url
+            # Fill a blank designation from the CV — never overwrite, and never
+            # touch an HR-confirmed MANUAL value.
+            if parsed.get("designation") and not candidate.current_role \
+                    and candidate.designation_source != "MANUAL":
+                candidate.current_role = parsed["designation"][:120]
+                candidate.designation_source = "RESUME"
 
         doc = ResumeDoc(
             candidate_id=candidate.id,

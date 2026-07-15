@@ -869,8 +869,10 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                     candidate.name = full_name[:120]
             
             designation = new_collected.get("designation")
-            if designation and designation.strip():
+            # Never overwrite an HR-confirmed designation from chat extraction.
+            if designation and designation.strip() and candidate.designation_source != "MANUAL":
                 candidate.current_role = designation[:120]
+                candidate.designation_source = "WHATSAPP"
                 
             current_company = new_collected.get("current_company")
             if current_company and current_company.strip():

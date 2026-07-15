@@ -137,6 +137,9 @@ async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(
                     "so they could never be contacted. Add a valid email or 10-digit mobile and try again."),
         )
     candidate = Candidate(**payload.model_dump())
+    # HR typed this designation in — it's confirmed; imports must not overwrite it.
+    if candidate.current_role:
+        candidate.designation_source = "MANUAL"
     db.add(candidate)
     await db.flush()
     return candidate
@@ -685,8 +688,12 @@ async def update_candidate(
     _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     candidate = await _get_or_404(candidate_id, db)
-    for field, value in payload.model_dump(exclude_none=True).items():
+    updates = payload.model_dump(exclude_none=True)
+    for field, value in updates.items():
         setattr(candidate, field, value)
+    # An explicit HR edit of the designation confirms it.
+    if "current_role" in updates:
+        candidate.designation_source = "MANUAL"
     return candidate
 
 
