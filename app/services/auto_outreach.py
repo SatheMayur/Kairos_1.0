@@ -72,6 +72,7 @@ async def contact_job_entries(
     require_active_job: bool = True,
     require_phone: bool = False,
     require_location_match: bool = True,
+    enforce_eligibility: bool = True,
     limit: int = 0,
 ) -> dict:
     """Send initial contact to every reachable, not-yet-contacted eligible entry for
@@ -97,6 +98,7 @@ async def contact_job_entries(
     """
     from app.utils.phone import normalize_indian_mobile
     from app.services.location_match import classify_candidate_for_job
+    from app.services.outreach_guard import auto_outreach_block_reason, record_block
 
     if require_active_job and job.status != JobStatus.ACTIVE:
         return {"sent": 0, "contacted": 0, "skipped_unreachable": 0, "platform": 0,
@@ -112,6 +114,7 @@ async def contact_job_entries(
     skipped_unreachable = 0
     skipped_no_phone = 0
     skipped_location = 0
+    blocked: dict[str, int] = {}
     for entry in entries:
         if entry.status not in statuses:
             continue
@@ -119,6 +122,17 @@ async def contact_job_entries(
         if not c:
             continue
         cand_by_id[c.id] = c
+        # Backend eligibility guard — relationship provenance + fresh
+        # deterministic rule evaluation. A stored score (or the score-0
+        # "never evaluated" placeholder) can never authorise a send.
+        # enforce_eligibility=False ONLY for an explicit single-candidate HR
+        # action (contact_candidate_now) — a deliberate human decision.
+        if enforce_eligibility:
+            reason = auto_outreach_block_reason(entry, c, job)
+            if reason:
+                record_block(entry, reason, context="bulk_initial_contact")
+                blocked[reason] = blocked.get(reason, 0) + 1
+                continue
         if require_location_match:
             loc_status = classify_candidate_for_job(c, job)
             if loc_status in ("outstation", "missing"):
@@ -156,6 +170,7 @@ async def contact_job_entries(
         return {"sent": 0, "contacted": 0, "skipped_unreachable": skipped_unreachable,
                 "skipped_no_phone": skipped_no_phone,
                 "skipped_location_mismatch": skipped_location,
+                "blocked": blocked,
                 "platform": 0, "remaining": max(0, remaining), "channel": channel.value}
 
     # delay_seconds=0: sends only ENQUEUE to the WhatsApp bridge / email queue,
@@ -176,7 +191,11 @@ async def contact_job_entries(
         if (lg and lg.status.value == "SENT" and lg.channel in _REAL_CHANNELS
                 and is_reachable(c)):
             entry._change_actor = "SYSTEM"
-            entry._change_reason = f"Initial outreach sent successfully via {channel.value}"
+            # The ACTUAL channel from the send log — the requested channel may
+            # have fallen back (e.g. EMAIL requested, candidate has no email,
+            # WhatsApp used). The old f-string logged the request, which wrote
+            # "via EMAIL" on WhatsApp sends for email-less candidates.
+            entry._change_reason = f"Initial outreach sent successfully via {lg.channel.value}"
             entry.status = ShortlistStatus.CONTACTED
             contacted += 1
 
@@ -186,6 +205,7 @@ async def contact_job_entries(
             "skipped_unreachable": skipped_unreachable,
             "skipped_no_phone": skipped_no_phone,
             "skipped_location_mismatch": skipped_location,
+            "blocked": blocked,
             "platform": platform, "remaining": max(0, remaining),
             "channel": channel.value}
 
@@ -239,12 +259,13 @@ async def contact_candidate_now(db: AsyncSession, candidate_id: int) -> dict:
         if not job:
             continue
         # Explicit recruiter action on a chosen candidate: PENDING is allowed, the
-        # job's paused state doesn't block, and the location gate is off (they
-        # clicked Contact on purpose — outstation is their call here).
+        # job's paused state doesn't block, the location gate is off, and the
+        # automated eligibility guard is bypassed (they clicked Contact on
+        # purpose — a deliberate human decision, not automation).
         res = await contact_job_entries(
             db, job, job_entries, channel=channel,
             statuses=_ALL_OPEN_STATUSES, require_active_job=False,
-            require_location_match=False,
+            require_location_match=False, enforce_eligibility=False,
         )
         total_contacted += res.get("contacted", 0)
         jobs_done.append({"job_id": job_id, **res})

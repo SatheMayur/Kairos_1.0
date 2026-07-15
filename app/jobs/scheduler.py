@@ -66,29 +66,16 @@ async def _job_auto_outreach():
             if not job or job.status != JobStatus.ACTIVE:
                 continue
 
-            candidates = []
-            for entry in job_entries:
-                cand_result = await db.execute(
-                    select(Candidate).where(Candidate.id == entry.candidate_id)
-                )
-                candidate = cand_result.scalar_one_or_none()
-                if candidate:
-                    candidates.append(candidate)
-
+            # Route through contact_job_entries — the ONE gated path: backend
+            # eligibility guard, live channel selection (the old direct
+            # send_bulk_outreach here hardcoded EMAIL), per-entry SENT
+            # verification before CONTACTED (it used to flip everyone), and
+            # correct actual-channel history lines.
+            from app.services.auto_outreach import contact_job_entries
             try:
-                logs = await send_bulk_outreach(
-                    candidates=candidates,
-                    job=job,
-                    channel=OutreachChannel.EMAIL,
-                    outreach_type=OutreachType.INITIAL_CONTACT,
-                    db=db,
-                    delay_seconds=settings.outreach_delay_seconds,
-                )
-                for entry in job_entries:
-                    entry.status = ShortlistStatus.CONTACTED
+                summary = await contact_job_entries(db, job, job_entries)
                 await db.commit()
-                sent = sum(1 for l in logs if l.status.value == "SENT")
-                logger.info("[SCHEDULER] Auto-outreach: %d sent for job %d", sent, job_id)
+                logger.info("[SCHEDULER] Auto-outreach job %d: %s", job_id, summary)
             except Exception as exc:
                 logger.error("[SCHEDULER] Outreach failed for job %d: %s", job_id, exc)
                 await db.rollback()

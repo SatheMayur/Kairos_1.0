@@ -61,12 +61,17 @@ async def test_auto_import_candidates_on_job_creation(client, db_session):
     stmt = select(ShortlistEntry).where(ShortlistEntry.job_id == job_id)
     entries = (await db_session.execute(stmt)).scalars().all()
     
-    # Assert matched candidates imported
+    # Assert matched candidates imported. Since the eligibility rules can't
+    # confirm these sparse records (job has no salary config; candidates have
+    # no salary/skills), they land PENDING for HR review — auto-import no
+    # longer blind-shortlists (KEYUR PATIL incident, 2026-07-10).
     assert len(entries) == 5
     for entry in entries:
-        assert entry.status == ShortlistStatus.SHORTLISTED
+        assert entry.status == ShortlistStatus.PENDING
         assert entry.score == 0.0
         assert entry.score_breakdown.get("auto_import") is True
+        assert entry.score_breakdown["rules"]["outcome"] in (
+            "NEEDS_REVIEW", "JOB_CONFIG_INCOMPLETE")
 
     # Assert non-matching candidate was not imported
     candidate_ids = [e.candidate_id for e in entries]

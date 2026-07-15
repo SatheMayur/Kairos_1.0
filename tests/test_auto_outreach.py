@@ -31,17 +31,23 @@ def _mock_delivery(monkeypatch):
 
 
 async def _setup(db, *, reachable=True, status=ShortlistStatus.SHORTLISTED):
-    job = Job(title="Design Engineer", company="KGL", skills=["AutoCAD"])
+    # Rule-complete pair: bulk outreach now enforces the eligibility guard, so
+    # the baseline fixture must genuinely pass location/salary/relevance rules.
+    job = Job(title="Design Engineer", company="KGL", skills=["AutoCAD"],
+              location="Surat", salary_min=15000, salary_max=30000)
     db.add(job); await db.flush()
     c = Candidate(
         name="Aarti", source=CandidateSource.NAUKRI, skills=["AutoCAD"],
+        location="Surat", expected_salary=25000.0, experience_years=2.0,
+        current_role="Design Engineer",
         phone="9876543210" if reachable else None,
         # A realistic address — example.com is a reserved domain that
         # send_outreach blocks as synthetic data (tests/test_outreach_safety.py).
         email="aarti.design@gmail.com" if reachable else None,
     )
     db.add(c); await db.flush()
-    e = ShortlistEntry(job_id=job.id, candidate_id=c.id, score=85, status=status)
+    e = ShortlistEntry(job_id=job.id, candidate_id=c.id, score=85, status=status,
+                       relationship_type="SOURCED")
     db.add(e); await db.flush()
     return job, c, e
 
@@ -61,7 +67,8 @@ async def test_unreachable_is_skipped_not_contacted(db_session):
     res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
     assert res["sent"] == 0
     assert res["contacted"] == 0
-    assert res["skipped_unreachable"] == 1
+    # The eligibility guard catches missing contact first, with a recorded reason.
+    assert res["blocked"] == {"CONTACT_NOT_AVAILABLE": 1}
     # Must remain SHORTLISTED (surfaced in data-quality checks), never falsely contacted.
     assert e.status == ShortlistStatus.SHORTLISTED
 
@@ -147,15 +154,18 @@ async def test_contact_all_for_job_endpoint(client, db_session):
 
 async def _setup_located(db, cand_location, job_location="Surat"):
     job = Job(title="Admin Executive", company="KGL", skills=["Excel"],
-              location=job_location)
+              location=job_location, salary_min=12000, salary_max=25000)
     db.add(job); await db.flush()
     c = Candidate(
         name="Loc Test", source=CandidateSource.NAUKRI, skills=["Excel"],
         phone="9876543210", email="loc.test@gmail.com", location=cand_location,
+        expected_salary=20000.0, experience_years=1.0,
+        current_role="Admin Executive",
     )
     db.add(c); await db.flush()
     e = ShortlistEntry(job_id=job.id, candidate_id=c.id, score=85,
-                       status=ShortlistStatus.SHORTLISTED)
+                       status=ShortlistStatus.SHORTLISTED,
+                       relationship_type="SOURCED")
     db.add(e); await db.flush()
     return job, c, e
 
@@ -166,7 +176,8 @@ async def test_outstation_candidate_not_auto_contacted(db_session):
     job, c, e = await _setup_located(db_session, "Hyderabad")
     res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
     assert res["sent"] == 0
-    assert res["skipped_location_mismatch"] == 1
+    # The eligibility guard now catches this first, with an explicit reason.
+    assert res["blocked"] == {"LOCATION_MISMATCH": 1}
     assert e.status == ShortlistStatus.SHORTLISTED  # not falsely CONTACTED
 
 
@@ -176,7 +187,8 @@ async def test_missing_location_not_auto_contacted(db_session):
     job, c, e = await _setup_located(db_session, None)
     res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
     assert res["sent"] == 0
-    assert res["skipped_location_mismatch"] == 1
+    # Unknown location = unconfirmed data → HR review, never a silent pass.
+    assert res["blocked"] == {"NEEDS_HR_REVIEW": 1}
     assert e.status == ShortlistStatus.SHORTLISTED
 
 

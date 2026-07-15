@@ -129,8 +129,25 @@ async def _auto_import_candidates_for_job(
     result = await db.execute(stmt)
     candidates = result.scalars().all()
 
+    from app.services.shortlist_rules import evaluate_candidate_for_job
+
     imported: list[dict] = []
     for candidate in candidates:
+        # Deterministic rules decide the landing status — a location/title match
+        # alone never auto-shortlists anymore. Non-passing candidates land
+        # PENDING with stored reasons for HR review.
+        rules = evaluate_candidate_for_job(candidate, job)
+        breakdown = {
+            "auto_import": True,
+            "match_type": "location_title",
+            "matched_location_terms": location_terms,
+            "matched_title_terms": title_terms,
+            "rules": rules.as_dict(),
+        }
+        import_status = (
+            ShortlistStatus.SHORTLISTED if rules.outcome == "SHORTLIST"
+            else ShortlistStatus.PENDING
+        )
         existing_result = await db.execute(
             select(ShortlistEntry).where(
                 ShortlistEntry.job_id == job.id,
@@ -143,13 +160,8 @@ async def _auto_import_candidates_for_job(
                 job_id=job.id,
                 candidate_id=candidate.id,
                 score=0.0,
-                score_breakdown={
-                    "auto_import": True,
-                    "match_type": "location_title",
-                    "matched_location_terms": location_terms,
-                    "matched_title_terms": title_terms,
-                },
-                status=ShortlistStatus.SHORTLISTED,
+                score_breakdown=breakdown,
+                status=import_status,
                 # System matched them by location/title — a suggestion, not an
                 # application or a deliberate HR assignment.
                 relationship_type="AI_RECOMMENDED",
@@ -158,13 +170,8 @@ async def _auto_import_candidates_for_job(
             await db.flush()
         elif entry.status not in ADVANCED_STATUSES:
             entry.score = 0.0
-            entry.score_breakdown = {
-                "auto_import": True,
-                "match_type": "location_title",
-                "matched_location_terms": location_terms,
-                "matched_title_terms": title_terms,
-            }
-            entry.status = ShortlistStatus.SHORTLISTED
+            entry.score_breakdown = breakdown
+            entry.status = import_status
 
         imported.append({
             "candidate_id": candidate.id,

@@ -1445,12 +1445,19 @@ async def _import_without_score(
         "match_type": "portal_location_title",
         "location_status": location_status,
     }
-    # Outstation candidates are kept visible (separate "Location Mismatch" section)
-    # but land as PENDING, never SHORTLISTED — bulk outreach defaults to
-    # SHORTLISTED-only, so they can't be auto-contacted.
+    # Deterministic rules decide the landing status — an unevaluated import can
+    # no longer become SHORTLISTED on location alone (KEYUR PATIL incident,
+    # 2026-07-10: over-budget candidate auto-shortlisted + auto-messaged).
+    # Anything short of a full SHORTLIST lands PENDING for HR review; reasons
+    # (incl. NOT_ELIGIBLE evidence and the old outstation case) are stored in
+    # the breakdown. Import never auto-REJECTs — that stays with the scored
+    # flow and HR.
+    from app.services.shortlist_rules import evaluate_candidate_for_job
+    rules = evaluate_candidate_for_job(candidate, job)
+    breakdown["rules"] = rules.as_dict()
     import_status = (
-        ShortlistStatus.PENDING if location_status == "outstation"
-        else ShortlistStatus.SHORTLISTED
+        ShortlistStatus.SHORTLISTED if rules.outcome == "SHORTLIST"
+        else ShortlistStatus.PENDING
     )
     result = await db.execute(
         select(ShortlistEntry).where(

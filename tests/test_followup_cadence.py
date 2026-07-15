@@ -12,15 +12,22 @@ from app.services.followup import send_followups, _idem_key
 
 
 async def _setup(db, *, hours_ago: float, job_status=JobStatus.ACTIVE):
+    # Rule-complete pair: the follow-up cadence now runs the same eligibility
+    # guard as initial outreach, so the fixture must genuinely pass the rules.
     cand = Candidate(name="Cadence Test", email="cadence@test.in",
                      phone="+919812345000", whatsapp="+919812345000",
-                     source=CandidateSource.NAUKRI, source_ref="naukri:CAD1:k")
+                     source=CandidateSource.NAUKRI, source_ref="naukri:CAD1:k",
+                     location="Surat", expected_salary=25000.0,
+                     experience_years=2.0, current_role="Design Engineer",
+                     skills=["AutoCAD", "SolidWorks"])
     job = Job(title="Design Engineer", location="Surat", status=job_status,
-              salary_min=15000, salary_max=30000)
+              salary_min=15000, salary_max=30000, experience_min=1.0,
+              experience_max=4.0, skills=["AutoCAD", "Testing"])
     db.add_all([cand, job])
     await db.flush()
     entry = ShortlistEntry(candidate_id=cand.id, job_id=job.id, score=70,
-                           status=ShortlistStatus.CONTACTED)
+                           status=ShortlistStatus.CONTACTED,
+                           relationship_type="SOURCED")
     initial = OutreachLog(
         candidate_id=cand.id, job_id=job.id, channel=OutreachChannel.WHATSAPP,
         outreach_type=OutreachType.INITIAL_CONTACT, message="hi",
@@ -106,18 +113,20 @@ async def test_exhausted_after_three_attempts_no_attempt_four(db_session):
     assert summary2["exhausted"] == 0
 
 
-async def test_failed_send_does_not_count_and_releases_key(db_session):
-    """UNREACHABLE candidate: send fails → no SENT attempt, key freed for retry."""
-    # No email/phone AND no portal ref → every channel (incl. platform-DM
-    # fallback) is unreachable.
+async def test_contactless_candidate_blocked_before_any_send(db_session):
+    """No usable contact → the guard blocks BEFORE any send attempt: no logs,
+    no wasted attempt, reason recorded for HR."""
+    # No email/phone AND no portal ref → nothing to send through.
     cand = Candidate(name="No Contact FU", source=CandidateSource.MANUAL,
                      phone=None, whatsapp=None, email=None, source_ref=None)
     job = Job(title="Design Engineer", location="Surat", status=JobStatus.ACTIVE,
               salary_max=30000)
     db_session.add_all([cand, job])
     await db_session.flush()
-    db_session.add(ShortlistEntry(candidate_id=cand.id, job_id=job.id, score=50,
-                                  status=ShortlistStatus.CONTACTED))
+    entry = ShortlistEntry(candidate_id=cand.id, job_id=job.id, score=50,
+                           status=ShortlistStatus.CONTACTED,
+                           relationship_type="SOURCED")
+    db_session.add(entry)
     db_session.add(OutreachLog(
         candidate_id=cand.id, job_id=job.id, channel=OutreachChannel.EMAIL,
         outreach_type=OutreachType.INITIAL_CONTACT, message="hi",
@@ -127,25 +136,29 @@ async def test_failed_send_does_not_count_and_releases_key(db_session):
     await db_session.flush()
 
     summary = await send_followups(db_session)
-    # Both channels failed (no email, no phone) → attempt NOT counted as sent.
     assert summary["followup1_sent"] == 0
-    failed = (await db_session.execute(select(OutreachLog).where(
+    assert summary["blocked"].get("CONTACT_NOT_AVAILABLE") == 1
+    assert entry.score_breakdown["outreach_blocked"]["reason"] == "CONTACT_NOT_AVAILABLE"
+    # Blocked before sending: zero follow-up logs of any status.
+    fu = (await db_session.execute(select(OutreachLog).where(
         OutreachLog.candidate_id == cand.id,
         OutreachLog.outreach_type == OutreachType.FOLLOW_UP,
     ))).scalars().all()
-    assert failed and all(l.status == OutreachStatus.FAILED for l in failed)
-    assert all(l.idempotency_key is None for l in failed)   # slot released
+    assert fu == []
 
 
 async def test_sequences_are_per_job(db_session):
     """Attempts for job A never bleed into job B's sequence."""
     cand, job_a, _ = await _setup(db_session, hours_ago=30)
-    job_b = Job(title="UI/UX Designer", location="Surat", status=JobStatus.ACTIVE,
-                salary_max=40000)
+    # Second job the same candidate genuinely passes rules for.
+    job_b = Job(title="Design Engineer (CAD)", location="Surat", status=JobStatus.ACTIVE,
+                salary_min=15000, salary_max=40000, experience_min=1.0,
+                experience_max=4.0, skills=["AutoCAD"])
     db_session.add(job_b)
     await db_session.flush()
     db_session.add(ShortlistEntry(candidate_id=cand.id, job_id=job_b.id, score=60,
-                                  status=ShortlistStatus.CONTACTED))
+                                  status=ShortlistStatus.CONTACTED,
+                                  relationship_type="SOURCED"))
     db_session.add(OutreachLog(
         candidate_id=cand.id, job_id=job_b.id, channel=OutreachChannel.EMAIL,
         outreach_type=OutreachType.INITIAL_CONTACT, message="hi",

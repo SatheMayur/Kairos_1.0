@@ -19,18 +19,20 @@ _ROLE_STOPWORDS = frozenset({
     "executive", "officer", "specialist", "professional", "staff",
 })
 
-# Same-role families: normalized forms that mean the same designation. Kept
-# deliberately narrow — "graphic designer" must NOT equal "ui/ux designer".
+# Same-role families in CANONICAL form (normalize_role + plural-stripped,
+# "and" removed — see _canon). Kept deliberately narrow and reviewable:
+# "graphic designer" must NOT equal "ui ux designer"; "electrical engineer"
+# is NOT in the electronics family.
 _ROLE_FAMILIES: list[set[str]] = [
     {"ui ux designer", "ux designer", "ui designer", "user experience designer",
      "user interface designer", "product designer"},
     {"software developer", "software engineer", "software programmer"},
     {"electrical engineer", "electrical design engineer"},
-    {"electronics engineer", "electronics and communication engineer",
-     "electronic and communication engineer", "ece engineer"},
+    {"electronic engineer", "electronic communication engineer",
+     "ece engineer", "e c engineer"},
     {"cad designer", "cad engineer", "design engineer", "mechanical design engineer"},
-    {"hr executive", "hr recruiter", "human resources executive", "talent acquisition executive"},
-    {"accountant", "accounts executive", "accounts officer"},
+    {"hr executive", "hr recruiter", "human resource executive", "talent acquisition executive"},
+    {"accountant", "account executive", "account officer"},
 ]
 
 # Titles that mark a confirmed fresher/trainee rather than a designation.
@@ -58,15 +60,26 @@ def is_fresher_title(text: Optional[str]) -> bool:
     return normalize_role(text) in _FRESHER_TITLES
 
 
+def _canon(text: Optional[str]) -> str:
+    """Canonical form for matching: normalized, 'and' dropped, plurals folded.
+
+    'Electronics and Communication Engineer' and 'Electronic & Communication
+    Engineer' both become 'electronic communication engineer'. Display values
+    are never changed — this exists only for comparisons.
+    """
+    words = [w for w in normalize_role(text).split() if w != "and"]
+    return " ".join((w[:-1] if len(w) > 3 and w.endswith("s") else w) for w in words)
+
+
 def roles_match(candidate_role: Optional[str], job_role: Optional[str]) -> bool:
     """Relevance match between a candidate designation and a job designation.
 
-    True when: normalized-equal, in the same curated family, or they share a
-    meaningful (non-stopword) token majority. Never matches on generic words
+    True when: canonically equal, in the same curated family, or sharing two
+    or more meaningful (non-stopword) words. Never matches on one generic word
     alone — 'Graphic Designer' vs 'UI/UX Designer' shares only 'designer' and
     stays unmatched.
     """
-    a, b = normalize_role(candidate_role), normalize_role(job_role)
+    a, b = _canon(candidate_role), _canon(job_role)
     if not a or not b:
         return False
     if a == b or a in b or b in a:

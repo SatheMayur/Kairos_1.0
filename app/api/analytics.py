@@ -317,3 +317,82 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db), _user: Sess
         "score_distribution": score_buckets,
         "velocity": velocity,
     }
+
+
+@router.get("/outreach-reconciliation")
+async def outreach_reconciliation(
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
+):
+    """Read-only audit of legacy candidate-job records with inconsistencies
+    (KEYUR PATIL incident class, 2026-07-10). Changes nothing, sends nothing —
+    HR reviews these; automation already refuses to touch them.
+
+    Patterns: never-evaluated score-0 entries that were shortlisted/contacted,
+    outreach sent without evaluation, blank relationship provenance, wrong
+    channel in history text, CONTACTED without a successful send, jobs missing
+    a company.
+    """
+    from sqlalchemy import text as sa_text
+
+    async def rows(sql: str):
+        return [dict(r._mapping) for r in (await db.execute(sa_text(sql))) ]
+
+    score0_active = await rows(f"""
+        SELECT s.id AS entry_id, s.candidate_id, c.name, s.job_id, j.title AS job,
+               s.status, s.relationship_type
+        FROM shortlist s JOIN candidates c ON c.id=s.candidate_id
+        JOIN jobs j ON j.id=s.job_id
+        WHERE s.score=0 AND s.status IN ('SHORTLISTED','CONTACTED')
+        ORDER BY s.id DESC LIMIT {max(1, min(limit, 500))}""")
+
+    contacted_no_send = await rows(f"""
+        SELECT s.id AS entry_id, s.candidate_id, c.name, s.job_id, j.title AS job
+        FROM shortlist s JOIN candidates c ON c.id=s.candidate_id
+        JOIN jobs j ON j.id=s.job_id
+        WHERE s.status='CONTACTED' AND NOT EXISTS (
+            SELECT 1 FROM outreach_log o
+            WHERE o.candidate_id=s.candidate_id AND o.job_id=s.job_id AND o.status='SENT')
+        ORDER BY s.id DESC LIMIT {max(1, min(limit, 500))}""")
+
+    wrong_channel_history = await rows(f"""
+        SELECT DISTINCT s.id AS entry_id, s.candidate_id, c.name, s.job_id, h.reason
+        FROM shortlist_status_history h
+        JOIN shortlist s ON s.id=h.shortlist_entry_id
+        JOIN candidates c ON c.id=s.candidate_id
+        WHERE h.reason LIKE '%via EMAIL%' AND COALESCE(c.email,'')=''
+        ORDER BY s.id DESC LIMIT {max(1, min(limit, 500))}""")
+
+    async def count(sql: str) -> int:
+        return (await db.execute(sa_text(sql))).scalar() or 0
+
+    return {
+        "read_only": True,
+        "counts": {
+            "score0_but_shortlisted_or_contacted": await count(
+                "SELECT COUNT(*) FROM shortlist WHERE score=0 AND status IN ('SHORTLISTED','CONTACTED')"),
+            "score0_with_outreach_sent": await count(
+                """SELECT COUNT(*) FROM shortlist s WHERE s.score=0 AND EXISTS (
+                   SELECT 1 FROM outreach_log o WHERE o.candidate_id=s.candidate_id
+                   AND o.job_id=s.job_id AND o.status='SENT')"""),
+            "relationship_type_missing": await count(
+                "SELECT COUNT(*) FROM shortlist WHERE relationship_type IS NULL"),
+            "email_history_but_no_email": await count(
+                """SELECT COUNT(DISTINCT s.id) FROM shortlist_status_history h
+                   JOIN shortlist s ON s.id=h.shortlist_entry_id
+                   JOIN candidates c ON c.id=s.candidate_id
+                   WHERE h.reason LIKE '%via EMAIL%' AND COALESCE(c.email,'')=''"""),
+            "contacted_without_successful_send": await count(
+                """SELECT COUNT(*) FROM shortlist s WHERE s.status='CONTACTED'
+                   AND NOT EXISTS (SELECT 1 FROM outreach_log o
+                   WHERE o.candidate_id=s.candidate_id AND o.job_id=s.job_id AND o.status='SENT')"""),
+            "jobs_without_company": await count(
+                "SELECT COUNT(*) FROM jobs WHERE COALESCE(company,'')=''"),
+        },
+        "score0_active_sample": score0_active,
+        "contacted_without_send_sample": contacted_no_send,
+        "wrong_channel_history_sample": wrong_channel_history,
+        "note": ("Legacy records are preserved as-is; automated outreach refuses them "
+                 "(RELATIONSHIP_TYPE_MISSING / rule gates). Advance them only via HR review."),
+    }

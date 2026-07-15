@@ -133,6 +133,7 @@ async def send_followups(db: AsyncSession) -> dict:
     """
     now = datetime.utcnow()
     followup1_sent = followup2_sent = exhausted = 0
+    blocked: dict[str, int] = {}
 
     result = await db.execute(
         select(ShortlistEntry).where(ShortlistEntry.status == ShortlistStatus.CONTACTED)
@@ -192,6 +193,15 @@ async def send_followups(db: AsyncSession) -> dict:
         # cancel these anyway — this saves the attempt from being burned).
         if job.status != JobStatus.ACTIVE:
             continue
+        # Same backend eligibility guard as initial outreach: legacy entries
+        # with no relationship provenance or a failed/unconfirmed rule gate are
+        # never auto-chased — they wait for HR review.
+        from app.services.outreach_guard import auto_outreach_block_reason, record_block
+        reason = auto_outreach_block_reason(entry, candidate, job)
+        if reason:
+            record_block(entry, reason, context="followup_cadence")
+            blocked[reason] = blocked.get(reason, 0) + 1
+            continue
 
         this_attempt = attempts_done + 1            # 2 or 3
         fu_number = this_attempt - 1                # 1st or 2nd follow-up
@@ -235,6 +245,7 @@ async def send_followups(db: AsyncSession) -> dict:
         "followup2_sent": followup2_sent,
         "exhausted": exhausted,
         "capped": capped,
+        "blocked": blocked,
         # Back-compat for existing cron consumers that read "dropped".
         "dropped": exhausted,
     }

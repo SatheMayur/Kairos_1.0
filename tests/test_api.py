@@ -550,8 +550,12 @@ async def test_create_job_auto_imports_related_titles_case_insensitive_location(
     imported_ids = {entry.candidate_id for entry in entries}
 
     assert imported_ids == {candidate.id for candidate in matched}
-    assert all(entry.status == ShortlistStatus.SHORTLISTED for entry in entries)
+    # Sparse records (no salary/skills, job unconfigured) can't pass the
+    # eligibility rules → PENDING for HR review, never blind-SHORTLISTED.
+    assert all(entry.status == ShortlistStatus.PENDING for entry in entries)
     assert all(entry.score == 0.0 for entry in entries)
+    assert all(entry.score_breakdown["rules"]["outcome"] in
+               ("NEEDS_REVIEW", "JOB_CONFIG_INCOMPLETE") for entry in entries)
 
 
 @pytest.mark.asyncio
@@ -652,6 +656,10 @@ async def test_job_source_imports_locked_live_portal_candidates(client, db_sessi
         select(ShortlistEntry).where(ShortlistEntry.job_id == job.id)
     )).scalars().all()
     assert len(entries) == 1
-    assert entries[0].status == ShortlistStatus.SHORTLISTED
+    # A locked (contact-hidden) import can't pass eligibility rules → PENDING
+    # for HR review; the import itself still lands and stays visible.
+    assert entries[0].status == ShortlistStatus.PENDING
     assert entries[0].score == 0.0
     assert entries[0].score_breakdown["source"] == "live_portal"
+    assert entries[0].score_breakdown["rules"]["outcome"] in (
+        "NEEDS_REVIEW", "JOB_CONFIG_INCOMPLETE", "NOT_ELIGIBLE")

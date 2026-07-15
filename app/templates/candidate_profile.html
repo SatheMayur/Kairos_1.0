@@ -355,6 +355,20 @@ function renderProfile(d) {
 // How the candidate got linked to the job (provenance, not pipeline status).
 const REL_BADGES = {APPLIED:['Applied','badge-green'],SOURCED:['Sourced','badge-blue'],MANUALLY_ASSIGNED:['Assigned','badge-purple'],AI_RECOMMENDED:['AI Suggested','badge-yellow']};
 
+// Score display: a stored 0 with no evaluation data is a "never scored"
+// placeholder from old imports — showing it as a red 0 misleads. Only a
+// genuinely evaluated zero renders as 0.
+function scoreDisplay(e){
+  const bd = e.score_breakdown || {};
+  const evaluated = ('skills_match' in bd) || ('rules' in bd && bd.rules && bd.rules.outcome);
+  if ((e.score == null || e.score === 0) && !evaluated)
+    return '<span class="text-muted" style="font-size:11px" title="This entry was imported before evaluation existed — no score was ever calculated">Not Evaluated</span>';
+  if (e.score == null) return '–';
+  const v = Math.round(e.score);
+  const color = v >= 65 ? 'var(--accent)' : v >= 40 ? 'var(--yellow)' : 'var(--red)';
+  return `<div style="font-size:18px;font-weight:700;color:${color}">${v}</div>`;
+}
+
 function renderJobs(entries) {
   const body = document.getElementById('c-jobs-body');
   if (!entries.length) {
@@ -368,14 +382,13 @@ function renderJobs(entries) {
       const linked = e.created_at ? new Date(e.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
       return `<tr>
       <td style="font-weight:600">${esc(e.job_title)}</td>
-      <td class="text-muted text-sm">${esc(e.job_company || '–')}</td>
+      <td class="text-muted text-sm">${e.job_company?esc(e.job_company):'<span style="font-size:10.5px" title="Set the company on the job record">Not Configured</span>'}</td>
       <td>
-        ${rb?`<span class="badge ${rb[1]}" style="font-size:10px">${rb[0]}</span>`:'<span class="text-muted">–</span>'}
+        ${rb?`<span class="badge ${rb[1]}" style="font-size:10px">${rb[0]}</span>`
+            :'<span class="badge badge-grey" style="font-size:10px" title="Created before link-provenance tracking existed (pre 15 Jul 2026) — original relationship unverifiable; HR review required before automated outreach">Unknown Legacy</span>'}
         ${linked?`<div class="text-muted" style="font-size:10px;margin-top:2px">${linked}</div>`:''}
       </td>
-      <td>
-        <div style="font-size:18px;font-weight:700;color:${(e.score||0)>=65?'var(--accent)':(e.score||0)>=40?'var(--yellow)':'var(--red)'}">${e.score!=null?Math.round(e.score):'–'}</div>
-      </td>
+      <td>${scoreDisplay(e)}</td>
       <td>
         <select class="badge ${SL_STATUS_COLORS[e.status]||'badge-grey'}"
           onchange="updateStatus(${e.id},this.value)"
