@@ -87,6 +87,7 @@ def _import_models() -> None:
     import app.models.agent_memory   # noqa: F401
     import app.models.wa_inbound      # noqa: F401
     import app.models.user            # noqa: F401
+    import app.models.naukri_credit_event  # noqa: F401
 
 
 # Schema is ensured lazily on first DB use. Vercel's serverless runtime does not
@@ -373,6 +374,10 @@ async def ensure_schema() -> None:
                 "resume_docs": [
                     "ALTER TABLE resume_docs ADD COLUMN file_path VARCHAR(512)",
                     "ALTER TABLE resume_docs ADD COLUMN job_id INTEGER REFERENCES jobs(id)",
+                ],
+                "shortlist": [
+                    # Provenance of the candidate-job link (APPLIED/SOURCED/…)
+                    "ALTER TABLE shortlist ADD COLUMN relationship_type VARCHAR(20)",
                 ],
             }
             try:

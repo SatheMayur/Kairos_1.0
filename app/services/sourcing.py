@@ -858,6 +858,8 @@ async def source_recent_top_candidates(
     naukri_contacts_fetched = 0
     if approach and naukri_top:
         from app.api.sourcing import _queue_contact_and_wait
+        from app.services.naukri_credit import find_known_candidate, log_credit_event
+        from app.models.naukri_credit_event import CreditAction, CreditOutcome
         for raw in naukri_top:
             # Contact views cost quota — spend them only on candidates we can
             # actually auto-approach (location verified local/nearby/relocate).
@@ -867,9 +869,28 @@ async def source_recent_top_candidates(
             nk = parts[2] if len(parts) >= 3 else ""
             if not nk:
                 continue
+            # Idempotency: this profile's contact may already be in the DB from
+            # an earlier search — reuse it instead of spending another credit.
+            known = await find_known_candidate(db, raw.source_ref)
+            if known:
+                raw.phone = raw.phone or known.phone or known.whatsapp
+                raw.whatsapp = raw.whatsapp or known.whatsapp or known.phone
+                raw.email = raw.email or known.email
+                if raw.phone:
+                    naukri_contacts_fetched += 1
+                await log_credit_event(db, source_ref=raw.source_ref,
+                                       action_type=CreditAction.CONTACT_UNLOCK,
+                                       outcome=CreditOutcome.SKIPPED_KNOWN,
+                                       candidate_id=known.id, job_id=job.id,
+                                       detail="reused stored contact — no credit spent")
+                continue
             try:
                 r = await _queue_contact_and_wait(nk, naukri_sid)
                 if r.get("error"):
+                    await log_credit_event(db, source_ref=raw.source_ref,
+                                           action_type=CreditAction.CONTACT_UNLOCK,
+                                           outcome=CreditOutcome.FAILED, job_id=job.id,
+                                           detail=str(r["error"])[:400])
                     logger.warning("Recent-source contact unlock failed for %s: %s", raw.name, r["error"])
                     continue
                 if r.get("phone"):
@@ -878,7 +899,16 @@ async def source_recent_top_candidates(
                     naukri_contacts_fetched += 1
                 if r.get("email"):
                     raw.email = r["email"]
+                await log_credit_event(db, source_ref=raw.source_ref,
+                                       action_type=CreditAction.CONTACT_UNLOCK,
+                                       outcome=(CreditOutcome.UNLOCKED if (r.get("phone") or r.get("email"))
+                                                else CreditOutcome.NO_CONTACT),
+                                       job_id=job.id)
             except Exception as exc:
+                await log_credit_event(db, source_ref=raw.source_ref,
+                                       action_type=CreditAction.CONTACT_UNLOCK,
+                                       outcome=CreditOutcome.TIMEOUT, job_id=job.id,
+                                       detail=str(exc)[:400])
                 logger.warning("Recent-source contact unlock error for %s: %s", raw.name, exc)
 
     # ── Save picks (upsert + shortlist) so they're visible in Kairos ───────────
@@ -1427,6 +1457,8 @@ async def _import_without_score(
         existing.score_breakdown = breakdown
         if existing.status not in ADVANCED_STATUSES:
             existing.status = import_status
+        if existing.relationship_type is None:
+            existing.relationship_type = "SOURCED"
         return existing
 
     entry = ShortlistEntry(
@@ -1435,6 +1467,7 @@ async def _import_without_score(
         score=0.0,
         score_breakdown=breakdown,
         status=import_status,
+        relationship_type="SOURCED",
     )
     db.add(entry)
     await db.flush()
@@ -1442,7 +1475,8 @@ async def _import_without_score(
 
 
 async def _score_and_shortlist(
-    candidate: Candidate, job: Job, db: AsyncSession
+    candidate: Candidate, job: Job, db: AsyncSession,
+    relationship_type: str = "SOURCED",
 ) -> ShortlistEntry | None:
     """Score a candidate against a job and create OR update a ShortlistEntry.
 
@@ -1515,6 +1549,8 @@ async def _score_and_shortlist(
         existing.score_breakdown = breakdown
         if existing.status not in ADVANCED_STATUSES:
             existing.status = new_status
+        if existing.relationship_type is None:
+            existing.relationship_type = relationship_type
         return existing
 
     entry = ShortlistEntry(
@@ -1523,6 +1559,7 @@ async def _score_and_shortlist(
         score=scored.total,
         score_breakdown=breakdown,
         status=new_status,
+        relationship_type=relationship_type,
     )
     db.add(entry)
     return entry

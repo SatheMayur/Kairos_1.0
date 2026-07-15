@@ -434,20 +434,33 @@ async def naukri_get_resume(
                     "resdex.naukri.com logged in, then click Get Resume again."),
         )
 
+    from app.services.naukri_credit import log_credit_event
+    from app.models.naukri_credit_event import CreditAction, CreditOutcome
+
     try:
         r = await _queue_resume_and_wait(candidate_key, payload.sid or 0)
     except TimeoutError as exc:
+        await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
+                               outcome=CreditOutcome.TIMEOUT, candidate_id=cand.id)
         raise HTTPException(status_code=504, detail=str(exc))
     if r.get("error"):
+        await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
+                               outcome=CreditOutcome.FAILED, candidate_id=cand.id,
+                               detail=str(r["error"])[:400])
         raise HTTPException(status_code=502, detail=f"Naukri resume fetch failed: {r['error']}")
 
     resume_url = r.get("resume_url")
     if not resume_url:
+        await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
+                               outcome=CreditOutcome.NO_CONTACT, candidate_id=cand.id,
+                               detail="no resume attached / quota exhausted")
         return {"ok": False, "resume_url": None,
                 "detail": "No resume is attached to this candidate on Naukri (or the view quota is exhausted)."}
 
     # Persist onto the candidate so the profile / Resume Bank can show it.
     cand.resume_url = resume_url
+    await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
+                           outcome=CreditOutcome.UNLOCKED, candidate_id=cand.id)
     await db.flush()
     await db.commit()
     return {"ok": True, "resume_url": resume_url}
@@ -566,9 +579,24 @@ class ContactRequest(BaseModel):
 
 
 @router.post("/naukri-resdex/contact")
-async def naukri_get_contact(payload: ContactRequest, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+async def naukri_get_contact(payload: ContactRequest, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Fetch phone + email for one Naukri candidate. Costs 1 view from quota."""
     from app.adapters.naukri_resdex import NaukriResdexAdapter
+    from app.services.naukri_credit import find_known_candidate, log_credit_event
+    from app.models.naukri_credit_event import CreditAction, CreditOutcome
+
+    # Idempotency: if we already hold this profile's contact, answer from the DB
+    # and spend NOTHING. (The key part of source_ref rotates per search; matching
+    # is on the stable uniqueId.)
+    known = await find_known_candidate(db, payload.source_ref)
+    if known:
+        await log_credit_event(db, source_ref=payload.source_ref,
+                               action_type=CreditAction.CONTACT_UNLOCK,
+                               outcome=CreditOutcome.SKIPPED_KNOWN,
+                               candidate_id=known.id,
+                               detail="answered from existing candidate — no credit spent")
+        return {"phone": known.phone or known.whatsapp, "email": known.email,
+                "already_known": True, "candidate_id": known.id}
 
     cookies = (payload.cookies or "").strip() or settings.naukri_resdex_cookies
     if not cookies:
@@ -598,17 +626,29 @@ async def naukri_get_contact(payload: ContactRequest, _user: SessionUser = Depen
         try:
             r = await _queue_contact_and_wait(candidate_key, sid)
             if r.get("error"):
+                await log_credit_event(db, source_ref=ref, action_type=CreditAction.CONTACT_UNLOCK,
+                                       outcome=CreditOutcome.FAILED, detail=str(r["error"])[:400])
                 raise HTTPException(status_code=502, detail=f"Relay contact failed: {r['error']}")
             if not r.get("phone") and not r.get("email"):
+                await log_credit_event(db, source_ref=ref, action_type=CreditAction.CONTACT_UNLOCK,
+                                       outcome=CreditOutcome.NO_CONTACT)
                 return {"phone": None, "email": None,
                         "detail": "No contact available for this candidate (or Naukri view quota exhausted)."}
+            await log_credit_event(db, source_ref=ref, action_type=CreditAction.CONTACT_UNLOCK,
+                                   outcome=CreditOutcome.UNLOCKED)
             return {"phone": r.get("phone"), "email": r.get("email")}
         except TimeoutError:
+            await log_credit_event(db, source_ref=ref, action_type=CreditAction.CONTACT_UNLOCK,
+                                   outcome=CreditOutcome.TIMEOUT, detail="relay timed out")
             logger.warning("Relay contact timed out; falling back to direct Python get_contact")
 
     # Fallback: direct Python (usually INVALID_DEVICE unless already unlocked)
     logger.info("Naukri get_contact (Python fallback): key=%s... sid=%s", candidate_key[:16], sid)
     result = await adapter.get_contact(candidate_key, sid=sid)
+    await log_credit_event(
+        db, source_ref=ref, action_type=CreditAction.CONTACT_UNLOCK,
+        outcome=CreditOutcome.FAILED if "error" in result else CreditOutcome.UNLOCKED,
+        detail=str(result.get("error") or "python fallback")[:400])
 
     if "error" in result:
         err = result["error"]
@@ -619,6 +659,80 @@ async def naukri_get_contact(payload: ContactRequest, _user: SessionUser = Depen
         return result
 
     return result
+
+
+@router.get("/naukri-resdex/credit-report")
+async def naukri_credit_report(
+    days: int = 30,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
+):
+    """Read-only Naukri Credit Reconciliation summary.
+
+    Reconciles audit events (naukri_credit_events, populated from 2026-07-15
+    onward) against saved Naukri candidates. Changes nothing, spends nothing.
+    """
+    from datetime import datetime, timedelta
+    from sqlalchemy import func as sfunc
+    from app.models.naukri_credit_event import NaukriCreditEvent
+    from app.models.candidate import Candidate
+
+    since = datetime.utcnow() - timedelta(days=max(1, min(days, 365)))
+
+    by_outcome = {
+        f"{r[0]}:{r[1]}": r[2]
+        for r in (await db.execute(
+            select(NaukriCreditEvent.action_type, NaukriCreditEvent.outcome,
+                   sfunc.count(NaukriCreditEvent.id))
+            .where(NaukriCreditEvent.created_at >= since)
+            .group_by(NaukriCreditEvent.action_type, NaukriCreditEvent.outcome)
+        )).all()
+    }
+    repeats = [
+        {"external_uid": r[0], "attempts": r[1]}
+        for r in (await db.execute(
+            select(NaukriCreditEvent.external_uid, sfunc.count(NaukriCreditEvent.id))
+            .where(NaukriCreditEvent.created_at >= since,
+                   NaukriCreditEvent.external_uid.isnot(None))
+            .group_by(NaukriCreditEvent.external_uid)
+            .having(sfunc.count(NaukriCreditEvent.id) > 1)
+            .order_by(sfunc.count(NaukriCreditEvent.id).desc())
+        )).all()
+    ][:50]
+
+    naukri_all = (await db.execute(
+        select(sfunc.count(Candidate.id)).where(Candidate.source == "NAUKRI"))).scalar()
+    naukri_contactable = (await db.execute(
+        select(sfunc.count(Candidate.id)).where(
+            Candidate.source == "NAUKRI",
+            (Candidate.phone.isnot(None) & (Candidate.phone != ""))
+            | (Candidate.whatsapp.isnot(None) & (Candidate.whatsapp != ""))
+            | (Candidate.email.isnot(None) & (Candidate.email != ""))))).scalar()
+
+    recent = [
+        {"at": e.created_at.isoformat() if e.created_at else None,
+         "action": e.action_type, "outcome": e.outcome,
+         "external_uid": e.external_uid, "candidate_id": e.candidate_id,
+         "job_id": e.job_id, "detail": e.detail}
+        for e in (await db.execute(
+            select(NaukriCreditEvent).where(NaukriCreditEvent.created_at >= since)
+            .order_by(NaukriCreditEvent.created_at.desc()).limit(200)
+        )).scalars().all()
+    ]
+
+    return {
+        "since": since.isoformat(),
+        "events_by_action_outcome": by_outcome,
+        "credits_saved_by_idempotency": sum(
+            v for k, v in by_outcome.items() if k.endswith(":SKIPPED_KNOWN")),
+        "repeated_access_uids": repeats,
+        "naukri_candidates_total": naukri_all,
+        "naukri_candidates_contactable": naukri_contactable,
+        "naukri_candidates_hidden_by_no_contact_filter": (naukri_all or 0) - (naukri_contactable or 0),
+        "recent_events": recent,
+        "note": ("Audit coverage starts 2026-07-15; earlier credit usage is not in this table. "
+                 "Cross-check totals against the Naukri RMS usage report."),
+    }
 
 
 class CapturedCall(BaseModel):

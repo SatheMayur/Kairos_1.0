@@ -573,13 +573,46 @@ async def refine_recent(page, active_in, company_id, user_id, email, search_body
 
 
 # ── Contact unlock ─────────────────────────────────────────────────────────────
+def _known_contact_uids() -> set:
+    """uniqueIds of Naukri candidates whose contact is ALREADY in recruitment.db.
+
+    Read-only sqlite peek so a re-run of the same search never re-spends a
+    Resdex credit on a profile we already unlocked (2026-07 credit-burn fix).
+    Fail-open: any error returns an empty set and the scout behaves as before.
+    """
+    import sqlite3
+    uids = set()
+    try:
+        con = sqlite3.connect(f"file:{BASE / 'recruitment.db'}?mode=ro", uri=True)
+        rows = con.execute(
+            "SELECT source_ref FROM candidates WHERE source_ref LIKE 'naukri:%' "
+            "AND (COALESCE(phone,'') != '' OR COALESCE(whatsapp,'') != '' OR COALESCE(email,'') != '')"
+        ).fetchall()
+        con.close()
+        for (ref,) in rows:
+            parts = (ref or "").split(":")
+            if len(parts) >= 2 and parts[1]:
+                uids.add(parts[1])
+    except Exception as exc:
+        logline(f"known-uid check skipped ({exc})")
+    return uids
+
+
 async def fetch_contacts(page, company_id, user_id, tuples, sid):
     """Unlock phone+email for each tuple; mutate with _phone/_email. Returns phones_ok."""
     contact_url = CONTACT_URL_TPL.format(cid=company_id, uid=user_id)
     phones_ok = 0
+    known = _known_contact_uids()
+    skipped = 0
     for i, t in enumerate(tuples):
         key = t.get("key")
         phone, email_addr = "", ""
+        # Idempotency: never re-spend a credit on a profile whose contact we hold.
+        if key and str(t.get("uniqueId") or "") in known:
+            t["_phone"], t["_email"] = "", ""
+            t["_skipped_known"] = True
+            skipped += 1
+            continue
         if key:
             cr = await page.evaluate(_JS_CONTACT, {"url": contact_url, "key": key, "sid": sid})
             if cr.get("status") == 200:
@@ -600,6 +633,8 @@ async def fetch_contacts(page, company_id, user_id, tuples, sid):
         t["_phone"], t["_email"] = phone, email_addr
         if i < len(tuples) - 1:
             await asyncio.sleep(0.6)
+    if skipped:
+        logline(f"  {skipped} contact(s) already in Kairos — skipped, no credits spent.")
     return phones_ok
 
 
@@ -689,10 +724,21 @@ async def run_scout(keywords, location, exp_min=None, exp_max=None, limit=20,
         phones_ok = await fetch_contacts(page, company_id, user_id, tuples, sid)
         logline(f"DONE: {len(tuples)} candidates, {phones_ok} phones fetched")
 
-        RESULTS_FILE.write_text(json.dumps(
+        results_payload = json.dumps(
             {"keywords": keywords, "location": location, "total": total,
              "fetched": len(tuples), "phones_ok": phones_ok, "job_id": job_id,
-             "sid": sid, "candidates": tuples}, indent=2, ensure_ascii=False), encoding="utf-8")
+             "sid": sid, "candidates": tuples}, indent=2, ensure_ascii=False)
+        RESULTS_FILE.write_text(results_payload, encoding="utf-8")
+        # Append-only evidence copy: RESULTS_FILE gets overwritten by every run —
+        # the 2026-07 credit burn was unreconcilable because unlocked contacts
+        # only lived in that one file. Keep a timestamped copy per run.
+        try:
+            archive_dir = BASE / "recordings" / "results"
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            (archive_dir / f"scout_results_{time.strftime('%Y%m%d_%H%M%S')}.json").write_text(
+                results_payload, encoding="utf-8")
+        except Exception as e:
+            logline(f"results archive copy failed: {e}")
 
         # Push: if a search_id was given (relay), use it; else best-effort job push.
         push_id = search_id or (f"playwright_{job_id}_{int(time.time())}" if job_id else None)

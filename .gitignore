@@ -35,11 +35,15 @@ node-v*-win-x64/
 node.zip
 node_modules/
 
-# Naukri debug/dev scripts and screenshots
-naukri_*.py
+# Naukri debug/dev scripts and screenshots (root only — app/ modules like
+# app/services/naukri_credit.py must stay tracked)
+/naukri_*.py
 # ...but the Playwright relay scout is deployed infrastructure (relay_service.bat
 # and the KairosNaukriRelay scheduled task run it) — keep it in version control.
 !naukri_playwright_scout.py
+
+# Runtime lock files
+.server_supervisor.lock
 naukri_*.png
 naukri_*.txt
 naukri_*.json
