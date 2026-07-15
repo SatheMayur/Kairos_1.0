@@ -40,6 +40,14 @@ class CandidateUpdate(BaseModel):
     current_role: Optional[str] = None
 
 
+class CandidateJobLink(BaseModel):
+    """One job a candidate is linked to, via their shortlist entry."""
+    job_id: int
+    job_title: str
+    relationship_type: Optional[str] = None
+    status: Optional[str] = None
+
+
 class CandidateRead(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -60,3 +68,7 @@ class CandidateRead(BaseModel):
     source: CandidateSource
     source_ref: Optional[str]
     created_at: datetime
+    # Jobs this candidate is linked to (shortlist rows). Populated only when the
+    # list endpoint is called with include_jobs=1; None otherwise so existing
+    # consumers see no behaviour change.
+    jobs: Optional[list[CandidateJobLink]] = None

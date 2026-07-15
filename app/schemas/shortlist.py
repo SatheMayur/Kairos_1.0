@@ -10,6 +10,8 @@ class ShortlistEntryCreate(BaseModel):
     score: float = 0.0
     score_breakdown: Optional[dict] = None
     status: ShortlistStatus = ShortlistStatus.PENDING
+    # Direct API creation is an HR action, so the link defaults to manual.
+    relationship_type: Optional[str] = "MANUALLY_ASSIGNED"
 
 
 class ShortlistEntryUpdate(BaseModel):
@@ -28,6 +30,7 @@ class ShortlistEntryRead(BaseModel):
     score_breakdown: Optional[dict]
     recruiter_notes: Optional[str]
     status: ShortlistStatus
+    relationship_type: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     # True when we have a real way to reach this candidate (valid email or mobile).

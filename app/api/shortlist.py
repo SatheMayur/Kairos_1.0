@@ -296,6 +296,8 @@ async def score_and_add(job_id: int, candidate_id: int, db: AsyncSession = Depen
             score=scored.total,
             score_breakdown=scored.breakdown,
             status=status_map[scored.decision],
+            # score-and-add is an HR-triggered action for a chosen job.
+            relationship_type="MANUALLY_ASSIGNED",
         )
         db.add(entry)
     await db.flush()

@@ -94,7 +94,8 @@ async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depe
 
         if job:
             from app.services.sourcing import _score_and_shortlist
-            await _score_and_shortlist(cand, job, db)
+            # These people applied to us themselves — provenance is APPLIED.
+            await _score_and_shortlist(cand, job, db, relationship_type="APPLIED")
             scored += 1
         touched_ids.append(cand.id)
         results.append({"name": a.name, "candidate_id": cand.id,
@@ -141,15 +142,69 @@ async def create_candidate(payload: CandidateCreate, db: AsyncSession = Depends(
     return candidate
 
 
+async def _attach_job_links(candidates: list[Candidate], db: AsyncSession) -> list[CandidateRead]:
+    """Convert ORM candidates to CandidateRead with their job links populated.
+
+    Two batched queries (shortlist rows for these ids, then the jobs) — no N+1.
+    """
+    from app.models.shortlist import ShortlistEntry
+    from app.models.job import Job
+
+    out = [CandidateRead.model_validate(c) for c in candidates]
+    ids = [c.id for c in candidates]
+    if not ids:
+        return out
+    entries = (await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.candidate_id.in_(ids))
+        .order_by(ShortlistEntry.created_at.asc())
+    )).scalars().all()
+    job_ids = list({e.job_id for e in entries})
+    jobs_map = {}
+    if job_ids:
+        jr = await db.execute(select(Job).where(Job.id.in_(job_ids)))
+        jobs_map = {j.id: j for j in jr.scalars().all()}
+
+    def _rel(e) -> Optional[str]:
+        if e.relationship_type:
+            return e.relationship_type
+        # Legacy rows (pre-relationship_type): derive only what the stored
+        # breakdown proves; never guess.
+        bd = e.score_breakdown or {}
+        if bd.get("source") == "live_portal":
+            return "SOURCED"
+        if bd.get("auto_import") and bd.get("match_type") == "location_title":
+            return "AI_RECOMMENDED"
+        return None
+
+    from app.schemas.candidate import CandidateJobLink
+    by_cand: dict[int, list] = {}
+    for e in entries:
+        j = jobs_map.get(e.job_id)
+        by_cand.setdefault(e.candidate_id, []).append(CandidateJobLink(
+            job_id=e.job_id,
+            job_title=j.title if j else f"Job #{e.job_id}",
+            relationship_type=_rel(e),
+            status=e.status.value if e.status else None,
+        ))
+    for cr in out:
+        cr.jobs = by_cand.get(cr.id, [])
+    return out
+
+
 @router.get("", response_model=list[CandidateRead])
 async def list_candidates(
     source: Optional[str] = None,
     ids: Optional[str] = None,
+    job_id: Optional[int] = None,
+    unassigned: bool = False,
+    include_jobs: bool = False,
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
     _user: SessionUser = Depends(get_current_user),
 ):
+    from app.models.shortlist import ShortlistEntry
+
     # ids: comma-separated id list for bulk lookups (kanban/shortlist name maps).
     # The frontend was already sending this; without it every chunk returned the
     # same newest-N rows and most cards rendered as "#123".
@@ -165,8 +220,19 @@ async def list_candidates(
     query = select(Candidate).offset(skip).limit(limit).order_by(Candidate.created_at.desc())
     if source:
         query = query.where(Candidate.source == source)
+    if job_id:
+        # Only candidates linked (via shortlist) to this job.
+        query = query.where(Candidate.id.in_(
+            select(ShortlistEntry.candidate_id).where(ShortlistEntry.job_id == job_id)
+        ))
+    elif unassigned:
+        # Candidates with no job link at all — legacy records stay visible here.
+        query = query.where(~Candidate.id.in_(select(ShortlistEntry.candidate_id)))
     result = await db.execute(query)
-    return result.scalars().all()
+    candidates = result.scalars().all()
+    if include_jobs:
+        return await _attach_job_links(candidates, db)
+    return candidates
 
 
 @router.get("/quality-issues")
@@ -252,7 +318,8 @@ async def reengage_role(
             continue
         if not e:
             db.add(ShortlistEntry(candidate_id=c.id, job_id=job_id, score=0,
-                                  status=ShortlistStatus.SHORTLISTED))
+                                  status=ShortlistStatus.SHORTLISTED,
+                                  relationship_type="MANUALLY_ASSIGNED"))
             repointed += 1
         elif e.status in _REOPEN:
             e.status = ShortlistStatus.SHORTLISTED
@@ -678,6 +745,7 @@ async def get_candidate_profile(
             "job_title": j.title if j else f"Job #{e.job_id}",
             "job_company": j.company if j else "",
             "status": e.status.value,
+            "relationship_type": e.relationship_type,
             "score": e.score,
             "recruiter_notes": e.recruiter_notes,
             "ai_strengths": bd.get("ai_strengths", []),

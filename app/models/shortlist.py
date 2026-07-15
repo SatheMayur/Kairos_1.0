@@ -11,6 +11,18 @@ from sqlalchemy.orm.attributes import get_history
 from app.database import Base
 
 
+class RelationshipType(str, enum.Enum):
+    """HOW a candidate got linked to a job — provenance, separate from pipeline status.
+
+    Stored as a plain VARCHAR (not a DB enum) so adding values never needs a
+    migration. NULL on rows created before this field existed.
+    """
+    APPLIED = "APPLIED"                      # candidate applied / messaged in themselves
+    SOURCED = "SOURCED"                      # pulled from a portal search for this job
+    MANUALLY_ASSIGNED = "MANUALLY_ASSIGNED"  # HR linked them deliberately
+    AI_RECOMMENDED = "AI_RECOMMENDED"        # system suggested the match; needs HR confirmation
+
+
 class ShortlistStatus(str, enum.Enum):
     PENDING = "PENDING"
     NEW_LEAD = "NEW_LEAD"
@@ -104,6 +116,10 @@ class ShortlistEntry(Base):
     score: Mapped[float] = mapped_column(Float, default=0.0)          # 0–100
     score_breakdown: Mapped[Optional[dict]] = mapped_column(JSON)      # per-dimension scores
     recruiter_notes: Mapped[Optional[str]] = mapped_column(Text)
+
+    # Provenance: how this candidate-job link came to exist (RelationshipType
+    # values). Nullable — legacy rows predate the field.
+    relationship_type: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
 
     status: Mapped[ShortlistStatus] = mapped_column(
         SAEnum(ShortlistStatus), default=ShortlistStatus.PENDING, nullable=False

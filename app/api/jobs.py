@@ -150,6 +150,9 @@ async def _auto_import_candidates_for_job(
                     "matched_title_terms": title_terms,
                 },
                 status=ShortlistStatus.SHORTLISTED,
+                # System matched them by location/title — a suggestion, not an
+                # application or a deliberate HR assignment.
+                relationship_type="AI_RECOMMENDED",
             )
             db.add(entry)
             await db.flush()

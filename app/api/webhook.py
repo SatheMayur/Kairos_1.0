@@ -298,6 +298,7 @@ async def _front_desk(db, phone_10: str, body_text: str, push_name: str | None,
                 candidate_id=cand.id,
                 score=0,
                 status=ShortlistStatus.PENDING,
+                relationship_type="APPLIED",
             ))
 
         reply = (
@@ -383,7 +384,8 @@ Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<the name they stated i
     # the role they're actually interested in (matched above), not just the first.
     if jobs:
         db.add(ShortlistEntry(job_id=target_job.id, candidate_id=cand.id, score=0,
-                              status=ShortlistStatus.PENDING))
+                              status=ShortlistStatus.PENDING,
+                              relationship_type="APPLIED"))
         db.add(Conversation(
             candidate_id=cand.id, job_id=target_job.id,
             collected={"name_source": name_source}, status="ACTIVE",

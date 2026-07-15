@@ -352,6 +352,9 @@ function renderProfile(d) {
   renderTimeline(d.timeline || []);
 }
 
+// How the candidate got linked to the job (provenance, not pipeline status).
+const REL_BADGES = {APPLIED:['Applied','badge-green'],SOURCED:['Sourced','badge-blue'],MANUALLY_ASSIGNED:['Assigned','badge-purple'],AI_RECOMMENDED:['AI Suggested','badge-yellow']};
+
 function renderJobs(entries) {
   const body = document.getElementById('c-jobs-body');
   if (!entries.length) {
@@ -359,10 +362,17 @@ function renderJobs(entries) {
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table>
-    <thead><tr><th>Job</th><th>Company</th><th>Score</th><th>Status</th><th>Action</th></tr></thead>
-    <tbody>${entries.map(e=>`<tr>
+    <thead><tr><th>Job</th><th>Company</th><th>How Linked</th><th>Score</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>${entries.map(e=>{
+      const rb = REL_BADGES[e.relationship_type];
+      const linked = e.created_at ? new Date(e.created_at).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
+      return `<tr>
       <td style="font-weight:600">${esc(e.job_title)}</td>
       <td class="text-muted text-sm">${esc(e.job_company || '–')}</td>
+      <td>
+        ${rb?`<span class="badge ${rb[1]}" style="font-size:10px">${rb[0]}</span>`:'<span class="text-muted">–</span>'}
+        ${linked?`<div class="text-muted" style="font-size:10px;margin-top:2px">${linked}</div>`:''}
+      </td>
       <td>
         <div style="font-size:18px;font-weight:700;color:${(e.score||0)>=65?'var(--accent)':(e.score||0)>=40?'var(--yellow)':'var(--red)'}">${e.score!=null?Math.round(e.score):'–'}</div>
       </td>
@@ -382,7 +392,7 @@ function renderJobs(entries) {
           ` : ''}
         </div>
       </td>
-    </tr>`).join('')}</tbody>
+    </tr>`}).join('')}</tbody>
   </table></div>`;
 }
 
