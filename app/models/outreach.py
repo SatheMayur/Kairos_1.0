@@ -52,6 +52,16 @@ class OutreachLog(Base):
     status: Mapped[OutreachStatus] = mapped_column(
         SAEnum(OutreachStatus), default=OutreachStatus.PENDING, nullable=False
     )
+    # Position in the 3-attempt cadence for this candidate+job sequence
+    # (1=initial, 2=first follow-up, 3=final follow-up). Nullable: legacy rows
+    # and one-off messages (slot proposals, confirmations) carry no number.
+    attempt_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # "cand:{id}:job:{id}:seq:{n}:attempt:{n}" — unique, so a scheduler double-run,
+    # worker retry, or restart can never insert the same automated attempt twice.
+    # NULL for legacy/manual rows (SQLite & Postgres both allow multiple NULLs).
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(80), nullable=True, unique=True, index=True
+    )
     provider_message_id: Mapped[Optional[str]] = mapped_column(String(255))
     error_detail: Mapped[Optional[str]] = mapped_column(Text)
     reply_text: Mapped[Optional[str]] = mapped_column(Text)

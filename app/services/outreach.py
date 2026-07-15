@@ -7,6 +7,7 @@ import asyncio
 import random
 from datetime import datetime
 from typing import Optional
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.outreach import OutreachLog, OutreachChannel, OutreachStatus, OutreachType
 from app.models.candidate import Candidate
@@ -252,12 +253,31 @@ async def send_outreach(
     confirmation_token: Optional[str] = None,
     scheduled_at: Optional[datetime] = None,
     location: Optional[str] = None,
+    attempt_number: Optional[int] = None,
+    idempotency_key: Optional[str] = None,
 ) -> OutreachLog:
     """Send a single outreach message on the given channel and log it.
 
     Callers pass body/subject directly or let the service render them
     from outreach_type.
+
+    idempotency_key (automated cadence sends): if a log row already carries this
+    key, that row is returned and NOTHING is sent — a scheduler double-run,
+    worker retry, or restart can never message the candidate twice. The unique
+    index on the column also catches two workers racing past the pre-check.
     """
+    if idempotency_key:
+        existing = (await db.execute(
+            select(OutreachLog).where(OutreachLog.idempotency_key == idempotency_key)
+        )).scalar_one_or_none()
+        if existing is not None:
+            logger.info("Outreach skipped — idempotency key already used: %s (log %d)",
+                        idempotency_key, existing.id)
+            return existing
+
+    # The initial approach is attempt #1 of the cadence unless the caller says otherwise.
+    if attempt_number is None and outreach_type == OutreachType.INITIAL_CONTACT:
+        attempt_number = 1
     # Hard gate — every channel routes through here. Mock/demo records
     # (source_ref 'mock-…', reserved example.com addresses) must never be
     # contacted: their emails only bounce and their phone numbers are random
@@ -313,6 +333,8 @@ async def send_outreach(
         subject=subject,
         message=body,
         status=OutreachStatus.PENDING,
+        attempt_number=attempt_number,
+        idempotency_key=idempotency_key,
     )
     db.add(log)
     await db.flush()
@@ -335,6 +357,9 @@ async def send_outreach(
             reason_str = "; ".join(missing) or "unknown"
             log.status = OutreachStatus.FAILED
             log.error_detail = f"UNREACHABLE: {reason_str}"
+            # A failed send never counts as an attempt — release the key so the
+            # cadence may retry this attempt later.
+            log.idempotency_key = None
             logger.warning(
                 "Outreach UNREACHABLE: candidate=%d (%s) job=%d — %s",
                 candidate.id, candidate.name, log.job_id, reason_str,
@@ -367,6 +392,8 @@ async def send_outreach(
     except Exception as exc:
         log.status = OutreachStatus.FAILED
         log.error_detail = str(exc)[:500]
+        # Failed sends don't count as attempts — free the slot for a retry.
+        log.idempotency_key = None
         logger.error("Outreach failed: log_id=%d error=%s", log.id, exc)
 
     return log

@@ -94,6 +94,27 @@ async def _job_auto_outreach():
                 await db.rollback()
 
 
+async def _job_followups():
+    """Every hour: send 24h-cadence follow-ups (max 3 total attempts per
+    candidate-job sequence; idempotency keys make double-runs harmless).
+
+    Gated by the same auto_outreach_enabled switch as initial outreach — when
+    automated messaging is off, follow-ups are off too.
+    """
+    if not settings.auto_outreach_enabled:
+        return
+    logger.info("[SCHEDULER] Running follow-up cadence")
+    async with AsyncSessionLocal() as db:
+        try:
+            from app.services.followup import send_followups
+            summary = await send_followups(db)
+            await db.commit()
+            logger.info("[SCHEDULER] Follow-ups: %s", summary)
+        except Exception as exc:
+            logger.error("[SCHEDULER] Follow-up job failed: %s", exc)
+            await db.rollback()
+
+
 async def _job_send_reminders():
     """Daily at 8 AM UTC: send interview reminders for next-day interviews."""
     logger.info("[SCHEDULER] Sending interview reminders")
@@ -131,6 +152,12 @@ def start_scheduler() -> None:
         _job_auto_outreach,
         trigger=IntervalTrigger(hours=1),
         id="auto_outreach",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_followups,
+        trigger=IntervalTrigger(hours=1),
+        id="followups",
         replace_existing=True,
     )
     scheduler.add_job(

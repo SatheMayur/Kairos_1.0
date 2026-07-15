@@ -1,10 +1,18 @@
-"""Follow-up sequence — auto-chase CONTACTED candidates who haven't replied.
+"""Follow-up cadence — auto-chase CONTACTED candidates who haven't replied.
 
-Timeline per candidate (measured from initial outreach sent_at):
-  Day 0 : initial contact sent         (cron/outreach)
-  Day 3 : follow-up #1 if no reply     (cron/followup)
-  Day 6 : follow-up #2 if still silent (cron/followup)
-  Day 9+: mark DROPPED                  (cron/followup)
+Per candidate-job sequence (max 3 total attempts, each anchored to the
+previous attempt's actual successful send time — never candidate age):
+  Attempt 1 : initial contact                 (HR action / approved automation)
+  Attempt 2 : first follow-up, 24h after #1   (this module)
+  Attempt 3 : final follow-up, 24h after #2   (this module)
+  24h after attempt 3 with silence → status NO_RESPONSE ("Outreach exhausted").
+  There is never an attempt 4.
+
+Every automated send carries an idempotency key
+(cand:{id}:job:{id}:seq:1:attempt:{n}:{channel}) — a double-run scheduler,
+worker retry, restart, or racing worker cannot duplicate a message. FAILED
+sends release their key, so a genuine failure can be retried without ever
+exceeding the successful-attempt cap.
 
 REJECT_DRAFT_ONLY rule is not affected — this module never sends rejections.
 """
@@ -14,7 +22,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.candidate import Candidate
-from app.models.job import Job
+from app.models.job import Job, JobStatus
 from app.models.outreach import OutreachChannel, OutreachLog, OutreachStatus, OutreachType
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.services.outreach import send_outreach
@@ -22,9 +30,14 @@ from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-FOLLOWUP_1_DAYS = 3
-FOLLOWUP_2_DAYS = 6
-DROP_DAYS = 9
+# Hours between successful attempts. The scheduler runs hourly, so sends land
+# at/after the threshold — never before it.
+FOLLOWUP_GAP_HOURS = 24
+MAX_ATTEMPTS = 3
+# Burst guard: at most this many follow-up attempts per run. A first activation
+# with a large silent backlog (165 pairs on 2026-07-15) drains gently over a few
+# hourly runs instead of blasting everyone at once.
+MAX_PER_RUN = 25
 
 
 def _render_followup_wa(candidate: Candidate, job: Job, attempt: int) -> str:
@@ -75,40 +88,76 @@ HR Team | {job.company or 'K. Girdharlal International'}"""
     return subject, body
 
 
-async def send_followups(db: AsyncSession) -> dict:
-    """Send day-3 / day-6 follow-ups for silent CONTACTED candidates.
+def _idem_key(candidate_id: int, job_id: int, attempt: int, channel: str) -> str:
+    # candidate + job + sequence + attempt (+ channel: one attempt = email AND
+    # WhatsApp together, each needing its own unique slot).
+    return f"cand:{candidate_id}:job:{job_id}:seq:1:attempt:{attempt}:{channel}"
 
-    Returns a summary: {followup1_sent, followup2_sent, dropped}.
+
+async def _sequence_state(db: AsyncSession, candidate_id: int, job_id: int) -> dict:
+    """Attempt history for one candidate-job sequence, from SENT rows only."""
+    logs = (await db.execute(
+        select(OutreachLog).where(
+            and_(
+                OutreachLog.candidate_id == candidate_id,
+                OutreachLog.job_id == job_id,
+                OutreachLog.outreach_type.in_(
+                    [OutreachType.INITIAL_CONTACT, OutreachType.FOLLOW_UP]),
+                OutreachLog.status == OutreachStatus.SENT,
+                OutreachLog.sent_at.isnot(None),
+            )
+        ).order_by(OutreachLog.sent_at.asc())
+    )).scalars().all()
+
+    attempts: set[int] = set()
+    last_sent_at = None
+    for log in logs:
+        last_sent_at = log.sent_at
+        if log.attempt_number:
+            attempts.add(log.attempt_number)
+        elif log.outreach_type == OutreachType.INITIAL_CONTACT:
+            attempts.add(1)   # legacy rows: initial contact = attempt 1
+    # Legacy FOLLOW_UP rows without attempt_number: each distinct send DAY is
+    # one attempt (an attempt sends email+WA within the same run).
+    legacy_days = {log.sent_at.date() for log in logs
+                   if log.outreach_type == OutreachType.FOLLOW_UP and not log.attempt_number}
+    attempts_done = max(len(attempts), (1 if any(
+        l.outreach_type == OutreachType.INITIAL_CONTACT for l in logs) else 0) + len(legacy_days))
+    return {"attempts_done": min(attempts_done, MAX_ATTEMPTS), "last_sent_at": last_sent_at}
+
+
+async def send_followups(db: AsyncSession) -> dict:
+    """Send 24h-cadence follow-ups for silent CONTACTED candidates.
+
+    Returns a summary: {followup1_sent, followup2_sent, exhausted}.
     """
     now = datetime.utcnow()
-    followup1_sent = followup2_sent = dropped = 0
+    followup1_sent = followup2_sent = exhausted = 0
 
     result = await db.execute(
         select(ShortlistEntry).where(ShortlistEntry.status == ShortlistStatus.CONTACTED)
     )
     entries = result.scalars().all()
 
+    capped = False
     for entry in entries:
-        # Find initial outreach timestamp
-        log_res = await db.execute(
-            select(OutreachLog)
-            .where(
-                and_(
-                    OutreachLog.candidate_id == entry.candidate_id,
-                    OutreachLog.job_id == entry.job_id,
-                    OutreachLog.outreach_type == OutreachType.INITIAL_CONTACT,
-                    OutreachLog.status == OutreachStatus.SENT,
-                )
-            )
-            .order_by(OutreachLog.sent_at.asc())
-        )
-        initial = log_res.scalars().first()
-        if not initial or not initial.sent_at:
+        if (followup1_sent + followup2_sent) >= MAX_PER_RUN:
+            capped = True
+            logger.info("Follow-up run cap (%d) reached — remaining pairs wait "
+                        "for the next hourly run", MAX_PER_RUN)
+            break
+        state = await _sequence_state(db, entry.candidate_id, entry.job_id)
+        attempts_done, last_sent_at = state["attempts_done"], state["last_sent_at"]
+
+        # No successful attempt yet → nothing to follow up on.
+        if attempts_done == 0 or last_sent_at is None:
             continue
 
-        days_elapsed = (now - initial.sent_at).days
+        # Never before 24h after the previous SUCCESSFUL attempt.
+        if (now - last_sent_at) < timedelta(hours=FOLLOWUP_GAP_HOURS):
+            continue
 
-        # Skip if candidate already replied
+        # Candidate replied (any channel) → the cadence is over, permanently.
         replied = await db.execute(
             select(OutreachLog).where(
                 and_(
@@ -121,88 +170,71 @@ async def send_followups(db: AsyncSession) -> dict:
         if replied.scalars().first():
             continue
 
-        # Count follow-ups already sent
-        fu_res = await db.execute(
-            select(OutreachLog).where(
-                and_(
-                    OutreachLog.candidate_id == entry.candidate_id,
-                    OutreachLog.job_id == entry.job_id,
-                    OutreachLog.outreach_type == OutreachType.FOLLOW_UP,
-                    OutreachLog.status == OutreachStatus.SENT,
-                )
-            )
-        )
-        followups_sent = len(fu_res.scalars().all())
-
-        # Drop after day 9 if two follow-ups sent with no response
-        if days_elapsed >= DROP_DAYS and followups_sent >= 2:
-            entry.status = ShortlistStatus.DROPPED
-            dropped += 1
+        # Exhausted: 3 successful attempts + 24h of silence → close the sequence.
+        if attempts_done >= MAX_ATTEMPTS:
+            entry._change_actor = "SYSTEM"
+            entry._change_reason = "Outreach exhausted — 3 attempts, no reply"
+            entry.status = ShortlistStatus.NO_RESPONSE
+            exhausted += 1
             logger.info(
-                "Dropped candidate %d job %d — no reply in %d days",
-                entry.candidate_id, entry.job_id, days_elapsed,
+                "Outreach exhausted: candidate=%d job=%d (3 attempts, silent)",
+                entry.candidate_id, entry.job_id,
             )
             continue
 
-        candidate_res = await db.execute(
+        candidate = (await db.execute(
             select(Candidate).where(Candidate.id == entry.candidate_id)
-        )
-        candidate = candidate_res.scalar_one_or_none()
-        job_res = await db.execute(select(Job).where(Job.id == entry.job_id))
-        job = job_res.scalar_one_or_none()
+        )).scalar_one_or_none()
+        job = (await db.execute(select(Job).where(Job.id == entry.job_id))).scalar_one_or_none()
         if not candidate or not job:
             continue
+        # Paused/closed jobs never follow up (the WA queue validator would
+        # cancel these anyway — this saves the attempt from being burned).
+        if job.status != JobStatus.ACTIVE:
+            continue
 
-        # Use WhatsApp when candidate has a phone (consistent with initial outreach)
+        this_attempt = attempts_done + 1            # 2 or 3
+        fu_number = this_attempt - 1                # 1st or 2nd follow-up
         has_phone = bool(candidate.whatsapp or candidate.phone)
-        wa_channel = OutreachChannel.WHATSAPP if has_phone else OutreachChannel.EMAIL
 
-        if days_elapsed >= FOLLOWUP_1_DAYS and followups_sent == 0:
-            subject, email_body = _render_followup(candidate, job, attempt=1)
-            # Email follow-up
-            await send_outreach(
+        subject, email_body = _render_followup(candidate, job, attempt=fu_number)
+        email_log = await send_outreach(
+            candidate=candidate, job=job,
+            channel=OutreachChannel.EMAIL,
+            outreach_type=OutreachType.FOLLOW_UP,
+            db=db, subject=subject, body=email_body,
+            attempt_number=this_attempt,
+            idempotency_key=_idem_key(candidate.id, job.id, this_attempt, "EMAIL"),
+        )
+        wa_log = None
+        if has_phone:
+            wa_log = await send_outreach(
                 candidate=candidate, job=job,
-                channel=OutreachChannel.EMAIL,
+                channel=OutreachChannel.WHATSAPP,
                 outreach_type=OutreachType.FOLLOW_UP,
-                db=db, subject=subject, body=email_body,
-            )
-            # WhatsApp follow-up (if phone available)
-            if has_phone:
-                await send_outreach(
-                    candidate=candidate, job=job,
-                    channel=OutreachChannel.WHATSAPP,
-                    outreach_type=OutreachType.FOLLOW_UP,
-                    db=db, body=_render_followup_wa(candidate, job, attempt=1),
-                )
-            followup1_sent += 1
-            logger.info(
-                "Follow-up #1 sent: candidate=%d job=%d (day %d) wa=%s",
-                candidate.id, job.id, days_elapsed, has_phone,
+                db=db, body=_render_followup_wa(candidate, job, attempt=fu_number),
+                attempt_number=this_attempt,
+                idempotency_key=_idem_key(candidate.id, job.id, this_attempt, "WHATSAPP"),
             )
 
-        elif days_elapsed >= FOLLOWUP_2_DAYS and followups_sent == 1:
-            subject, email_body = _render_followup(candidate, job, attempt=2)
-            await send_outreach(
-                candidate=candidate, job=job,
-                channel=OutreachChannel.EMAIL,
-                outreach_type=OutreachType.FOLLOW_UP,
-                db=db, subject=subject, body=email_body,
-            )
-            if has_phone:
-                await send_outreach(
-                    candidate=candidate, job=job,
-                    channel=OutreachChannel.WHATSAPP,
-                    outreach_type=OutreachType.FOLLOW_UP,
-                    db=db, body=_render_followup_wa(candidate, job, attempt=2),
-                )
-            followup2_sent += 1
+        # Only count the attempt if at least one channel truly went out.
+        sent_ok = any(l is not None and l.status == OutreachStatus.SENT
+                      for l in (email_log, wa_log))
+        if sent_ok:
+            if fu_number == 1:
+                followup1_sent += 1
+            else:
+                followup2_sent += 1
             logger.info(
-                "Follow-up #2 sent: candidate=%d job=%d (day %d) wa=%s",
-                candidate.id, job.id, days_elapsed, has_phone,
+                "Follow-up #%d sent: candidate=%d job=%d (attempt %d/3) wa=%s",
+                fu_number, candidate.id, job.id, this_attempt, has_phone,
             )
 
     return {
         "followup1_sent": followup1_sent,
         "followup2_sent": followup2_sent,
-        "dropped": dropped,
+        "exhausted": exhausted,
+        "capped": capped,
+        # Back-compat for existing cron consumers that read "dropped".
+        "dropped": exhausted,
     }
