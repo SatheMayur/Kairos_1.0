@@ -47,7 +47,11 @@ class Candidate(Base):
             return f"+91{mobile}"
         import re
         cleaned = re.sub(r"[^\d+]", "", str(value))
-        return cleaned if cleaned else str(value)
+        # Reject pure-garbage input ("abcdefghij", "phone here", "NA"): keep the
+        # cleaned form only if it holds enough real digits to be a phone number.
+        # Fewer than 8 digits → store nothing rather than junk.
+        digits = re.sub(r"\D", "", cleaned)
+        return cleaned if len(digits) >= 8 else None
 
     # Profile fields
     skills: Mapped[Optional[list]] = mapped_column(JSON, default=list)

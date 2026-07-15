@@ -237,6 +237,14 @@ async def update_entry(
     update_data = payload.model_dump(exclude_none=True)
     update_data.pop("change_reason", None)
 
+    # Guard the one dangerous transition class (leap to offer/hire without an
+    # interview) at the BACKEND — the frontend cannot bypass this.
+    if payload.status is not None and payload.status != entry.status:
+        from app.models.shortlist import validate_status_transition
+        err = validate_status_transition(entry.status, payload.status)
+        if err:
+            raise HTTPException(status_code=422, detail=err)
+
     for field, value in update_data.items():
         setattr(entry, field, value)
 

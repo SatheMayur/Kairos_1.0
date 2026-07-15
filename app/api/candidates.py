@@ -332,45 +332,27 @@ async def reengage_role(
 
     contacted = 0
     used_channel = None
+    blocked: dict[str, int] = {}
     if outreach and not dry_run and matched:
-        from app.services.auto_outreach import decide_primary_channel
-        from app.services.outreach import send_outreach
-        from app.models.outreach import OutreachChannel, OutreachType
+        # Route through the gated bulk path — was a raw send_outreach loop that
+        # messaged every keyword-matched candidate with no eligibility guard
+        # (leak fixed 2026-07-15). Guard blocks ineligible/unreviewed ones with
+        # a recorded reason; only rule-passing SHORTLISTED candidates go out.
+        from app.services.auto_outreach import contact_job_entries, decide_primary_channel
         channel, _ = await decide_primary_channel(db)
         used_channel = channel.value
-        from app.utils.phone import normalize_indian_mobile
-        seen_phones: set[str] = set()
-        for c in matched:
-            if not is_reachable(c):
-                continue
-            # De-dupe by phone so duplicate candidate records never double-message.
-            nm = normalize_indian_mobile(c.phone) or normalize_indian_mobile(c.whatsapp)
-            if nm:
-                if nm in seen_phones:
-                    continue
-                seen_phones.add(nm)
-            first = (c.name or "there").split()[0]
-            body = (f"Hi {first}! Apologies for the earlier mix-up — we *do* have an "
-                    f"*{job.title}* opening at {job.company or 'K. Girdharlal International'}. "
-                    f"Given your background, we'd love to take this forward. Are you still "
-                    f"interested? If so, please share your current CTC, expected CTC, notice "
-                    f"period and current location.")
-            try:
-                log = await send_outreach(candidate=c, job=job, channel=channel,
-                                          outreach_type=OutreachType.INITIAL_CONTACT, body=body, db=db)
-                if (log.status.value == "SENT"
-                        and log.channel in (OutreachChannel.WHATSAPP, OutreachChannel.EMAIL, OutreachChannel.SMS)):
-                    contacted += 1
-                    e = (await db.execute(select(ShortlistEntry).where(
-                        ShortlistEntry.candidate_id == c.id, ShortlistEntry.job_id == job_id))).scalar_one_or_none()
-                    if e and e.status in (ShortlistStatus.SHORTLISTED, ShortlistStatus.PENDING):
-                        e.status = ShortlistStatus.CONTACTED
-            except Exception:
-                pass
+        matched_ids_set = {c.id for c in matched}
+        entries = (await db.execute(select(ShortlistEntry).where(
+            ShortlistEntry.job_id == job_id,
+            ShortlistEntry.candidate_id.in_(matched_ids_set),
+        ))).scalars().all()
+        res = await contact_job_entries(db, job, entries, channel=channel)
+        contacted = res.get("contacted", 0)
+        blocked = res.get("blocked", {})
         await db.commit()
 
     return {"dry_run": dry_run, "job": job.title, "matched": len(matched),
-            "repointed": repointed, "contacted": contacted,
+            "repointed": repointed, "contacted": contacted, "blocked": blocked,
             "channel": used_channel, "candidates": rows}
 
 
@@ -657,9 +639,15 @@ async def merge_candidate(
         else:
             entry.candidate_id = keep.id
 
-    # Move outreach + interview + conversation history (every table that FKs into
-    # candidates.id) so deleting the duplicate cannot orphan a row or violate the FK.
-    for Model in (OutreachLog, Interview, Conversation):
+    # Re-point EVERY table that FKs into candidates.id so deleting the duplicate
+    # cannot orphan a row or violate the FK. Was missing resume_docs, wa_queue
+    # and naukri_credit_events — those rows dangled after a merge (fixed
+    # 2026-07-15).
+    from app.models.resume_doc import ResumeDoc
+    from app.models.wa_queue import WAQueue
+    from app.models.naukri_credit_event import NaukriCreditEvent
+    for Model in (OutreachLog, Interview, Conversation, ResumeDoc, WAQueue,
+                  NaukriCreditEvent):
         rows = await db.execute(select(Model).where(Model.candidate_id == dupe.id))
         for r in rows.scalars().all():
             r.candidate_id = keep.id
@@ -700,16 +688,31 @@ async def update_candidate(
 @router.delete("/{candidate_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "HR_MANAGER"))):
     """Delete a candidate and all rows that reference it, so the delete can't
-    violate the foreign keys (Postgres 500) or orphan dependent rows."""
-    from sqlalchemy import delete as sa_delete
+    violate the foreign keys (Postgres 500) or orphan dependent rows.
+
+    Dependent rows are deleted; the Naukri credit-event audit trail is KEPT
+    (its candidate_id is nulled) — those rows record real credit spend and must
+    survive the candidate. resume_docs/wa_queue previously dangled (fixed
+    2026-07-15)."""
+    from sqlalchemy import delete as sa_delete, update as sa_update
     from app.models.shortlist import ShortlistEntry
     from app.models.outreach import OutreachLog
     from app.models.interview import Interview
     from app.models.conversation import Conversation
+    from app.models.resume_doc import ResumeDoc
+    from app.models.wa_queue import WAQueue
+    from app.models.naukri_credit_event import NaukriCreditEvent
 
     candidate = await _get_or_404(candidate_id, db)
-    for Model in (ShortlistEntry, OutreachLog, Interview, Conversation):
+    for Model in (ShortlistEntry, OutreachLog, Interview, Conversation,
+                  ResumeDoc, WAQueue):
         await db.execute(sa_delete(Model).where(Model.candidate_id == candidate_id))
+    # Preserve the credit audit — just detach it from the deleted candidate.
+    await db.execute(
+        sa_update(NaukriCreditEvent)
+        .where(NaukriCreditEvent.candidate_id == candidate_id)
+        .values(candidate_id=None)
+    )
     await db.delete(candidate)
 
 

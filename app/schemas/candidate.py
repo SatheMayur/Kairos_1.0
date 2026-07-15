@@ -4,17 +4,24 @@ from pydantic import BaseModel, EmailStr, Field
 from app.models.candidate import CandidateSource
 
 
+# Sane bounds so garbage (negative, 2.6-billion salaries, 500-year experience)
+# can't be stored. Shared by Create and Update. Monthly INR salaries.
+_EXP_YEARS = Field(default=None, ge=0, le=60)
+_SALARY = Field(default=None, ge=0, le=10_000_000)   # ₹1cr/mo ceiling
+_NOTICE = Field(default=None, ge=0, le=365)
+
+
 class CandidateCreate(BaseModel):
     name: str
     email: Optional[str] = None
     phone: Optional[str] = None
     whatsapp: Optional[str] = None
     skills: list[str] = Field(default_factory=list)
-    experience_years: Optional[float] = None
-    current_salary: Optional[float] = None
-    expected_salary: Optional[float] = None
+    experience_years: Optional[float] = _EXP_YEARS
+    current_salary: Optional[float] = _SALARY
+    expected_salary: Optional[float] = _SALARY
     location: Optional[str] = None
-    notice_period_days: Optional[int] = None
+    notice_period_days: Optional[int] = _NOTICE
     education: Optional[str] = None
     current_employer: Optional[str] = None
     current_role: Optional[str] = None
@@ -30,11 +37,11 @@ class CandidateUpdate(BaseModel):
     phone: Optional[str] = None
     whatsapp: Optional[str] = None
     skills: Optional[list[str]] = None
-    experience_years: Optional[float] = None
-    current_salary: Optional[float] = None
-    expected_salary: Optional[float] = None
+    experience_years: Optional[float] = _EXP_YEARS
+    current_salary: Optional[float] = _SALARY
+    expected_salary: Optional[float] = _SALARY
     location: Optional[str] = None
-    notice_period_days: Optional[int] = None
+    notice_period_days: Optional[int] = _NOTICE
     education: Optional[str] = None
     current_employer: Optional[str] = None
     current_role: Optional[str] = None

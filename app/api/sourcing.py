@@ -867,7 +867,10 @@ async def naukri_session_debug():
         "user_id": user_id,
         "email": email,
         "cookie_len": len(cookies),
-        "cookie_preview": cookies[:80] if cookies else "",
+        # Never echo cookie bytes — a live Resdex session token in a response
+        # body is a credential leak, even behind login. Names only.
+        "cookie_names": sorted({c.split("=", 1)[0].strip()
+                                for c in cookies.split(";") if "=" in c})[:20],
     }
 
 

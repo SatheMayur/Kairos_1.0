@@ -4,15 +4,20 @@ from pydantic import BaseModel, Field
 from app.models.job import JobStatus, DeactivationReason
 
 
+# Sane bounds mirror the candidate schema — no negative or absurd job configs.
+_J_EXP = Field(default=None, ge=0, le=60)
+_J_SALARY = Field(default=None, ge=0, le=10_000_000)   # monthly INR
+
+
 class JobCreate(BaseModel):
     title: str
     company: Optional[str] = None
     raw_jd: Optional[str] = None
     skills: list[str] = Field(default_factory=list)
-    experience_min: Optional[float] = None
-    experience_max: Optional[float] = None
-    salary_min: Optional[float] = None
-    salary_max: Optional[float] = None
+    experience_min: Optional[float] = _J_EXP
+    experience_max: Optional[float] = _J_EXP
+    salary_min: Optional[float] = _J_SALARY
+    salary_max: Optional[float] = _J_SALARY
     location: Optional[str] = None
     notice_period_days: Optional[int] = None
     education: Optional[str] = None
@@ -28,10 +33,10 @@ class JobUpdate(BaseModel):
     company: Optional[str] = None
     raw_jd: Optional[str] = None
     skills: Optional[list[str]] = None
-    experience_min: Optional[float] = None
-    experience_max: Optional[float] = None
-    salary_min: Optional[float] = None
-    salary_max: Optional[float] = None
+    experience_min: Optional[float] = _J_EXP
+    experience_max: Optional[float] = _J_EXP
+    salary_min: Optional[float] = _J_SALARY
+    salary_max: Optional[float] = _J_SALARY
     location: Optional[str] = None
     notice_period_days: Optional[int] = None
     education: Optional[str] = None

@@ -101,6 +101,33 @@ ADVANCED_STATUSES = frozenset({
 })
 
 
+# High-stakes outcomes that represent real hiring progress. They must never be
+# reached by an API jump from an early stage — a candidate can't be SELECTED /
+# OFFER_SENT / JOINED / HIRED without first having reached an interview stage.
+# This blocks the audit's "PENDING → HIRED" fake-progress class while leaving
+# every ordinary HR move (advance, reject, re-open a rejected candidate) free.
+_OFFER_OR_HIRE = frozenset({
+    ShortlistStatus.SELECTED, ShortlistStatus.OFFER_SENT,
+    ShortlistStatus.JOINED, ShortlistStatus.HIRED,
+})
+_INTERVIEW_OR_LATER_RANK = 6  # STATUS_RANK of INTERVIEW_* and above
+
+
+def validate_status_transition(current: "ShortlistStatus", target: "ShortlistStatus") -> str | None:
+    """Return an error message if this transition is illegal, else None.
+
+    Deliberately permissive — HR corrections (reject/re-open/advance) all pass.
+    Only guards the one dangerous class: leaping to an offer/hire outcome without
+    the candidate ever reaching an interview.
+    """
+    if current == target:
+        return None
+    if target in _OFFER_OR_HIRE and STATUS_RANK.get(current, 0) < _INTERVIEW_OR_LATER_RANK:
+        return (f"Can't move a candidate to {target.value} from {current.value} — "
+                f"they must reach an interview stage first.")
+    return None
+
+
 class ShortlistEntry(Base):
     __tablename__ = "shortlist"
     __table_args__ = (

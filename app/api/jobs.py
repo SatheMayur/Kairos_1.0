@@ -572,8 +572,18 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
     # a ForeignKeyViolation at commit (in the get_db dependency, after this returns),
     # which surfaces as an uncatchable 500. So we also flush() here to make any such
     # violation happen INSIDE the endpoint, where it converts to a clean 409.
-    for Model in (ShortlistEntry, OutreachLog, Interview, Conversation, JDDoc):
+    # wa_queue was missing (pending messages dangled/500'd on delete); resume_docs
+    # and the credit-event audit are DETACHED (job_id nulled) not deleted — a
+    # resume and a real credit spend outlive the job (fixed 2026-07-15).
+    from sqlalchemy import update as sa_update
+    from app.models.wa_queue import WAQueue
+    from app.models.resume_doc import ResumeDoc
+    from app.models.naukri_credit_event import NaukriCreditEvent
+    for Model in (ShortlistEntry, OutreachLog, Interview, Conversation, JDDoc, WAQueue):
         await db.execute(sa_delete(Model).where(Model.job_id == job_id))
+    for Model in (ResumeDoc, NaukriCreditEvent):
+        await db.execute(
+            sa_update(Model).where(Model.job_id == job_id).values(job_id=None))
     await db.delete(job)
     try:
         await db.flush()
