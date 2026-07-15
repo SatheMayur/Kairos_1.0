@@ -1398,6 +1398,12 @@ async def _upsert_candidate(raw: RawCandidate, db: AsyncSession) -> Candidate:
                 "Patched contact info onto existing candidate %d (%s): phone=%r email=%r",
                 existing.id, existing.name, existing.phone, existing.email,
             )
+        # Fill a BLANK designation from the portal (never overwrite anything,
+        # and never touch an HR-confirmed MANUAL value).
+        if raw.current_role and not existing.current_role \
+                and existing.designation_source != "MANUAL":
+            existing.current_role = raw.current_role
+            existing.designation_source = "PORTAL"
         return existing
 
     candidate = Candidate(
@@ -1418,6 +1424,7 @@ async def _upsert_candidate(raw: RawCandidate, db: AsyncSession) -> Candidate:
         resume_url=raw.resume_url,
         source=raw.source,
         source_ref=raw.source_ref,
+        designation_source="PORTAL" if raw.current_role else None,
     )
     db.add(candidate)
     await db.flush()  # assign id
@@ -1536,6 +1543,19 @@ async def _score_and_shortlist(
     breakdown["location_status"] = classify_location(
         candidate.location, job.location, relocate_text=candidate.raw_profile,
     )
+
+    # Deterministic rule gates (location+salary mandatory, then relevance).
+    # DEMOTE-ONLY: the AI-blended score can never promote a candidate past a
+    # failed or unconfirmed gate; it still ranks candidates who pass.
+    from app.services.shortlist_rules import evaluate_candidate_for_job
+    rules = evaluate_candidate_for_job(candidate, job)
+    breakdown["rules"] = rules.as_dict()
+    if rules.outcome == "NOT_ELIGIBLE":
+        scored.decision = "REJECT"
+    elif rules.outcome in ("NEEDS_REVIEW", "JOB_CONFIG_INCOMPLETE") \
+            and scored.decision == "AUTO_SHORTLIST":
+        scored.decision = "MANUAL_REVIEW"
+
     new_status = status_map[scored.decision]
 
     if existing is not None:

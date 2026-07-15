@@ -18,6 +18,8 @@ class JobCreate(BaseModel):
     education: Optional[str] = None
     job_type: Optional[str] = None
     description: Optional[str] = None
+    # True/False when confirmed; None = not configured (no fresher relaxation)
+    fresher_allowed: Optional[bool] = None
     status: JobStatus = JobStatus.ACTIVE
 
 
@@ -35,6 +37,7 @@ class JobUpdate(BaseModel):
     education: Optional[str] = None
     job_type: Optional[str] = None
     description: Optional[str] = None
+    fresher_allowed: Optional[bool] = None
     status: Optional[JobStatus] = None
 
 
@@ -59,6 +62,7 @@ class JobRead(BaseModel):
     education: Optional[str]
     job_type: Optional[str]
     description: Optional[str]
+    fresher_allowed: Optional[bool] = None
     status: JobStatus
     is_active: bool
     deactivation_reason: Optional[str] = None
@@ -79,6 +83,8 @@ class JDAnalysisResult(BaseModel):
     """Structured output from the JD analyzer service."""
     title: Optional[str] = None
     raw_jd: Optional[str] = None
+    # True only when the JD explicitly welcomes freshers; None = not stated.
+    fresher_allowed: Optional[bool] = None
     skills: list[str] = Field(default_factory=list)
     experience_min: Optional[float] = None
     experience_max: Optional[float] = None

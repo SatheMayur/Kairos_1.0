@@ -2,7 +2,7 @@
 import enum
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import String, Text, Integer, Float, DateTime, Enum as SAEnum, JSON
+from sqlalchemy import String, Text, Integer, Float, DateTime, Boolean, Enum as SAEnum, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -51,6 +51,11 @@ class Job(Base):
     education: Mapped[Optional[str]] = mapped_column(String(255))
     job_type: Mapped[Optional[str]] = mapped_column(String(100))  # full-time / part-time / contract
     description: Mapped[Optional[str]] = mapped_column(Text)
+
+    # Whether the JD explicitly allows freshers. True/False when confirmed (from
+    # JD text or HR), NULL = not configured — rule-based shortlisting applies NO
+    # fresher relaxation on NULL (missing data is never treated as permission).
+    fresher_allowed: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
     status: Mapped[JobStatus] = mapped_column(
         SAEnum(JobStatus), default=JobStatus.ACTIVE, nullable=False

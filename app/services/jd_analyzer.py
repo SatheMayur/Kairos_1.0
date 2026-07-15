@@ -351,6 +351,20 @@ def _extract_title(text: str) -> Optional[str]:
     return None
 
 
+_FRESHER_ALLOWED_RE = re.compile(
+    r"freshers?\s+(?:are\s+)?(?:welcome|allowed|eligible|encouraged|may\s+apply|"
+    r"can\s+(?:also\s+)?apply)|open\s+to\s+freshers?|freshers?\s+(?:can|may)\s+also",
+    re.IGNORECASE)
+
+
+def _extract_fresher_allowed(text: str):
+    """True only when the JD EXPLICITLY welcomes freshers; None when unstated.
+
+    Never inferred from experience_min=0 — missing information is not permission.
+    """
+    return True if _FRESHER_ALLOWED_RE.search(text or "") else None
+
+
 def analyze_jd(raw_jd: str) -> JDAnalysisResult:
     """Parse a raw JD string and return structured extraction results.
 
@@ -361,6 +375,7 @@ def analyze_jd(raw_jd: str) -> JDAnalysisResult:
     exp_min, exp_max = _extract_experience(raw_jd)
     return JDAnalysisResult(
         title=_extract_title(raw_jd),
+        fresher_allowed=_extract_fresher_allowed(raw_jd),
         skills=_extract_skills(raw_jd),
         experience_min=exp_min,
         experience_max=exp_max,

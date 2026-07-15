@@ -311,6 +311,7 @@ async def create_job_from_jd(raw_jd: str, db: AsyncSession = Depends(get_db), _u
         education=parsed.education,
         job_type=parsed.job_type,
         description=parsed.description,
+        fresher_allowed=parsed.fresher_allowed,
     )
     db.add(job)
     await db.flush()
@@ -1023,6 +1024,78 @@ async def _job_entries_and_candidates(job_id: int, db: AsyncSession):
         cr = await db.execute(select(Candidate).where(Candidate.id.in_(cand_ids)))
         cands = {c.id: c for c in cr.scalars().all()}
     return entries, cands
+
+
+@router.post("/{job_id}/rule-shortlist", summary="Deterministic rule evaluation for all linked candidates")
+async def rule_shortlist(
+    job_id: int,
+    apply: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """Evaluate every candidate linked to this job with the deterministic
+    two-stage rules (mandatory location+salary, then relevance). Dry-run by
+    default — pass apply=true to update PENDING/SHORTLISTED/REJECTED entries
+    (advanced-stage candidates are never touched). Sends nothing.
+    """
+    from app.services.shortlist_rules import evaluate_candidate_for_job, job_config_problems
+    from app.models.shortlist import ADVANCED_STATUSES, ShortlistEntry, ShortlistStatus
+    from app.models.candidate import Candidate
+
+    job = await _get_or_404(job_id, db)
+    problems = job_config_problems(job)
+
+    entries = (await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.job_id == job_id)
+    )).scalars().all()
+    cand_map = {}
+    ids = [e.candidate_id for e in entries]
+    if ids:
+        cand_map = {c.id: c for c in (await db.execute(
+            select(Candidate).where(Candidate.id.in_(ids)))).scalars().all()}
+
+    outcome_status = {
+        "SHORTLIST": ShortlistStatus.SHORTLISTED,
+        "NOT_ELIGIBLE": ShortlistStatus.REJECTED,
+        "NEEDS_REVIEW": ShortlistStatus.PENDING,
+        "JOB_CONFIG_INCOMPLETE": None,   # never auto-move anyone
+    }
+    results, counts, applied = [], {}, 0
+    for e in entries:
+        c = cand_map.get(e.candidate_id)
+        if not c:
+            continue
+        r = evaluate_candidate_for_job(c, job)
+        counts[r.outcome] = counts.get(r.outcome, 0) + 1
+        results.append({
+            "candidate_id": c.id, "name": c.name,
+            "current_status": e.status.value,
+            "outcome": r.outcome, "reasons": r.reasons,
+            "advanced_stage": e.status in ADVANCED_STATUSES,
+        })
+        if apply and e.status not in ADVANCED_STATUSES:
+            target = outcome_status[r.outcome]
+            bd = dict(e.score_breakdown or {})
+            bd["rules"] = r.as_dict()
+            e.score_breakdown = bd
+            if target is not None and e.status != target:
+                e._change_actor = "SYSTEM"
+                e._change_reason = f"Rule evaluation v{r.rule_version}: {r.outcome}"
+                e.status = target
+                applied += 1
+    if apply:
+        await db.flush()
+
+    return {
+        "job_id": job_id, "job_title": job.title,
+        "job_config_problems": problems,
+        "auto_shortlist_blocked": bool(problems),
+        "dry_run": not apply,
+        "evaluated": len(results),
+        "outcomes": counts,
+        "status_changes_applied": applied if apply else 0,
+        "results": results,
+    }
 
 
 @router.get("/{job_id}/stats", summary="Job intelligence: bands, pipeline, insights")
