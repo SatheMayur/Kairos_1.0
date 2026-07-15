@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kairos Current Stage Business Report</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm;
+    }
+
+    :root {
+      --ink: #18202f;
+      --muted: #606b7d;
+      --soft: #f4f6fa;
+      --line: #dce2ec;
+      --blue: #1f5fbf;
+      --green: #16735b;
+      --amber: #9b6417;
+      --red: #b13a3a;
+      --navy: #10243e;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 11.5pt;
+      line-height: 1.5;
+      background: #ffffff;
+    }
+
+    .cover {
+      min-height: 245mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      page-break-after: always;
+      padding: 4mm 0;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 34mm;
+    }
+
+    .brand-mark {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      background: var(--navy);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+    }
+
+    .brand-title {
+      font-size: 17pt;
+      font-weight: 750;
+    }
+
+    .brand-subtitle {
+      color: var(--muted);
+      font-size: 10.5pt;
+    }
+
+    h1 {
+      font-size: 34pt;
+      line-height: 1.05;
+      letter-spacing: 0;
+      margin: 0 0 8mm;
+      color: var(--navy);
+      max-width: 170mm;
+    }
+
+    .cover-note {
+      font-size: 14pt;
+      color: #364256;
+      max-width: 155mm;
+      margin: 0 0 16mm;
+    }
+
+    .stage-badge {
+      display: inline-block;
+      padding: 7px 12px;
+      border: 1px solid #b9cae6;
+      background: #edf4ff;
+      color: #164c99;
+      font-weight: 700;
+      border-radius: 5px;
+      margin-bottom: 10mm;
+    }
+
+    .cover-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      max-width: 160mm;
+      margin-top: 14mm;
+    }
+
+    .cover-card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 14px;
+      background: var(--soft);
+    }
+
+    .cover-card b {
+      display: block;
+      color: var(--navy);
+      margin-bottom: 3px;
+    }
+
+    .meta {
+      color: var(--muted);
+      font-size: 10pt;
+      border-top: 1px solid var(--line);
+      padding-top: 8mm;
+    }
+
+    h2 {
+      font-size: 18pt;
+      line-height: 1.2;
+      color: var(--navy);
+      margin: 0 0 8px;
+      padding-top: 8mm;
+      page-break-after: avoid;
+    }
+
+    h3 {
+      font-size: 13pt;
+      color: #23324a;
+      margin: 18px 0 6px;
+      page-break-after: avoid;
+    }
+
+    p {
+      margin: 0 0 10px;
+    }
+
+    .lead {
+      font-size: 12.5pt;
+      color: #344157;
+    }
+
+    .callout {
+      border-left: 4px solid var(--blue);
+      background: #f3f7ff;
+      padding: 12px 14px;
+      margin: 12px 0 16px;
+      border-radius: 0 7px 7px 0;
+    }
+
+    .callout strong {
+      color: var(--navy);
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 9px;
+      margin: 14px 0 18px;
+      page-break-inside: avoid;
+    }
+
+    .metric {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+      background: #fff;
+      min-height: 74px;
+    }
+
+    .metric .number {
+      font-size: 20pt;
+      font-weight: 800;
+      color: var(--blue);
+      line-height: 1.05;
+    }
+
+    .metric .label {
+      color: var(--muted);
+      font-size: 9.5pt;
+      margin-top: 4px;
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 10px 0 18px;
+      page-break-inside: avoid;
+    }
+
+    th,
+    td {
+      border: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      padding: 8px 9px;
+    }
+
+    th {
+      background: #eef2f8;
+      color: #223148;
+      font-weight: 750;
+    }
+
+    tr:nth-child(even) td {
+      background: #fbfcfe;
+    }
+
+    ul {
+      margin: 6px 0 14px 22px;
+      padding: 0;
+    }
+
+    li {
+      margin: 4px 0;
+    }
+
+    .status {
+      display: inline-block;
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-size: 9pt;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .status-ready {
+      color: var(--green);
+      background: #eaf7f2;
+      border: 1px solid #b8dfd2;
+    }
+
+    .status-active {
+      color: var(--blue);
+      background: #edf4ff;
+      border: 1px solid #bbd0f2;
+    }
+
+    .status-work {
+      color: var(--amber);
+      background: #fff6e7;
+      border: 1px solid #ead2a7;
+    }
+
+    .status-risk {
+      color: var(--red);
+      background: #fff0f0;
+      border: 1px solid #edc2c2;
+    }
+
+    .section {
+      page-break-inside: avoid;
+    }
+
+    .footer-note {
+      color: var(--muted);
+      font-size: 9.5pt;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <section class="cover">
+    <div>
+      <div class="brand-row">
+        <div class="brand-mark">KG</div>
+        <div>
+          <div class="brand-title">K. Girdharlal AI Recruitment System</div>
+          <div class="brand-subtitle">Business status report prepared from the current project files and local working database</div>
+        </div>
+      </div>
+
+      <div class="stage-badge">Current stage: Operational pilot with production-ready core workflows</div>
+      <h1>Current Project Stage and Business Readiness</h1>
+      <p class="cover-note">
+        A simple business-language report explaining what the system does today, what value it already delivers, what is still maturing, and what should happen next.
+      </p>
+
+      <div class="cover-grid">
+        <div class="cover-card">
+          <b>Prepared for</b>
+          K. Girdharlal International recruitment operations
+        </div>
+        <div class="cover-card">
+          <b>Prepared on</b>
+          7 July 2026
+        </div>
+        <div class="cover-card">
+          <b>Assessment basis</b>
+          Source code, dashboard modules, tests, configuration, and local database
+        </div>
+        <div class="cover-card">
+          <b>Language level</b>
+          Business and management friendly
+        </div>
+      </div>
+    </div>
+
+    <div class="meta">
+      This document avoids programming detail and focuses on practical business readiness, adoption, value, and next steps.
+    </div>
+  </section>
+
+  <main>
+    <section>
+      <h2>1. Executive Summary</h2>
+      <p class="lead">
+        Kairos is a recruitment operating system for K. Girdharlal. It brings job openings, candidates, resumes, shortlisting, WhatsApp and email communication, interview scheduling, analytics, and error monitoring into one controlled dashboard.
+      </p>
+      <div class="callout">
+        <strong>Business conclusion:</strong> the project has moved beyond an early demo. The current build already supports real recruitment operations and contains live working data. It should be treated as an operational pilot: ready for controlled business use, while a few adoption, reporting, and integration items should be completed before it is called fully mature.
+      </div>
+      <p>
+        The strongest business value is clear: the system reduces manual HR follow-up, keeps candidate records in one place, improves candidate tracking, prevents many wrong-message situations, and gives management a clearer view of hiring activity.
+      </p>
+    </section>
+
+    <section>
+      <h2>2. Current Business Stage</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Area</th>
+            <th>Current stage</th>
+            <th>Business meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Core recruitment workflow</td>
+            <td><span class="status status-ready">Ready for controlled use</span></td>
+            <td>Jobs, candidates, shortlisting, outreach, interviews, resumes, and dashboard views are present and connected.</td>
+          </tr>
+          <tr>
+            <td>Real usage data</td>
+            <td><span class="status status-active">Active pilot data</span></td>
+            <td>The local database contains hundreds of candidate and outreach records, showing the system has been used with real workflows.</td>
+          </tr>
+          <tr>
+            <td>WhatsApp and email communication</td>
+            <td><span class="status status-active">Operational with safeguards</span></td>
+            <td>Messages are queued, tracked, and checked before sending so paused or closed jobs do not keep contacting candidates.</td>
+          </tr>
+          <tr>
+            <td>Management reporting</td>
+            <td><span class="status status-work">Useful but still improving</span></td>
+            <td>Analytics and daily brief features exist, but leadership reporting can be made sharper with weekly business summaries and source-quality views.</td>
+          </tr>
+          <tr>
+            <td>Scale readiness</td>
+            <td><span class="status status-work">Partly ready</span></td>
+            <td>The system supports local, cloud, and scheduled operation. Before larger rollout, final operating rules, user training, and official channel setup should be closed.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>3. Current System Snapshot</h2>
+      <p>
+        The following numbers are taken from the current local working database during this assessment.
+      </p>
+      <div class="metrics">
+        <div class="metric">
+          <div class="number">9</div>
+          <div class="label">job records in the system</div>
+        </div>
+        <div class="metric">
+          <div class="number">421</div>
+          <div class="label">candidate records stored</div>
+        </div>
+        <div class="metric">
+          <div class="number">422</div>
+          <div class="label">candidate pipeline entries</div>
+        </div>
+        <div class="metric">
+          <div class="number">392</div>
+          <div class="label">candidate outreach records</div>
+        </div>
+        <div class="metric">
+          <div class="number">195</div>
+          <div class="label">inbound WhatsApp messages captured</div>
+        </div>
+        <div class="metric">
+          <div class="number">35</div>
+          <div class="label">automated test files in the project</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Current live status</th>
+            <th>Count</th>
+            <th>What it tells the business</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Active job openings</td>
+            <td>2</td>
+            <td>The system is supporting current hiring, not only historical data.</td>
+          </tr>
+          <tr>
+            <td>Closed job openings</td>
+            <td>5</td>
+            <td>Past roles have been tracked through the platform.</td>
+          </tr>
+          <tr>
+            <td>Paused job openings</td>
+            <td>2</td>
+            <td>The system can hold recruitment safely when a role should not be worked.</td>
+          </tr>
+          <tr>
+            <td>Contacted candidates in pipeline</td>
+            <td>394</td>
+            <td>Outreach automation is being used at meaningful volume.</td>
+          </tr>
+          <tr>
+            <td>Pending candidate entries</td>
+            <td>23</td>
+            <td>There is a review queue that HR can act on.</td>
+          </tr>
+          <tr>
+            <td>Confirmed interviews</td>
+            <td>2</td>
+            <td>The interview stage is working, though still early in adoption volume.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. What the Product Does Today</h2>
+      <p>
+        Kairos currently covers the full practical recruitment journey from opening a role to contacting candidates and scheduling interviews.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Business function</th>
+            <th>Plain-language explanation</th>
+            <th>Current maturity</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Job management</td>
+            <td>HR can create, view, update, pause, close, and reopen job openings.</td>
+            <td><span class="status status-ready">Strong</span></td>
+          </tr>
+          <tr>
+            <td>Job description understanding</td>
+            <td>The system can read a role description and extract important hiring details such as skills, salary, location, and experience.</td>
+            <td><span class="status status-ready">Strong</span></td>
+          </tr>
+          <tr>
+            <td>Candidate database</td>
+            <td>Candidate information is stored centrally instead of remaining scattered in spreadsheets, portals, and chats.</td>
+            <td><span class="status status-ready">Strong</span></td>
+          </tr>
+          <tr>
+            <td>Candidate sourcing</td>
+            <td>The project contains support for candidate collection from Apna, Naukri, imports, resume bank, and other sources.</td>
+            <td><span class="status status-active">Active</span></td>
+          </tr>
+          <tr>
+            <td>Candidate scoring</td>
+            <td>Each candidate can be compared against a role so HR can quickly see who is a stronger fit.</td>
+            <td><span class="status status-ready">Strong</span></td>
+          </tr>
+          <tr>
+            <td>Pipeline tracking</td>
+            <td>HR can track whether a candidate is pending, contacted, interested, waiting for interview, or further along.</td>
+            <td><span class="status status-ready">Strong</span></td>
+          </tr>
+          <tr>
+            <td>WhatsApp and email outreach</td>
+            <td>The system can prepare and send candidate messages, then record what happened.</td>
+            <td><span class="status status-active">Active</span></td>
+          </tr>
+          <tr>
+            <td>Interview scheduling</td>
+            <td>Interview slots can be proposed and confirmed, with reminders and calendar support.</td>
+            <td><span class="status status-work">Early but working</span></td>
+          </tr>
+          <tr>
+            <td>Resume bank</td>
+            <td>Resumes can be stored and reviewed so the same profile does not need to be handled from zero each time.</td>
+            <td><span class="status status-active">Active</span></td>
+          </tr>
+          <tr>
+            <td>Analytics and daily view</td>
+            <td>Managers and HR can see dashboards, pipeline movement, and important daily actions.</td>
+            <td><span class="status status-work">Improving</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>5. Business Value Already Delivered</h2>
+      <h3>Central control of recruitment</h3>
+      <p>
+        Jobs, candidate details, communication history, resumes, and interview status are brought into one dashboard. This reduces dependency on individual memory, personal WhatsApp chats, and separate spreadsheets.
+      </p>
+
+      <h3>Faster shortlisting</h3>
+      <p>
+        The scoring workflow helps HR prioritize stronger candidates first. It does not replace HR judgement; it reduces the time spent doing first-level comparison manually.
+      </p>
+
+      <h3>Reduced follow-up leakage</h3>
+      <p>
+        Candidate outreach is logged, WhatsApp replies can be captured, and pending stages are visible. This makes it harder for interested candidates to disappear simply because nobody remembered to follow up.
+      </p>
+
+      <h3>Better candidate experience</h3>
+      <p>
+        The system can send structured messages and maintain a cleaner record of each candidate. That improves response consistency and reduces repeated questions.
+      </p>
+
+      <h3>Operational safeguards</h3>
+      <p>
+        The project includes protections to prevent outreach for paused or closed jobs, avoid unreachable candidates, track message status, keep status history, and record system problems.
+      </p>
+    </section>
+
+    <section>
+      <h2>6. Current Roles Being Managed</h2>
+      <p>
+        The database currently includes roles such as HR Executive, Senior Graphic Designer, Design Engineer, Sales Manager - Lithium Battery, AI and Process Automation Engineer, Python Developer, UI/UX Designer, and a General Inquiry bucket.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Role category</th>
+            <th>Current meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Active roles</td>
+            <td>Sales Manager - Lithium Battery and AI and Process Automation Engineer are active in the current local database.</td>
+          </tr>
+          <tr>
+            <td>Closed roles</td>
+            <td>Several design and developer roles have been closed, showing the system keeps historical hiring records.</td>
+          </tr>
+          <tr>
+            <td>Paused roles</td>
+            <td>Paused roles and general inquiries can be kept without triggering normal hiring activity.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>7. Source and Channel Coverage</h2>
+      <p>
+        The current candidate bank is mainly coming from Apna, Naukri, and manual entry. This is a strong match for Indian recruitment operations where portals and WhatsApp are central to day-to-day hiring.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th>Current count</th>
+            <th>Business interpretation</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Apna</td>
+            <td>233 candidates</td>
+            <td>Apna is currently the largest candidate source in the working database.</td>
+          </tr>
+          <tr>
+            <td>Naukri</td>
+            <td>152 candidates</td>
+            <td>Naukri is the second major source and is important for white-collar hiring.</td>
+          </tr>
+          <tr>
+            <td>Manual entry</td>
+            <td>36 candidates</td>
+            <td>The system still supports direct HR entry for referrals, walk-ins, and special cases.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>8. Business Controls and Safety</h2>
+      <p>
+        The project includes business controls that matter when automation touches real candidates.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Control</th>
+            <th>Why it matters</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Login and roles</td>
+            <td>Recruitment data is protected so only allowed users can access the dashboard.</td>
+          </tr>
+          <tr>
+            <td>Paused and closed job gates</td>
+            <td>Candidates should not be contacted for roles that are no longer active.</td>
+          </tr>
+          <tr>
+            <td>Reachability checks</td>
+            <td>The system checks whether candidate contact details are usable before outreach.</td>
+          </tr>
+          <tr>
+            <td>Candidate status history</td>
+            <td>Management can see how a candidate moved through the pipeline and why.</td>
+          </tr>
+          <tr>
+            <td>Error log dashboard</td>
+            <td>Problems are recorded, which helps operations improve instead of guessing what failed.</td>
+          </tr>
+          <tr>
+            <td>WhatsApp queue</td>
+            <td>Messages are controlled and tracked instead of being sent blindly in bulk.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>9. What Is Still Maturing</h2>
+      <p>
+        The project is strong enough for controlled use, but the following items should be treated as current-stage limitations or next improvements.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Area</th>
+            <th>Current observation</th>
+            <th>Recommended business action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>User adoption</td>
+            <td>The current local database shows one configured user.</td>
+            <td>Create real role-based accounts for HR, management, and recruiters before broader rollout.</td>
+          </tr>
+          <tr>
+            <td>Interview process volume</td>
+            <td>Interview scheduling exists, but current interview count is still low.</td>
+            <td>Use the system for every interview for two to four weeks so scheduling data becomes reliable.</td>
+          </tr>
+          <tr>
+            <td>Management reporting</td>
+            <td>Analytics exists, but business reporting can be more executive-focused.</td>
+            <td>Add weekly management summaries: active roles, candidates contacted, replies, interviews, and source yield.</td>
+          </tr>
+          <tr>
+            <td>Official communication channel</td>
+            <td>WhatsApp bridge support exists, and official WhatsApp Business settings are also present in configuration.</td>
+            <td>Finalize the approved WhatsApp Business route for long-term reliability and compliance.</td>
+          </tr>
+          <tr>
+            <td>Import policy</td>
+            <td>Bulk imports are currently configured off, likely to avoid low-quality or costly contact unlocks.</td>
+            <td>Keep imports controlled; allow only clean sources with clear business ownership.</td>
+          </tr>
+          <tr>
+            <td>Mobile experience</td>
+            <td>No separate mobile app is present.</td>
+            <td>Use the web dashboard first; consider mobile only after process adoption is stable.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>10. Readiness Assessment</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Readiness area</th>
+            <th>Rating</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Business usefulness</td>
+            <td><span class="status status-ready">High</span></td>
+            <td>The system directly addresses real HR pain: sourcing, tracking, messaging, follow-up, and scheduling.</td>
+          </tr>
+          <tr>
+            <td>Operational completeness</td>
+            <td><span class="status status-active">Good</span></td>
+            <td>Most daily recruitment work can be done inside the system.</td>
+          </tr>
+          <tr>
+            <td>Management visibility</td>
+            <td><span class="status status-work">Medium</span></td>
+            <td>Dashboards exist, but executive summary reporting should be tightened.</td>
+          </tr>
+          <tr>
+            <td>Risk control</td>
+            <td><span class="status status-active">Good</span></td>
+            <td>The system contains strong safeguards around outreach, status history, data quality, and errors.</td>
+          </tr>
+          <tr>
+            <td>Full company rollout</td>
+            <td><span class="status status-work">Not yet final</span></td>
+            <td>Needs user onboarding, official WhatsApp route finalization, and a short period of disciplined daily use.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>11. Suggested Next 30 Days</h2>
+      <ul>
+        <li>Use Kairos as the single source of truth for every active hiring role.</li>
+        <li>Create accounts for all HR users and assign permissions based on responsibility.</li>
+        <li>Make every candidate contact and interview pass through the system, not personal notes.</li>
+        <li>Finalize official WhatsApp Business sending for long-term reliability.</li>
+        <li>Review the pending candidate queue daily and clear old or low-quality entries.</li>
+        <li>Prepare a weekly management report from system data: active jobs, contacted candidates, replies, interviews, selections, and source quality.</li>
+        <li>Define a simple data-cleaning rule: no candidate should remain without a valid phone, status, source, and job link unless intentionally parked.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>12. Final Business Recommendation</h2>
+      <div class="callout">
+        <strong>Recommendation:</strong> continue Kairos as a live operational pilot and move it toward full HR adoption in phases. The core product is already useful and business-relevant. The next focus should be disciplined daily usage, communication-channel stability, user onboarding, and management reporting.
+      </div>
+      <p>
+        In business terms, Kairos is already solving the central recruitment problem: scattered hiring work is being converted into a structured, trackable, and partly automated workflow. The system should now be measured by business outcomes such as reduced follow-up delays, faster candidate response, cleaner candidate data, and clearer hiring visibility for management.
+      </p>
+      <p class="footer-note">
+        Report generated from the local project state on 7 July 2026. Counts may change as the recruitment system continues to be used.
+      </p>
+    </section>
+  </main>
+</body>
+</html>

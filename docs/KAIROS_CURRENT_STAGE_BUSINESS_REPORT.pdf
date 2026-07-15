@@ -1,0 +1,530 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R 14 0 R] /Count 5 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 3218 >>
+stream
+0.060 0.130 0.230 rg 40.00 749.89 62.00 54.00 re f
+0.060 0.130 0.230 RG 0.75 w 40.00 749.89 62.00 54.00 re S
+BT 1.000 1.000 1.000 rg /F2 20.00 Tf 48.00 763.89 Td (KG) Tj ET
+BT 0.060 0.130 0.230 rg /F2 16.00 Tf 120.00 783.89 Td (K. Girdharlal AI Recruitment System) Tj ET
+BT 0.380 0.420 0.490 rg /F1 9.50 Tf 120.00 765.89 Td (Business status report from current project files and local working database) Tj ET
+BT 0.060 0.130 0.230 rg /F2 34.00 Tf 48.00 671.89 Td (Current Project Stage) Tj ET
+BT 0.060 0.130 0.230 rg /F2 34.00 Tf 48.00 631.89 Td (and Business Readiness) Tj ET
+BT 0.200 0.250 0.340 rg /F1 13.00 Tf 48.00 597.89 Td (Prepared on 7 July 2026 for K. Girdharlal International recruitment operations.) Tj ET
+0.940 0.970 1.000 rg 48.00 519.39 499.28 65.50 re f
+0.690 0.790 0.930 RG 0.75 w 48.00 519.39 499.28 65.50 re S
+BT 0.090 0.240 0.450 rg /F2 10.50 Tf 60.00 564.89 Td (Current stage: Operational pilot with production-ready core workflows. The system is suitable) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 550.39 Td (for controlled daily recruitment use while user adoption, official WhatsApp setup, and) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 535.89 Td (executive reporting are tightened.) Tj ET
+0.990 1.000 1.000 rg 48.00 439.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 439.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 58.00 473.39 Td (9) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 58.00 458.39 Td (job records) Tj ET
+0.990 1.000 1.000 rg 217.09 439.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 217.09 439.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 227.09 473.39 Td (421) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 458.39 Td (candidate records) Tj ET
+0.990 1.000 1.000 rg 386.19 439.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 386.19 439.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 396.19 473.39 Td (422) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 396.19 458.39 Td (pipeline entries) Tj ET
+0.990 1.000 1.000 rg 48.00 365.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 365.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 58.00 399.39 Td (392) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 58.00 384.39 Td (outreach records) Tj ET
+0.990 1.000 1.000 rg 217.09 365.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 217.09 365.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 227.09 399.39 Td (195) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 384.39 Td (inbound WhatsApp) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 373.39 Td (messages) Tj ET
+0.990 1.000 1.000 rg 386.19 365.39 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 386.19 365.39 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 396.19 399.39 Td (35) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 396.19 384.39 Td (test files) Tj ET
+BT 0.380 0.420 0.490 rg /F1 10.00 Tf 48.00 347.39 Td (Assessment basis: source code, dashboard modules, tests, configuration, and the local database present) Tj ET
+BT 0.380 0.420 0.490 rg /F1 10.00 Tf 48.00 333.39 Td (in this workspace.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 34.00 m 547.28 34.00 l S
+BT 0.380 0.420 0.490 rg /F1 8.50 Tf 48.00 22.00 Td (Current Stage Business Report | Page 1) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 7664 >>
+stream
+BT 0.380 0.420 0.490 rg /F2 9.00 Tf 48.00 813.89 Td (K. Girdharlal AI Recruitment System) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 805.89 m 547.28 805.89 l S
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 765.89 Td (1. Executive Summary) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 741.89 Td (Kairos is a recruitment operating system for K. Girdharlal. It brings job openings, candidate) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 727.09 Td (records, resumes, shortlisting, WhatsApp and email communication, interview scheduling,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 712.29 Td (analytics, and error monitoring into one controlled dashboard.) Tj ET
+0.940 0.970 1.000 rg 48.00 621.49 499.28 80.00 re f
+0.690 0.790 0.930 RG 0.75 w 48.00 621.49 499.28 80.00 re S
+BT 0.090 0.240 0.450 rg /F2 10.50 Tf 60.00 681.49 Td (Business conclusion: The project has moved beyond an early demo. The current build already) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 666.99 Td (supports real recruitment operations and contains live working data. It should be treated as) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 652.49 Td (an operational pilot: ready for controlled business use, while a few adoption, reporting, and) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 637.99 Td (integration items mature.) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 607.49 Td (The strongest business value is clear: the system reduces manual HR follow-up, keeps candidate) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 592.69 Td (records in one place, improves candidate tracking, prevents many wrong-message situations, and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 577.89 Td (gives management a clearer view of hiring activity.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 537.09 Td (2. Current Business Stage) Tj ET
+0.910 0.940 0.980 rg 48.00 489.09 119.83 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 489.09 119.83 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 500.09 Td (Area) Tj ET
+0.910 0.940 0.980 rg 167.83 489.09 119.83 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 167.83 489.09 119.83 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 173.83 500.09 Td (Current stage) Tj ET
+0.910 0.940 0.980 rg 287.65 489.09 259.63 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 287.65 489.09 259.63 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 293.65 500.09 Td (Business meaning) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 453.89 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 476.09 Td (Core recruitment workflow) Tj ET
+0.780 0.820 0.880 RG 0.75 w 167.83 453.89 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 476.09 Td (Ready for controlled use) Tj ET
+0.780 0.820 0.880 RG 0.75 w 287.65 453.89 259.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 476.09 Td (Jobs, candidates, shortlisting, outreach, interviews,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 464.49 Td (resumes, and dashboard views are present and connected.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 418.69 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 440.89 Td (Real usage data) Tj ET
+0.780 0.820 0.880 RG 0.75 w 167.83 418.69 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 440.89 Td (Active pilot data) Tj ET
+0.780 0.820 0.880 RG 0.75 w 287.65 418.69 259.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 440.89 Td (The local database contains hundreds of candidate and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 429.29 Td (outreach records, showing use with real workflows.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 383.49 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 405.69 Td (WhatsApp and email) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 394.09 Td (communication) Tj ET
+0.780 0.820 0.880 RG 0.75 w 167.83 383.49 119.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 405.69 Td (Operational with) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 394.09 Td (safeguards) Tj ET
+0.780 0.820 0.880 RG 0.75 w 287.65 383.49 259.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 405.69 Td (Messages are queued, tracked, and checked before sending so) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 394.09 Td (paused or closed jobs do not keep contacting candidates.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 336.69 119.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 370.49 Td (Management reporting) Tj ET
+0.780 0.820 0.880 RG 0.75 w 167.83 336.69 119.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 370.49 Td (Useful but improving) Tj ET
+0.780 0.820 0.880 RG 0.75 w 287.65 336.69 259.63 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 370.49 Td (Analytics and daily brief features exist, but leadership) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 358.89 Td (reporting can be made sharper with weekly business) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 347.29 Td (summaries and source-quality views.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 289.89 119.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 323.69 Td (Scale readiness) Tj ET
+0.780 0.820 0.880 RG 0.75 w 167.83 289.89 119.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 173.83 323.69 Td (Partly ready) Tj ET
+0.780 0.820 0.880 RG 0.75 w 287.65 289.89 259.63 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 323.69 Td (The system supports local, cloud, and scheduled operation.) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 312.09 Td (Before larger rollout, operating rules, training, and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 293.65 300.49 Td (official channel setup should be closed.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 255.89 Td (3. Current System Snapshot) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 231.89 Td (The following numbers are taken from the current local working database during this assessment.) Tj ET
+0.990 1.000 1.000 rg 48.00 147.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 147.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 58.00 181.09 Td (2) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 58.00 166.09 Td (active job openings) Tj ET
+0.990 1.000 1.000 rg 217.09 147.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 217.09 147.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 227.09 181.09 Td (5) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 166.09 Td (closed job openings) Tj ET
+0.990 1.000 1.000 rg 386.19 147.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 386.19 147.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 396.19 181.09 Td (2) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 396.19 166.09 Td (paused job openings) Tj ET
+0.990 1.000 1.000 rg 48.00 73.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 73.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 58.00 107.09 Td (394) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 58.00 92.09 Td (contacted pipeline) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 58.00 81.09 Td (candidates) Tj ET
+0.990 1.000 1.000 rg 217.09 73.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 217.09 73.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 227.09 107.09 Td (23) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 92.09 Td (pending candidate) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 227.09 81.09 Td (entries) Tj ET
+0.990 1.000 1.000 rg 386.19 73.09 161.09 66.00 re f
+0.780 0.820 0.880 RG 0.75 w 386.19 73.09 161.09 66.00 re S
+BT 0.120 0.330 0.630 rg /F2 20.00 Tf 396.19 107.09 Td (2) Tj ET
+BT 0.380 0.420 0.490 rg /F1 8.70 Tf 396.19 92.09 Td (confirmed interviews) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 34.00 m 547.28 34.00 l S
+BT 0.380 0.420 0.490 rg /F1 8.50 Tf 48.00 22.00 Td (Current Stage Business Report | Page 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 10221 >>
+stream
+BT 0.380 0.420 0.490 rg /F2 9.00 Tf 48.00 813.89 Td (K. Girdharlal AI Recruitment System) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 805.89 m 547.28 805.89 l S
+0.910 0.940 0.980 rg 48.00 763.89 174.75 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 763.89 174.75 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 774.89 Td (Current item) Tj ET
+0.910 0.940 0.980 rg 222.75 763.89 69.90 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 222.75 763.89 69.90 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 228.75 774.89 Td (Count) Tj ET
+0.910 0.940 0.980 rg 292.65 763.89 254.63 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 292.65 763.89 254.63 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 298.65 774.89 Td (What it tells the business) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 728.69 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 750.89 Td (Candidate sources - Apna) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 728.69 69.90 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 750.89 Td (233) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 728.69 254.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 750.89 Td (Apna is currently the largest source in the working) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 739.29 Td (database.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 693.49 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 715.69 Td (Candidate sources - Naukri) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 693.49 69.90 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 715.69 Td (152) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 693.49 254.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 715.69 Td (Naukri is the second major source and is important for) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 704.09 Td (white-collar hiring.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 658.29 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 680.49 Td (Candidate sources - Manual) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 658.29 69.90 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 680.49 Td (36) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 658.29 254.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 680.49 Td (The system still supports direct HR entry for referrals,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 668.89 Td (walk-ins, and special cases.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 623.09 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 645.29 Td (WhatsApp queue records) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 623.09 69.90 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 645.29 Td (257) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 623.09 254.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 645.29 Td (WhatsApp sending is tracked and not treated as a manual) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 633.69 Td (side activity.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 599.09 174.75 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 610.09 Td (Status history records) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 599.09 69.90 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 610.09 Td (64) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 599.09 254.63 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 610.09 Td (Candidate movement is being recorded for accountability.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 563.89 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 586.09 Td (Error log records) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 563.89 69.90 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 586.09 Td (125) Tj ET
+0.780 0.820 0.880 RG 0.75 w 292.65 563.89 254.63 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 586.09 Td (System problems are visible and can be reviewed instead of) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 298.65 574.49 Td (hidden.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 529.89 Td (4. What the Product Does Today) Tj ET
+0.910 0.940 0.980 rg 48.00 481.89 139.80 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 481.89 139.80 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 492.89 Td (Business function) Tj ET
+0.910 0.940 0.980 rg 187.80 481.89 264.62 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 187.80 481.89 264.62 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 193.80 492.89 Td (Plain-language explanation) Tj ET
+0.910 0.940 0.980 rg 452.42 481.89 94.86 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 452.42 481.89 94.86 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 458.42 492.89 Td (Current maturity) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 446.69 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 468.89 Td (Job management) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 446.69 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 468.89 Td (HR can create, view, update, pause, close, and reopen job) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 457.29 Td (openings.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 446.69 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 468.89 Td (Strong) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 399.89 139.80 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 433.69 Td (Job description understanding) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 399.89 264.62 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 433.69 Td (The system can read a role description and extract important) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 422.09 Td (hiring details such as skills, salary, location, and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 410.49 Td (experience.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 399.89 94.86 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 433.69 Td (Strong) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 364.69 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 386.89 Td (Candidate database) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 364.69 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 386.89 Td (Candidate information is stored centrally instead of) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 375.29 Td (remaining scattered in spreadsheets, portals, and chats.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 364.69 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 386.89 Td (Strong) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 329.49 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 351.69 Td (Candidate sourcing) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 329.49 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 351.69 Td (The project contains support for candidate collection from) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 340.09 Td (Apna, Naukri, imports, resume bank, and other sources.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 329.49 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 351.69 Td (Active) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 294.29 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 316.49 Td (Candidate scoring) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 294.29 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 316.49 Td (Each candidate can be compared against a role so HR can) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 304.89 Td (quickly see who is a stronger fit.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 294.29 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 316.49 Td (Strong) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 259.09 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 281.29 Td (Pipeline tracking) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 259.09 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 281.29 Td (HR can track whether a candidate is pending, contacted,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 269.69 Td (interested, waiting for interview, or further along.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 259.09 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 281.29 Td (Strong) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 223.89 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 246.09 Td (WhatsApp and email outreach) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 223.89 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 246.09 Td (The system can prepare and send candidate messages, then) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 234.49 Td (record what happened.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 223.89 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 246.09 Td (Active) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 188.69 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 210.89 Td (Interview scheduling) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 188.69 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 210.89 Td (Interview slots can be proposed and confirmed, with reminders) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 199.29 Td (and calendar support.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 188.69 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 210.89 Td (Early but working) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 153.49 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 175.69 Td (Resume bank) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 153.49 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 175.69 Td (Resumes can be stored and reviewed so the same profile does) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 164.09 Td (not need to be handled from zero each time.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 153.49 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 175.69 Td (Active) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 118.29 139.80 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 140.49 Td (Analytics and daily view) Tj ET
+0.780 0.820 0.880 RG 0.75 w 187.80 118.29 264.62 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 140.49 Td (Managers and HR can see dashboards, pipeline movement, and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 193.80 128.89 Td (important daily actions.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 452.42 118.29 94.86 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 458.42 140.49 Td (Improving) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 84.29 Td (5. Business Value Already Delivered) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 34.00 m 547.28 34.00 l S
+BT 0.380 0.420 0.490 rg /F1 8.50 Tf 48.00 22.00 Td (Current Stage Business Report | Page 3) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 7668 >>
+stream
+BT 0.380 0.420 0.490 rg /F2 9.00 Tf 48.00 813.89 Td (K. Girdharlal AI Recruitment System) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 805.89 m 547.28 805.89 l S
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 787.89 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 787.89 Td (Central control of recruitment: jobs, candidate details, communication history, resumes, and) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 773.29 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 773.29 Td (interview status are brought into one dashboard.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 758.69 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 758.69 Td (Faster shortlisting: scoring helps HR prioritize stronger candidates first while keeping final) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 744.09 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 744.09 Td (judgement with the recruiter.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 729.49 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 729.49 Td (Reduced follow-up leakage: outreach is logged, WhatsApp replies can be captured, and pending) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 714.89 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 714.89 Td (stages are visible.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 700.29 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 700.29 Td (Better candidate experience: structured messages and cleaner records reduce repeated questions) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 685.69 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 685.69 Td (and inconsistent communication.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 671.09 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 671.09 Td (Operational safeguards: the project includes protections around paused jobs, unreachable) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 656.49 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 656.49 Td (candidates, status history, message status, and system errors.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 619.89 Td (6. Current Roles Being Managed) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 595.89 Td (The database currently includes roles such as HR Executive, Senior Graphic Designer, Design) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 581.09 Td (Engineer, Sales Manager - Lithium Battery, AI and Process Automation Engineer, Python Developer,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 566.29 Td (UI/UX Designer, and a General Inquiry bucket.) Tj ET
+0.910 0.940 0.980 rg 48.00 523.49 149.78 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 523.49 149.78 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 534.49 Td (Role category) Tj ET
+0.910 0.940 0.980 rg 197.78 523.49 349.50 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 197.78 523.49 349.50 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 203.78 534.49 Td (Current meaning) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 488.29 149.78 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 510.49 Td (Active roles) Tj ET
+0.780 0.820 0.880 RG 0.75 w 197.78 488.29 349.50 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 510.49 Td (Sales Manager - Lithium Battery and AI and Process Automation Engineer are active) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 498.89 Td (in the current local database.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 453.09 149.78 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 475.29 Td (Closed roles) Tj ET
+0.780 0.820 0.880 RG 0.75 w 197.78 453.09 349.50 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 475.29 Td (Several design and developer roles have been closed, showing the system keeps) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 463.69 Td (historical hiring records.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 417.89 149.78 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 440.09 Td (Paused roles) Tj ET
+0.780 0.820 0.880 RG 0.75 w 197.78 417.89 349.50 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 440.09 Td (Paused roles and general inquiries can be kept without triggering normal hiring) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 203.78 428.49 Td (activity.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 383.89 Td (7. Business Controls and Safety) Tj ET
+0.910 0.940 0.980 rg 48.00 335.89 174.75 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 335.89 174.75 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 346.89 Td (Control) Tj ET
+0.910 0.940 0.980 rg 222.75 335.89 324.53 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 222.75 335.89 324.53 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 228.75 346.89 Td (Why it matters) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 300.69 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 322.89 Td (Login and roles) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 300.69 324.53 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 322.89 Td (Recruitment data is protected so only allowed users can access the) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 311.29 Td (dashboard.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 276.69 174.75 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 287.69 Td (Paused and closed job gates) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 276.69 324.53 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 287.69 Td (Candidates should not be contacted for roles that are no longer active.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 241.49 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 263.69 Td (Reachability checks) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 241.49 324.53 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 263.69 Td (The system checks whether candidate contact details are usable before) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 252.09 Td (outreach.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 217.49 174.75 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 228.49 Td (Candidate status history) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 217.49 324.53 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 228.49 Td (Management can see how a candidate moved through the pipeline and why.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 182.29 174.75 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 204.49 Td (Error log dashboard) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 182.29 324.53 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 204.49 Td (Problems are recorded, which helps operations improve instead of guessing) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 192.89 Td (what failed.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 158.29 174.75 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 169.29 Td (WhatsApp queue) Tj ET
+0.780 0.820 0.880 RG 0.75 w 222.75 158.29 324.53 24.00 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 228.75 169.29 Td (Messages are controlled and tracked instead of being sent blindly in bulk.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 124.29 Td (8. What Is Still Maturing) Tj ET
+0.910 0.940 0.980 rg 48.00 76.29 114.83 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 48.00 76.29 114.83 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 54.00 87.29 Td (Area) Tj ET
+0.910 0.940 0.980 rg 162.83 76.29 184.73 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 162.83 76.29 184.73 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 168.83 87.29 Td (Current observation) Tj ET
+0.910 0.940 0.980 rg 347.57 76.29 199.71 24.00 re f
+0.780 0.820 0.880 RG 0.75 w 347.57 76.29 199.71 24.00 re S
+BT 0.060 0.130 0.230 rg /F2 8.60 Tf 353.57 87.29 Td (Recommended business action) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 34.00 m 547.28 34.00 l S
+BT 0.380 0.420 0.490 rg /F1 8.50 Tf 48.00 22.00 Td (Current Stage Business Report | Page 4) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Length 8081 >>
+stream
+BT 0.380 0.420 0.490 rg /F2 9.00 Tf 48.00 813.89 Td (K. Girdharlal AI Recruitment System) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 805.89 m 547.28 805.89 l S
+0.780 0.820 0.880 RG 0.75 w 48.00 741.09 114.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 774.89 Td (User adoption) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 741.09 184.73 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 774.89 Td (The current local database shows one) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 763.29 Td (configured user.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 741.09 199.71 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 774.89 Td (Create real role-based accounts for HR,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 763.29 Td (management, and recruiters before broader) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 751.69 Td (rollout.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 694.29 114.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 728.09 Td (Interview volume) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 694.29 184.73 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 728.09 Td (Interview scheduling exists, but current) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 716.49 Td (interview count is still low.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 694.29 199.71 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 728.09 Td (Use the system for every interview for two to) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 716.49 Td (four weeks so scheduling data becomes) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 704.89 Td (reliable.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 647.49 114.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 681.29 Td (Management reporting) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 647.49 184.73 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 681.29 Td (Analytics exists, but business reporting) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 669.69 Td (can be more executive-focused.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 647.49 199.71 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 681.29 Td (Add weekly management summaries: active) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 669.69 Td (roles, candidates contacted, replies,) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 658.09 Td (interviews, and source yield.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 600.69 114.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 634.49 Td (Official communication) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 622.89 Td (channel) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 600.69 184.73 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 634.49 Td (WhatsApp bridge support exists, and) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 622.89 Td (official WhatsApp Business settings are) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 611.29 Td (also present in configuration.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 600.69 199.71 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 634.49 Td (Finalize the approved WhatsApp Business route) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 622.89 Td (for long-term reliability and compliance.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 553.89 114.83 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 587.69 Td (Import policy) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 553.89 184.73 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 587.69 Td (Bulk imports are currently configured) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 576.09 Td (off, likely to avoid low-quality or) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 564.49 Td (costly contact unlocks.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 553.89 199.71 46.80 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 587.69 Td (Keep imports controlled; allow only clean) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 576.09 Td (sources with clear ownership.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 518.69 114.83 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 54.00 540.89 Td (Mobile experience) Tj ET
+0.780 0.820 0.880 RG 0.75 w 162.83 518.69 184.73 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 168.83 540.89 Td (No separate mobile app is present.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 347.57 518.69 199.71 35.20 re S
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 540.89 Td (Use the web dashboard first; consider mobile) Tj ET
+BT 0.140 0.180 0.260 rg /F1 8.60 Tf 353.57 529.29 Td (only after process adoption is stable.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 484.69 Td (9. Suggested Next 30 Days) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 460.69 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 460.69 Td (Use Kairos as the single source of truth for every active hiring role.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 446.09 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 446.09 Td (Create accounts for all HR users and assign permissions based on responsibility.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 431.49 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 431.49 Td (Make every candidate contact and interview pass through the system, not personal notes.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 416.89 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 416.89 Td (Finalize official WhatsApp Business sending for long-term reliability.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 402.29 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 402.29 Td (Review the pending candidate queue daily and clear old or low-quality entries.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 387.69 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 387.69 Td (Prepare a weekly management report from system data: active jobs, contacted candidates,) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 373.09 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 373.09 Td (replies, interviews, selections, and source quality.) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 358.49 Td (-) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 358.49 Td (Define a simple data-cleaning rule: no candidate should remain without a valid phone, status,) Tj ET
+BT 0.060 0.130 0.230 rg /F1 10.60 Tf 50.00 343.89 Td ( ) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.60 Tf 64.00 343.89 Td (source, and job link unless intentionally parked.) Tj ET
+BT 0.060 0.130 0.230 rg /F2 18.00 Tf 48.00 307.29 Td (10. Final Business Recommendation) Tj ET
+0.940 0.970 1.000 rg 48.00 211.29 499.28 80.00 re f
+0.690 0.790 0.930 RG 0.75 w 48.00 211.29 499.28 80.00 re S
+BT 0.090 0.240 0.450 rg /F2 10.50 Tf 60.00 271.29 Td (Recommendation: Continue Kairos as a live operational pilot and move it toward full HR) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 256.79 Td (adoption in phases. The core product is already useful and business-relevant. The next focus) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 242.29 Td (should be disciplined daily usage, communication-channel stability, user onboarding, and) Tj ET
+BT 0.090 0.240 0.450 rg /F1 10.50 Tf 60.00 227.79 Td (management reporting.) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 197.29 Td (In business terms, Kairos is already solving the central recruitment problem: scattered hiring) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 182.49 Td (work is being converted into a structured, trackable, and partly automated workflow. The system) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 167.69 Td (should now be measured by business outcomes such as reduced follow-up delays, faster candidate) Tj ET
+BT 0.140 0.180 0.260 rg /F1 10.80 Tf 48.00 152.89 Td (response, cleaner candidate data, and clearer hiring visibility for management.) Tj ET
+BT 0.380 0.420 0.490 rg /F1 9.50 Tf 48.00 134.09 Td (Report generated from the local project state on 7 July 2026. Counts may change as the recruitment system) Tj ET
+BT 0.380 0.420 0.490 rg /F1 9.50 Tf 48.00 120.59 Td (continues to be used.) Tj ET
+0.780 0.820 0.880 RG 0.75 w 48.00 34.00 m 547.28 34.00 l S
+BT 0.380 0.420 0.490 rg /F1 8.50 Tf 48.00 22.00 Td (Current Stage Business Report | Page 5) Tj ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 13 0 R >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000148 00000 n 
+0000000218 00000 n 
+0000000293 00000 n 
+0000003563 00000 n 
+0000003705 00000 n 
+0000011421 00000 n 
+0000011563 00000 n 
+0000021837 00000 n 
+0000021980 00000 n 
+0000029701 00000 n 
+0000029845 00000 n 
+0000037979 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+38123
+%%EOF
