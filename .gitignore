@@ -85,3 +85,14 @@ test_naukri_resdex_live.py
 # App static assets are real source — override the global image ignores above
 !app/static/*.png
 !app/static/*.jpg
+
+# DB exports / backups (candidate PII — never commit)
+seed_data_backup_*.json
+backups/
+
+# Candidate resumes are runtime uploads (real CVs / PII) served via the authed
+# app — never version-controlled.
+app/static/resumes/
+# Ad-hoc candidate data exports (PII)
+surat_candidates.csv
+*_candidates.csv

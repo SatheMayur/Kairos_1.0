@@ -29,9 +29,40 @@ async def send_single(
     db: AsyncSession = Depends(get_db),
     _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
-    """Send a single outreach message to one candidate."""
+    """Send a single outreach message to one candidate.
+
+    Explicit human single-send (used by the 'Contact' buttons). Eligibility and a
+    paused-job state remain a deliberate human decision — NOT blocked. But an
+    INITIAL CONTACT is refused for a job that is no longer open (CLOSED/DRAFT) or to
+    a candidate who already declined / was rejected / is hired for it: those are the
+    reputational + bounce-storm cases the raw send used to allow.
+    """
     candidate = await _get_candidate(candidate_id, db)
     job = await _get_job(job_id, db)
+
+    if outreach_type == OutreachType.INITIAL_CONTACT:
+        from app.models.job import JobStatus
+        if job.status in (JobStatus.CLOSED, JobStatus.DRAFT):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Job is {job.status.value} — not sending an initial contact for a job that isn't open.",
+            )
+        entry = (await db.execute(
+            select(ShortlistEntry).where(
+                ShortlistEntry.candidate_id == candidate_id,
+                ShortlistEntry.job_id == job_id,
+            )
+        )).scalar_one_or_none()
+        _BLOCKED_STATUSES = {
+            ShortlistStatus.REJECTED, ShortlistStatus.NOT_INTERESTED,
+            ShortlistStatus.NOT_SUITABLE, ShortlistStatus.DROPPED, ShortlistStatus.HIRED,
+        }
+        if entry is not None and entry.status in _BLOCKED_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Candidate is {entry.status.value} for this job — not sending an initial contact.",
+            )
+
     log = await send_outreach(
         candidate=candidate,
         job=job,

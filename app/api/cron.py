@@ -217,6 +217,18 @@ async def cron_schedule():
                 )
             )).scalars().first()
             if confirmed:
+                # Common sense: a dated interview that already happened is DONE, not
+                # "upcoming". If it's past its end (+2h grace) and still CONFIRMED,
+                # mark it COMPLETED so it surfaces as "log the outcome" instead of
+                # sitting in the upcoming-interviews list forever. Either way the
+                # candidate reached the interview stage, so the pipeline entry is
+                # INTERVIEW_SCHEDULED (outcome-pending is tracked off the interview).
+                if confirmed.status == InterviewStatus.CONFIRMED and confirmed.scheduled_at:
+                    end_time = confirmed.scheduled_at + timedelta(
+                        minutes=confirmed.duration_minutes or 30
+                    )
+                    if datetime.utcnow() >= end_time + timedelta(hours=2):
+                        confirmed.status = InterviewStatus.COMPLETED
                 entry.status = ShortlistStatus.INTERVIEW_SCHEDULED
                 already += 1
                 continue

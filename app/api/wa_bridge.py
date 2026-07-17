@@ -13,7 +13,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_db
+from app.api.deps import get_db, require_role
 from app.config import get_settings
 from app.models.candidate import Candidate
 from app.models.job import Job
@@ -28,6 +28,12 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 BRIDGE_SECRET = settings.bridge_api_secret
+
+# Roles allowed to send/relink/change WhatsApp settings from the dashboard —
+# everyone except READ_ONLY (who must not be able to message candidates as the
+# company or unlink the device). The bridge's own poll/ack/inbound endpoints are
+# unaffected: they are public + bridge-key authed, not part of this set.
+_WA_SENDER_ROLES = ("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")
 
 _last_claim_ts: float = 0.0   # monotonic ts of the last message handed to the bridge
 
@@ -511,7 +517,7 @@ async def wa_cloud_settings_status(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/cloud-settings")
-async def wa_cloud_settings_save(payload: dict, db: AsyncSession = Depends(get_db)):
+async def wa_cloud_settings_save(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Save Meta Cloud API credentials from the UI. Accepts any subset of:
     access_token, phone_number_id, template, lang."""
     from app.services.app_settings import set_setting
@@ -532,7 +538,7 @@ async def wa_cloud_settings_save(payload: dict, db: AsyncSession = Depends(get_d
 
 
 @router.post("/cloud-settings/test")
-async def wa_cloud_settings_test(payload: dict, db: AsyncSession = Depends(get_db)):
+async def wa_cloud_settings_test(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Send a real test message via the OFFICIAL Cloud API to the given number."""
     to = (payload.get("to") or "").strip()
     if not to:
@@ -879,7 +885,7 @@ async def bridge_disconnect(
 
 
 @router.post("/dashboard/retry")
-async def wa_retry_failed(db: AsyncSession = Depends(get_db)):
+async def wa_retry_failed(db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Re-queue failed messages for immediate retry (called from dashboard).
 
     Just-in-time validation: messages for closed/paused jobs or rejected/hired
@@ -913,7 +919,7 @@ async def wa_retry_failed(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/dashboard/relink")
-async def wa_relink(db: AsyncSession = Depends(get_db)):
+async def wa_relink(db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Dashboard asks to switch WhatsApp number: log out the current device and
     show a fresh QR. Leaves a one-shot RELINK command for the bridge to pick up."""
     from datetime import datetime
@@ -931,7 +937,7 @@ async def wa_relink(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/dashboard/pair-phone")
-async def wa_pair_phone(payload: dict, db: AsyncSession = Depends(get_db)):
+async def wa_pair_phone(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Dashboard submits a phone number for pairing code login (alternative to QR)."""
     from app.models.wa_connection import WaConnection
     phone = (payload.get("phone") or "").strip().replace("+", "").replace(" ", "").replace("-", "")
@@ -987,7 +993,7 @@ async def bridge_post_pair_code(
 
 
 @router.post("/dashboard/send")
-async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db)):
+async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
     """Queue a manual WhatsApp message from the dashboard."""
     phone = (payload.get("phone") or "").strip()
     message = (payload.get("message") or "").strip()

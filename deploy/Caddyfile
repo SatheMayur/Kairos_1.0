@@ -1,0 +1,12 @@
+# Caddy fronts the app with automatic Let's Encrypt HTTPS.
+# KAIROS_DOMAIN comes from .env.production via docker-compose.
+{$KAIROS_DOMAIN} {
+	encode gzip
+
+	# Resumes/uploads can be a few MB
+	request_body {
+		max_size 25MB
+	}
+
+	reverse_proxy app:8000
+}

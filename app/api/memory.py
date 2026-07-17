@@ -89,10 +89,26 @@ async def set_ai_engine(payload: AIEngine, db: AsyncSession = Depends(get_db), _
 
 @router.get("/google-credentials")
 async def google_credentials_status(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT"))):
-    """Whether unattended Google sync is configured (never returns the secret)."""
+    """Whether unattended Google sync is configured (never returns the secret).
+
+    Also reports whether the service account has actually *synced* any data, so the
+    UI can stop claiming "Connected" merely because a key was saved. Read-only
+    additive fields — the sync itself is unchanged. Only the service account writes
+    the Gmail snapshot; a calendar snapshot tagged source="ics" comes from the
+    separate iCal feed, so it is not proof the service account works."""
     from app.services.app_settings import get_setting
-    return {"configured": bool(await get_setting(db, "google_sa_json")),
-            "impersonate_email": await get_setting(db, "google_sa_subject")}
+    gmail_snap = await agent_memory.get_memory(db, "external", "gmail") or {}
+    cal_snap = await agent_memory.get_memory(db, "external", "calendar") or {}
+    gmail_ok = bool(gmail_snap.get("fetched_at"))
+    cal_ok = bool(cal_snap.get("fetched_at")) and cal_snap.get("source") != "ics"
+    return {
+        "configured": bool(await get_setting(db, "google_sa_json")),
+        "impersonate_email": await get_setting(db, "google_sa_subject"),
+        "synced": gmail_ok or cal_ok,
+        "gmail_count": (len(gmail_snap.get("items") or []) if gmail_ok else None),
+        "calendar_count": (len(cal_snap.get("items") or []) if cal_ok else None),
+        "synced_at": gmail_snap.get("fetched_at") or (cal_snap.get("fetched_at") if cal_ok else None),
+    }
 
 
 @router.post("/google-credentials")
@@ -167,3 +183,105 @@ async def external_snapshot(payload: ExternalSnapshot, db: AsyncSession = Depend
         saved["calendar"] = len(calendar_items)
     await db.commit()
     return {"saved": saved}
+
+
+# ── Workspace entries — the owner's own manual agenda ─────────────────────────
+# Purely additive: a personal list the user can add to (the Google Calendar feed
+# and service-account sync are READ-ONLY, so there was no way to add your own
+# entries). Stored in the key/value memory store under scope "workspace" — no new
+# table, no change to any existing endpoint, config, or logic.
+
+class WorkspaceEntryIn(BaseModel):
+    title: str
+    when: Optional[str] = None      # free-form date/time label, e.g. "2026-07-18 15:00"
+    note: Optional[str] = None
+
+
+class WorkspaceEntryPatch(BaseModel):
+    done: Optional[bool] = None
+    title: Optional[str] = None
+    when: Optional[str] = None
+    note: Optional[str] = None
+
+
+async def _load_workspace(db: AsyncSession) -> dict:
+    data = await agent_memory.get_memory(db, "workspace", "entries") or {}
+    if "items" not in data:
+        data = {"items": [], "next_id": 1}
+    return data
+
+
+@router.get("/workspace-entries")
+async def list_workspace_entries(
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
+):
+    """The owner's manually-added agenda entries (most recently added first)."""
+    data = await _load_workspace(db)
+    return list(reversed(data["items"]))
+
+
+@router.post("/workspace-entries")
+async def add_workspace_entry(
+    payload: WorkspaceEntryIn,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
+):
+    title = (payload.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Entry title is required.")
+    data = await _load_workspace(db)
+    next_id = int(data.get("next_id", 1))
+    entry = {
+        "id": next_id,
+        "title": title[:200],
+        "when": ((payload.when or "").strip() or None),
+        "note": ((payload.note or "").strip()[:1000] or None),
+        "done": False,
+        "created_by": getattr(_user, "username", None),
+    }
+    data["items"].append(entry)
+    data["next_id"] = next_id + 1
+    await agent_memory.set_memory(db, "workspace", "entries", data)
+    await db.commit()
+    return entry
+
+
+@router.patch("/workspace-entries/{entry_id}")
+async def update_workspace_entry(
+    entry_id: int,
+    payload: WorkspaceEntryPatch,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
+):
+    data = await _load_workspace(db)
+    entry = next((it for it in data["items"] if it.get("id") == entry_id), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Entry not found.")
+    if payload.done is not None:
+        entry["done"] = bool(payload.done)
+    if payload.title is not None and payload.title.strip():
+        entry["title"] = payload.title.strip()[:200]
+    if payload.when is not None:
+        entry["when"] = payload.when.strip() or None
+    if payload.note is not None:
+        entry["note"] = payload.note.strip()[:1000] or None
+    await agent_memory.set_memory(db, "workspace", "entries", data)
+    await db.commit()
+    return entry
+
+
+@router.delete("/workspace-entries/{entry_id}")
+async def delete_workspace_entry(
+    entry_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT")),
+):
+    data = await _load_workspace(db)
+    before = len(data["items"])
+    data["items"] = [it for it in data["items"] if it.get("id") != entry_id]
+    if len(data["items"]) == before:
+        raise HTTPException(status_code=404, detail="Entry not found.")
+    await agent_memory.set_memory(db, "workspace", "entries", data)
+    await db.commit()
+    return {"deleted": entry_id}

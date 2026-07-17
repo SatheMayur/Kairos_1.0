@@ -568,7 +568,9 @@ async def update_naukri_cookies(payload: CookieUpdateRequest, _user: SessionUser
         "company_id": company_id,
         "user_id": user_id,
         "email": email,
-        "cookie_preview": cookies[:60] + "…",
+        # Confirm a cookie was saved by length only — never echo cookie content
+        # (even a 60-char prefix can leak a live session token).
+        "cookie_len": len(cookies),
     }
 
 
@@ -748,11 +750,33 @@ class CapturedCall(BaseModel):
 
 _captured_calls: list[dict] = []   # in-memory ring buffer, last 500 calls
 
+# Header names whose VALUE carries the live Naukri session (Cookie) or any other
+# credential. The captured-call buffer is a debug aid only — these values are never
+# used server-side — so we keep the header NAME (useful) but drop the value, so a
+# live session cookie can never sit in memory or be served to a dashboard viewer.
+_SENSITIVE_HEADER_MARKERS = (
+    "cookie", "authorization", "auth", "token", "secret",
+    "session", "appid", "apikey", "api-key", "x-api-key", "csrf",
+)
+
+
+def _redact_headers(headers: Optional[dict]) -> Optional[dict]:
+    if not headers:
+        return headers
+    return {
+        k: ("[redacted]" if any(m in k.lower() for m in _SENSITIVE_HEADER_MARKERS) else v)
+        for k, v in headers.items()
+    }
+
+
 @router.post("/naukri-resdex/captured-call")
 async def receive_captured_call(payload: CapturedCall, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """Receive a captured API call from the Chrome extension (CDP / fetch hook / XHR hook)."""
     import json as _json
     call = payload.model_dump()
+    # Strip credential-bearing header values BEFORE they enter the buffer.
+    if call.get("requestHeaders"):
+        call["requestHeaders"] = _redact_headers(call["requestHeaders"])
     _captured_calls.append(call)
     if len(_captured_calls) > 500:
         _captured_calls.pop(0)
@@ -779,8 +803,11 @@ async def receive_captured_call(payload: CapturedCall, _user: SessionUser = Depe
 
 
 @router.get("/naukri-resdex/captured-calls")
-async def list_captured_calls(fmt: Optional[str] = None):
-    """Return captured API calls — ?fmt=html for a readable browser view."""
+async def list_captured_calls(fmt: Optional[str] = None, _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+    """Return captured API calls — ?fmt=html for a readable browser view.
+
+    Role-gated to match the capture POST — the buffer can hold live Naukri request
+    metadata, so a READ_ONLY session must not be able to read it."""
     from fastapi.responses import HTMLResponse
 
     if fmt != "html":

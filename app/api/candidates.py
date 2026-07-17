@@ -112,7 +112,7 @@ async def ingest_applicants(payload: IngestApplicantsIn, db: AsyncSession = Depe
         _log = _gl(__name__)
         for cid in touched_ids:
             try:
-                res = await contact_candidate_now(db, cid)
+                res = await contact_candidate_now(db, cid, enforce_guard=True)
                 contacted += res.get("contacted", 0)
                 _log.info("ingest_applicants contact result for candidate %d: %s", cid, res)
             except Exception as exc:
@@ -416,12 +416,15 @@ async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(g
     Dry-run by default (returns the count + names). Pass confirm=true to remove
     them and their dependent rows. Protective: anyone HIRED or with a real
     scheduled interview is kept (never delete genuine progress)."""
-    from sqlalchemy import delete as sa_delete
+    from sqlalchemy import delete as sa_delete, update as sa_update
     from app.services.data_quality import is_reachable
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
     from app.models.outreach import OutreachLog
     from app.models.interview import Interview
     from app.models.conversation import Conversation
+    from app.models.resume_doc import ResumeDoc
+    from app.models.wa_queue import WAQueue
+    from app.models.naukri_credit_event import NaukriCreditEvent
 
     res = await db.execute(select(Candidate))
     candidates = res.scalars().all()
@@ -460,8 +463,18 @@ async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(g
 
     removed = 0
     for c in removable:
-        for Model in (ShortlistEntry, OutreachLog, Interview, Conversation):
+        # Delete every row that references the candidate so the delete can't
+        # violate a foreign key or orphan a dependent row — same coverage as
+        # DELETE /candidates/{id}. The Naukri credit-event audit is preserved
+        # (candidate_id nulled), never deleted.
+        for Model in (ShortlistEntry, OutreachLog, Interview, Conversation,
+                      ResumeDoc, WAQueue):
             await db.execute(sa_delete(Model).where(Model.candidate_id == c.id))
+        await db.execute(
+            sa_update(NaukriCreditEvent)
+            .where(NaukriCreditEvent.candidate_id == c.id)
+            .values(candidate_id=None)
+        )
         await db.delete(c)
         removed += 1
     await db.commit()

@@ -75,6 +75,29 @@ a.mb-metric:hover .mb-chev{color:var(--text-secondary);transform:translateX(2px)
   <div style="padding:40px;text-align:center"><div class="spinner" style="margin:0 auto"></div></div>
 </div>
 
+<!-- My Workspace — the owner's own manual entries (additive; independent of the read-only Google sync) -->
+<div class="card" id="workspace-card" style="margin-top:8px">
+  <div class="card-header">
+    <span class="card-title">🗒️ My Workspace <span id="ws-count" class="text-muted text-xs"></span></span>
+    <button class="btn btn-primary btn-sm" onclick="wsToggleForm(true)">＋ Add entry</button>
+  </div>
+  <div class="card-body">
+    <div id="ws-form" style="display:none;border:1px solid var(--border-subtle);border-radius:10px;padding:12px 14px;margin-bottom:12px;background:var(--bg-overlay)">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <input type="text" id="ws-title" placeholder="Entry title (e.g. Call vendor, Team review)" style="flex:2;min-width:220px">
+        <input type="text" id="ws-when" placeholder="When (optional) — e.g. 18 Jul 3:00 PM" style="flex:1;min-width:170px">
+      </div>
+      <textarea id="ws-note" placeholder="Notes (optional)" style="min-height:52px;width:100%;margin-bottom:8px"></textarea>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn btn-primary btn-sm" onclick="wsAdd(this)">Save entry</button>
+        <button class="btn btn-secondary btn-sm" onclick="wsToggleForm(false)">Cancel</button>
+        <span id="ws-msg" style="font-size:12px"></span>
+      </div>
+    </div>
+    <div id="ws-list"><div class="spinner" style="margin:8px auto"></div></div>
+  </div>
+</div>
+
 <!-- AI engine: run the recruitment AI on Anthropic Claude -->
 <div class="card" id="ai-card" style="margin-top:8px">
   <div class="card-header">
@@ -283,8 +306,25 @@ async function saveIcs(btn){
 async function refreshGStatus(){
   try{
     const s=await api('/api/v1/memory/google-credentials');
-    document.getElementById('gconnect-status').textContent =
-      s.configured ? ('Connected · '+(s.impersonate_email||'')) : 'Not connected — refreshes while assistant is active';
+    const el=document.getElementById('gconnect-status');
+    if(!s.configured){
+      el.textContent='Not connected — refreshes while assistant is active';
+      el.style.color='';
+    } else if(s.synced){
+      const bits=[];
+      if(s.gmail_count!=null)bits.push(s.gmail_count+' email'+(s.gmail_count===1?'':'s'));
+      if(s.calendar_count!=null)bits.push(s.calendar_count+' event'+(s.calendar_count===1?'':'s'));
+      el.textContent='Connected · '+(s.impersonate_email||'')
+        +(s.synced_at?(' · synced '+tIST(s.synced_at)):'')
+        +(bits.length?(' ('+bits.join(', ')+')'):'');
+      el.style.color='';
+    } else {
+      // Key saved but nothing has actually synced — say so honestly instead of
+      // claiming "Connected". Usually means Google domain-wide delegation isn't
+      // enabled for Gmail + Calendar read scopes on this service account.
+      el.textContent='Saved, but no data has synced yet — Google needs domain-wide delegation (Gmail + Calendar read) for '+(s.impersonate_email||'this mailbox');
+      el.style.color='var(--yellow)';
+    }
     if(s.configured){ document.getElementById('g-subject').value=s.impersonate_email||''; }
   }catch(e){}
 }
@@ -327,9 +367,61 @@ async function saveAI(btn){
   }catch(e){ msg.style.color='var(--red)'; msg.textContent=e.message; }
   btn.disabled=false;
 }
+// ── My Workspace (manual entries) — additive, self-contained ──────────────
+function wsToggleForm(show){
+  document.getElementById('ws-form').style.display=show?'':'none';
+  document.getElementById('ws-msg').textContent='';
+  if(show)document.getElementById('ws-title').focus();
+}
+async function wsLoad(){
+  const list=document.getElementById('ws-list');
+  let rows;
+  try{ rows=await api('/api/v1/memory/workspace-entries'); }
+  catch(e){ list.innerHTML='<div class="mb-empty"><span>Couldn\'t load entries: '+esc(e.message)+'</span></div>'; return; }
+  document.getElementById('ws-count').textContent = rows.length?('· '+rows.length):'';
+  if(!rows.length){ list.innerHTML='<div class="mb-empty"><span>No entries yet. Click “＋ Add entry” to add your own.</span></div>'; return; }
+  list.innerHTML=rows.map(r=>`
+    <div class="mb-row" style="justify-content:space-between;gap:10px">
+      <div style="display:flex;align-items:baseline;gap:8px;min-width:0;flex-wrap:wrap">
+        <span style="color:${r.done?'var(--text-dim)':'var(--accent)'}">${r.done?'✓':'●'}</span>
+        <strong style="${r.done?'text-decoration:line-through;color:var(--text-dim)':''}">${esc(r.title)}</strong>
+        ${r.when?`<span class="text-muted" style="font-size:11px">🕐 ${esc(r.when)}</span>`:''}
+        ${r.note?`<span style="font-size:11.5px;color:var(--text-secondary)">— ${esc(r.note)}</span>`:''}
+      </div>
+      <div class="flex gap-2" style="flex-shrink:0">
+        <button class="btn btn-ghost btn-sm" title="${r.done?'Mark not done':'Mark done'}" onclick="wsToggleDone(${r.id},${r.done?0:1})">${r.done?'↩':'✓'}</button>
+        <button class="btn btn-ghost btn-sm" title="Delete" onclick="wsDelete(${r.id})">✕</button>
+      </div>
+    </div>`).join('');
+}
+async function wsAdd(btn){
+  const title=document.getElementById('ws-title').value.trim();
+  const msg=document.getElementById('ws-msg');
+  if(!title){ msg.style.color='var(--red)'; msg.textContent='Title required.'; return; }
+  const when=document.getElementById('ws-when').value.trim();
+  const note=document.getElementById('ws-note').value.trim();
+  btn.disabled=true;
+  try{
+    await api('/api/v1/memory/workspace-entries',{method:'POST',body:{title,when:when||undefined,note:note||undefined}});
+    document.getElementById('ws-title').value='';document.getElementById('ws-when').value='';document.getElementById('ws-note').value='';
+    wsToggleForm(false); showToast('Entry added','success'); wsLoad();
+  }catch(e){ msg.style.color='var(--red)'; msg.textContent=e.message; }
+  btn.disabled=false;
+}
+async function wsToggleDone(id,done){
+  try{ await api('/api/v1/memory/workspace-entries/'+id,{method:'PATCH',body:{done:!!done}}); wsLoad(); }
+  catch(e){ showToast('Failed: '+e.message,'error'); }
+}
+async function wsDelete(id){
+  if(!confirm('Delete this entry?'))return;
+  try{ await api('/api/v1/memory/workspace-entries/'+id,{method:'DELETE'}); wsLoad(); }
+  catch(e){ showToast('Failed: '+e.message,'error'); }
+}
+
 loadBrief();
 refreshGStatus();
 refreshAIStatus();
 refreshIcsStatus();
+wsLoad();
 </script>
 {% endblock %}

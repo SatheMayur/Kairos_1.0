@@ -102,6 +102,51 @@ async def _job_followups():
             await db.rollback()
 
 
+async def _job_schedule_interviews():
+    """Every hour: advance INTERESTED candidates into interview scheduling.
+
+    Proposes slots to anyone INTERESTED who has no open interview yet — the step
+    that closes the "8 interested candidates waiting for an interview slot" stall.
+    Reuses the exact guarded logic of the /cron/schedule endpoint (skips already
+    confirmed/proposed, picks WhatsApp when the bridge is live else email). It is
+    idempotent per candidate — a candidate with an open PROPOSED interview is
+    skipped, so hourly runs never re-spam slots.
+
+    Gated by the same auto_outreach_enabled switch as outreach; cron_schedule
+    itself returns early when that flag is off.
+    """
+    logger.info("[SCHEDULER] Advancing INTERESTED candidates to slot proposal")
+    try:
+        # Lazy import avoids a circular import at module load (app.api.cron pulls
+        # in services that import this module). Called directly, cron_schedule
+        # bypasses the HTTP secret dependency and opens its own DB session.
+        from app.api.cron import cron_schedule
+        result = await cron_schedule()
+        logger.info("[SCHEDULER] Interview scheduling: %s", result)
+    except Exception as exc:
+        logger.error("[SCHEDULER] Interview scheduling job failed: %s", exc)
+
+
+async def _job_post_interview():
+    """Every hour: close the loop on interviews that already happened.
+
+    Marks CONFIRMED interviews COMPLETED 2h after they end (so they surface in
+    the "Awaiting Outcome" queue for the recruiter to log a result) and nudges
+    candidates who were sent slots >48h ago but never confirmed. This is the
+    step whose absence left interviews stuck as CONFIRMED-in-the-past forever.
+    """
+    logger.info("[SCHEDULER] Running post-interview close-out")
+    async with AsyncSessionLocal() as db:
+        try:
+            from app.services.post_interview import process_completed_interviews
+            summary = await process_completed_interviews(db)
+            await db.commit()
+            logger.info("[SCHEDULER] Post-interview: %s", summary)
+        except Exception as exc:
+            logger.error("[SCHEDULER] Post-interview job failed: %s", exc)
+            await db.rollback()
+
+
 async def _job_send_reminders():
     """Daily at 8 AM UTC: send interview reminders for next-day interviews."""
     logger.info("[SCHEDULER] Sending interview reminders")
@@ -145,6 +190,18 @@ def start_scheduler() -> None:
         _job_followups,
         trigger=IntervalTrigger(hours=1),
         id="followups",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_schedule_interviews,
+        trigger=IntervalTrigger(hours=1),
+        id="schedule_interviews",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_post_interview,
+        trigger=IntervalTrigger(hours=1),
+        id="post_interview",
         replace_existing=True,
     )
     scheduler.add_job(

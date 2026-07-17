@@ -61,6 +61,25 @@ _PUBLIC_PREFIXES = (
     "/api/v1/interviews/confirm/",
 )
 
+# Paths that fall UNDER a public prefix but must still require a logged-in session.
+# The WhatsApp inbound webhook has to be public (WAHA posts to it with no cookie),
+# but the debug send endpoint under the same prefix would otherwise let anyone on
+# the network send a WhatsApp from the company number. It is only ever called from
+# the authenticated System page, so requiring auth here breaks nothing legitimate.
+_FORCE_AUTH_PATHS = {
+    "/api/v1/webhook/whatsapp/test",
+}
+
+# Prefixes that fall under a public prefix but must require a logged-in session.
+# Candidate resumes are stored under the public /static mount, so their (sha256)
+# URLs were downloadable by anyone who had the link — real PII with no auth. The
+# rest of /static (logo, css, js, login hero) stays public so the login page still
+# renders before sign-in; only the resumes folder now needs a session. The
+# authenticated UI sends the session cookie, so in-app viewing is unaffected.
+_FORCE_AUTH_PREFIXES = (
+    "/static/resumes/",
+)
+
 _BRIDGE_ALLOWED_PATHS = {
     "/api/v1/memory/sync",
     "/api/v1/resumes/ingest",
@@ -129,6 +148,8 @@ def _valid_session(cookie_value: str) -> Optional[SessionUser]:
 
 
 def _is_public_path(path: str) -> bool:
+    if path in _FORCE_AUTH_PATHS or any(path.startswith(p) for p in _FORCE_AUTH_PREFIXES):
+        return False
     return path in _EXACT_PUBLIC_PATHS or any(path.startswith(prefix) for prefix in _PUBLIC_PREFIXES)
 
 

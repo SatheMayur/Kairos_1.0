@@ -1,5 +1,5 @@
 """Interviews API — schedule, confirm, and track interview slots."""
-from typing import Optional
+from typing import Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -157,6 +157,61 @@ async def list_interviews(
     return result.scalars().all()
 
 
+@router.get("/awaiting-outcome")
+async def interviews_awaiting_outcome(
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
+):
+    """Interviews that already happened but whose result hasn't been recorded.
+
+    Powers the "Awaiting Outcome" action queue on the Interviews page: COMPLETED
+    interviews with no outcome yet, on still-active jobs and undecided pipelines
+    (same rule as the morning brief). Enriched with candidate name + job title so
+    the UI can offer one-click Hired / Next-round / Rejected / No-show.
+    """
+    from app.models.shortlist import ShortlistEntry
+    from app.services.interview_calendar import interview_outcome_pending
+
+    ivs = (await db.execute(
+        select(Interview).where(
+            Interview.status == InterviewStatus.COMPLETED,
+            Interview.outcome.is_(None),
+        ).order_by(Interview.scheduled_at)
+    )).scalars().all()
+    if not ivs:
+        return []
+
+    cand_ids = {i.candidate_id for i in ivs}
+    job_ids = {i.job_id for i in ivs}
+    cands = {c.id: c for c in (await db.execute(
+        select(Candidate).where(Candidate.id.in_(cand_ids)))).scalars().all()}
+    jobs = {j.id: j for j in (await db.execute(
+        select(Job).where(Job.id.in_(job_ids)))).scalars().all()}
+    entries = (await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.candidate_id.in_(cand_ids)))).scalars().all()
+    sl = {(e.candidate_id, e.job_id): e.status for e in entries}
+
+    out = []
+    for i in ivs:
+        j = jobs.get(i.job_id)
+        if not interview_outcome_pending(
+            i, pipeline_status=sl.get((i.candidate_id, i.job_id)),
+            job_status=j.status if j else None,
+        ):
+            continue
+        c = cands.get(i.candidate_id)
+        out.append({
+            "interview_id": i.id,
+            "candidate_id": i.candidate_id,
+            "candidate_name": c.name if c else f"#{i.candidate_id}",
+            "job_id": i.job_id,
+            "job_title": j.title if j else "",
+            "round": i.round.value if i.round else None,
+            "scheduled_at": i.scheduled_at.isoformat() if i.scheduled_at else None,
+        })
+    return out
+
+
 @router.get("/{interview_id}", response_model=InterviewRead)
 async def get_interview(interview_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(get_current_user)):
     return await _get_or_404(interview_id, db)
@@ -174,7 +229,10 @@ async def update_interview(
 
 
 class InterviewOutcome(BaseModel):
-    outcome: str  # HIRED | NEXT_ROUND | REJECTED | NO_SHOW
+    # Constrained to the four real outcomes — an invalid value now returns 422
+    # instead of being written to the DB as free text (which broke analytics and
+    # let a typo silently skip every follow-up branch below).
+    outcome: Literal["HIRED", "NEXT_ROUND", "REJECTED", "NO_SHOW"]
     notes: Optional[str] = None
 
 
@@ -204,7 +262,13 @@ async def log_interview_outcome(
     if not interview:
         raise HTTPException(status_code=404, detail="Interview not found")
 
-    interview.status = InterviewStatus.COMPLETED
+    # NO_SHOW is its own terminal interview state (feeds the no-show analytics
+    # that used to under-count because everything was logged COMPLETED); every
+    # other outcome means the interview actually happened → COMPLETED.
+    interview.status = (
+        InterviewStatus.NO_SHOW if payload.outcome == "NO_SHOW"
+        else InterviewStatus.COMPLETED
+    )
     interview.outcome = payload.outcome   # the fact "recruiter submitted a result"
     if payload.notes:
         interview.notes = payload.notes
@@ -225,6 +289,13 @@ async def log_interview_outcome(
     }
     if entry and payload.outcome in status_map:
         entry.status = status_map[payload.outcome]
+
+    # Persist the decision durably BEFORE sending any outward message. If a send
+    # fails now, the outcome is already recorded (a retry only re-sends) — never
+    # the old failure mode where a candidate got "Congratulations!" for a result
+    # that was then rolled back and never stored. (expire_on_commit=False keeps
+    # the loaded objects usable after this commit.)
+    await db.commit()
 
     # Fetch candidate + job for auto-triggers
     candidate = await db.get(Candidate, interview.candidate_id)

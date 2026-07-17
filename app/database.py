@@ -31,7 +31,12 @@ if _is_postgres:
 
 # SQLite: 30s driver-level lock wait — concurrent writers (bridge poll every 3s,
 # relay heartbeat, UI) otherwise surface "database is locked" after the 5s default.
-_connect_args = {"ssl": "require"} if _is_postgres else {"timeout": 30}
+# Postgres: external hosts (Neon etc.) need TLS; an in-network docker Postgres
+# has none — DATABASE_SSL=disable turns the requirement off (set in docker-compose).
+_pg_ssl_disabled = os.environ.get("DATABASE_SSL", "require").strip().lower() in {"disable", "off", "false"}
+_connect_args = (
+    ({} if _pg_ssl_disabled else {"ssl": "require"}) if _is_postgres else {"timeout": 30}
+)
 
 engine = create_async_engine(
     _db_url,
@@ -56,6 +61,12 @@ if not _is_postgres:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA busy_timeout=30000")
         cur.execute("PRAGMA synchronous=NORMAL")
+        # SQLite defaults foreign keys OFF per-connection. Turn them ON so the
+        # FK constraints the schema already declares are actually enforced —
+        # ghost rows (shortlist/interview pointing at a missing candidate/job)
+        # are rejected, and shortlist_status_history cascades on delete. All
+        # delete paths already remove child rows first, so this breaks nothing.
+        cur.execute("PRAGMA foreign_keys=ON")
         cur.close()
 
 AsyncSessionLocal = async_sessionmaker(

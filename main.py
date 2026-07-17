@@ -19,6 +19,17 @@ from app.security import OwnerAuthMiddleware, router as auth_router
 
 configure_logging()
 settings = get_settings()
+
+# Fail fast: without a real SECRET_KEY, session cookies get signed with the
+# owner password / bridge secret fallback (app/security.py:_signing_secret) —
+# never acceptable in production.
+if settings.app_env == "production" and settings.secret_key in ("", "change-me"):
+    raise RuntimeError(
+        "SECRET_KEY is not set. Generate one with "
+        "python -c \"import secrets; print(secrets.token_urlsafe(48))\" "
+        "and set it in the environment before starting in production."
+    )
+
 cors_origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
 
 

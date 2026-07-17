@@ -30,6 +30,15 @@
   <div id="ftf-cal-body"></div>
 </div>
 
+<!-- Awaiting Outcome — interviews that already happened, result not yet logged -->
+<div class="card" id="await-outcome-card" style="display:none;border:1px solid rgba(202,138,4,.35)">
+  <div class="card-header">
+    <span class="card-title">📋 Awaiting Your Outcome <span id="ao-count" class="badge badge-yellow" style="font-size:10px"></span></span>
+    <span style="font-size:11px;color:var(--text-muted)">Interview ho gaya — result log karein taaki candidate aage badhe</span>
+  </div>
+  <div id="ao-body"></div>
+</div>
+
 <div class="card">
   <div class="filter-bar">
     <div class="filter-group">
@@ -193,6 +202,46 @@ function renderFtfCalendar(all,candMap,jobMap){
 }
 let _prevKPIs={};
 
+// ── Awaiting Outcome queue ────────────────────────────────────────────────
+// Interviews that happened but have no result logged yet. One-click actions;
+// only the numeric id + a fixed outcome string go into onclick (never the
+// candidate name), so names with apostrophes can't break the handler.
+let _aoRows=[];
+async function loadAwaitingOutcome(){
+  const card=document.getElementById('await-outcome-card');
+  let rows;
+  try{ rows=await api('/api/v1/interviews/awaiting-outcome'); }
+  catch(e){ card.style.display='none'; return; }
+  _aoRows=rows||[];
+  if(!_aoRows.length){ card.style.display='none'; return; }
+  card.style.display='';
+  document.getElementById('ao-count').textContent=_aoRows.length;
+  document.getElementById('ao-body').innerHTML=_aoRows.map(r=>`
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 16px;border-top:1px solid var(--border-subtle);flex-wrap:wrap">
+      <div style="min-width:180px">
+        <div style="font-weight:600;font-size:12.5px">${esc(r.candidate_name)}</div>
+        <div style="font-size:11px;color:var(--text-secondary)">${esc(r.job_title||'')} · ${esc((r.round||'').replace(/_/g,' '))}${r.scheduled_at?' · '+tIST(r.scheduled_at):''}</div>
+      </div>
+      <div class="flex gap-2" style="flex-wrap:wrap">
+        <button class="btn btn-sm" style="background:rgba(17,122,90,.1);color:var(--accent);border:1px solid rgba(17,122,90,.25)" onclick="quickOutcome(${r.interview_id},'HIRED')">🎉 Hired</button>
+        <button class="btn btn-sm" style="background:rgba(37,99,235,.1);color:var(--blue);border:1px solid rgba(37,99,235,.25)" onclick="quickOutcome(${r.interview_id},'NEXT_ROUND')">→ Next round</button>
+        <button class="btn btn-sm" style="background:rgba(220,38,38,.1);color:var(--red);border:1px solid rgba(220,38,38,.25)" onclick="quickOutcome(${r.interview_id},'REJECTED')">✗ Reject</button>
+        <button class="btn btn-sm" style="background:rgba(202,138,4,.1);color:var(--yellow);border:1px solid rgba(202,138,4,.25)" onclick="quickOutcome(${r.interview_id},'NO_SHOW')">🚫 No-show</button>
+      </div>
+    </div>`).join('');
+}
+async function quickOutcome(id,outcome){
+  const row=_aoRows.find(r=>r.interview_id===id);
+  const name=row?row.candidate_name:'this candidate';
+  const verb={HIRED:'Mark HIRED',NEXT_ROUND:'Move to next round',REJECTED:'Reject',NO_SHOW:'Mark NO-SHOW'}[outcome]||outcome;
+  if(!confirm(`${verb} — ${name}?\n\nThe system will message the candidate accordingly.`))return;
+  try{
+    const r=await api('/api/v1/interviews/'+id+'/outcome',{method:'POST',body:{outcome}});
+    showToast(ACTION_LABELS[r.action]||('Outcome: '+outcome),'success');
+    loadAwaitingOutcome(); loadInterviews();
+  }catch(e){ showToast('Failed: '+e.message,'error'); }
+}
+
 async function initSelects(){
   const jobs=await api('/api/v1/jobs?limit=100');
   const sel=document.getElementById('p-job');
@@ -270,7 +319,8 @@ async function loadInterviews(){
         <td class="tr-action">
           <div class="flex gap-2">
             ${i.confirmation_token?`<button class="btn btn-secondary btn-sm" onclick="copyConfirmLink('${esc(i.confirmation_token)}')" title="Copy confirm link">📋</button>`:''}
-            ${['CONFIRMED','COMPLETED'].includes(i.status)?`<button class="btn btn-primary btn-sm" onclick="showOutcomeModal(${i.id},'${esc(c?c.name:'Candidate')}','${esc(j?j.title:'Role')}')">✓ Outcome</button>`:''}
+            ${(i.status==='CONFIRMED'||(i.status==='COMPLETED'&&!i.outcome))?`<button class="btn btn-primary btn-sm" onclick="showOutcomeModal(${i.id},'${esc(c?c.name:'Candidate')}','${esc(j?j.title:'Role')}')">✓ Outcome</button>`:''}
+            ${i.outcome?`<span class="badge badge-green" style="font-size:10px" title="Result logged">${esc(i.outcome.replace(/_/g,' '))}</span>`:''}
             ${i.reminder_sent?'<span class="badge badge-grey" style="font-size:10px">Reminded</span>':''}
           </div>
         </td>
@@ -322,7 +372,7 @@ async function submitOutcome(outcome){
     const r=await api('/api/v1/interviews/'+_outcomeId+'/outcome',{method:'POST',body:{outcome,notes:notes||undefined}});
     const actionMsg=ACTION_LABELS[r.action]||('Outcome: '+outcome);
     showToast(actionMsg,'success');
-    hideModal('outcome-modal');loadInterviews();
+    hideModal('outcome-modal');loadInterviews();loadAwaitingOutcome();
   }catch(e){showToast('Failed: '+e.message,'error')}
 }
 
@@ -333,5 +383,6 @@ function copyConfirmLink(token){
 
 initSelects();
 loadInterviews();
+loadAwaitingOutcome();
 </script>
 {% endblock %}

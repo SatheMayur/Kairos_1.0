@@ -1,0 +1,63 @@
+# Kairos production stack: FastAPI app + Postgres 16 + Caddy (auto-HTTPS).
+#
+# Run with:   docker compose --env-file .env.production up -d --build
+# (--env-file feeds BOTH the ${...} substitutions below and the app container.)
+#
+# Required in .env.production: POSTGRES_PASSWORD, KAIROS_DOMAIN, SECRET_KEY —
+# see .env.production.example for the full list.
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      APP_ENV: production
+      # In-network Postgres — overrides any DATABASE_URL from the env file.
+      DATABASE_URL: postgresql://kairos:${POSTGRES_PASSWORD}@db:5432/kairos
+      # Local docker Postgres has no TLS; the app requires SSL only for
+      # external DBs (Neon etc.). See app/database.py.
+      DATABASE_SSL: disable
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - resumes:/app/app/static/resumes
+    expose:
+      - "8000"
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: kairos
+      POSTGRES_DB: kairos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.production}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kairos -d kairos"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      KAIROS_DOMAIN: ${KAIROS_DOMAIN:?set KAIROS_DOMAIN in .env.production}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  resumes:
+  caddy_data:
+  caddy_config:

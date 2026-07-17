@@ -1,0 +1,51 @@
+# Secrets & credentials — must NEVER enter the image
+.env
+.env.*
+!.env.example
+.naukri_cookies.txt
+.apna_connector_key
+*.pem
+*.key
+
+# Local runtime state / databases
+*.db
+*.db-shm
+*.db-wal
+recruitment.db*
+waha-bridge/session/
+waha-bridge/auth_info_baileys/
+waha-bridge/node_modules/
+waha-bridge/node-v*-win-x64/
+waha-bridge/node.zip
+.playwright_naukri_profile/
+.apna_login_profile/
+.scout_profile/
+.scout_cdp_profile/
+.server_supervisor.lock
+
+# Logs & scratch output
+*.log
+scout_results.json
+scout_capture_log.json
+seed_data_backup_*.json
+backups/
+
+# Uploaded resumes are runtime data (mounted as a volume, not baked in)
+app/static/resumes/
+
+# Dev/build clutter
+.git/
+.github/
+.vercel/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.pytest-tmp*/
+htmlcov/
+.coverage
+.venv/
+venv/
+node_modules/
+node-v*-win-x64/
+node.zip
+tests/

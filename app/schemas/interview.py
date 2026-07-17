@@ -30,6 +30,7 @@ class InterviewRead(BaseModel):
     job_id: int
     round: InterviewRound
     status: InterviewStatus
+    outcome: Optional[str] = None   # HIRED | NEXT_ROUND | REJECTED | NO_SHOW once logged
     scheduled_at: Optional[datetime]
     duration_minutes: int
     interviewer_name: Optional[str]

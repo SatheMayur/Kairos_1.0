@@ -234,10 +234,16 @@ async def auto_outreach_after_sourcing(
         return {"error": str(exc)[:200]}
 
 
-async def contact_candidate_now(db: AsyncSession, candidate_id: int) -> dict:
+async def contact_candidate_now(db: AsyncSession, candidate_id: int, *, enforce_guard: bool = False) -> dict:
     """Contact ONE candidate across all the jobs they're lined up for (PENDING/
     SHORTLISTED). Used by the 'Contact' button and the on-add hook for a single
-    candidate. Returns a per-job summary."""
+    candidate. Returns a per-job summary.
+
+    ``enforce_guard`` — when a BULK/automated caller (e.g. applicant import) reuses
+    this per candidate in a loop, it must NOT inherit the single-click "guards off"
+    behaviour, or a whole batch gets blasted (paused jobs, outstation, ineligible).
+    Passing enforce_guard=True keeps the full eligibility + active-job + location
+    guard. The deliberate single 'Contact' click leaves it False (default)."""
     entries = (await db.execute(
         select(ShortlistEntry).where(
             ShortlistEntry.candidate_id == candidate_id,
@@ -258,15 +264,25 @@ async def contact_candidate_now(db: AsyncSession, candidate_id: int) -> dict:
         job = await db.get(Job, job_id)
         if not job:
             continue
-        # Explicit recruiter action on a chosen candidate: PENDING is allowed, the
-        # job's paused state doesn't block, the location gate is off, and the
-        # automated eligibility guard is bypassed (they clicked Contact on
-        # purpose — a deliberate human decision, not automation).
-        res = await contact_job_entries(
-            db, job, job_entries, channel=channel,
-            statuses=_ALL_OPEN_STATUSES, require_active_job=False,
-            require_location_match=False, enforce_eligibility=False,
-        )
+        if enforce_guard:
+            # Bulk/automated caller: keep the full guard — a PAUSED/CLOSED job, the
+            # location gate and ineligible entries are all enforced, so a batch can
+            # never blast un-vetted people. Ineligible entries are recorded for HR
+            # review instead of messaged (bounce-storm class).
+            res = await contact_job_entries(
+                db, job, job_entries, channel=channel,
+                statuses=_ALL_OPEN_STATUSES,
+            )
+        else:
+            # Explicit recruiter action on a chosen candidate: PENDING is allowed, the
+            # job's paused state doesn't block, the location gate is off, and the
+            # automated eligibility guard is bypassed (they clicked Contact on
+            # purpose — a deliberate human decision, not automation).
+            res = await contact_job_entries(
+                db, job, job_entries, channel=channel,
+                statuses=_ALL_OPEN_STATUSES, require_active_job=False,
+                require_location_match=False, enforce_eligibility=False,
+            )
         total_contacted += res.get("contacted", 0)
         jobs_done.append({"job_id": job_id, **res})
     return {"contacted": total_contacted, "channel": channel.value, "jobs": jobs_done}

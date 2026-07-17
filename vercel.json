@@ -25,7 +25,6 @@
     "INTERVIEW_CONFIRMATION_BASE_URL": "https://kgirdharlal-recruitment.vercel.app",
     "CLAUDE_MODEL": "claude-sonnet-4-6",
     "DIGEST_ENABLED": "true",
-    "DIGEST_RECIPIENT_EMAIL": "kirti@kgirdharlal.com",
-    "BRIDGE_API_SECRET": "kgirdharlal-bridge-secret"
+    "DIGEST_RECIPIENT_EMAIL": "kirti@kgirdharlal.com"
   }
 }
