@@ -17,6 +17,7 @@ from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachLog, OutreachType
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.services.outreach import queue_email_direct, send_outreach
+from app.utils.interview_format import utc_to_ist
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -76,7 +77,7 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
 
         if candidate and job:
             dashboard = f"{settings.interview_confirmation_base_url_resolved}/ui/interviews"
-            scheduled_str = interview.scheduled_at.strftime("%d %b %Y, %I:%M %p IST")
+            scheduled_str = utc_to_ist(interview.scheduled_at).strftime("%d %b %Y, %I:%M %p IST")
             await queue_email_direct(
                 to=RECRUITER_EMAIL,
                 subject=f"[Log outcome] {candidate.name} — {job.title} interview done",

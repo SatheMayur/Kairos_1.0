@@ -7,7 +7,7 @@ CANCELLED at poll time — never sent.
 """
 import enum
 from datetime import datetime
-from sqlalchemy import Integer, String, Text, DateTime, Enum as SAEnum, ForeignKey
+from sqlalchemy import Integer, String, Text, DateTime, Boolean, Enum as SAEnum, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -48,3 +48,18 @@ class WAQueue(Base):
         Integer, ForeignKey("candidates.id"), nullable=True, index=True
     )
     cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # ── Conversation ownership context (conversation-intelligence layer) ──────
+    # origin: who authored this message. AI rows face the ownership pre-send
+    # gate at poll time; HUMAN/SYSTEM rows only face the job/candidate checks.
+    # NULL (legacy) reads as SYSTEM.
+    origin: Mapped[str | None] = mapped_column(String(8), default="SYSTEM")  # AI|HUMAN|SYSTEM
+    conversation_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("conversation.id"), nullable=True, index=True
+    )
+    # Conversation.version snapshotted BEFORE the AI started composing. If the
+    # conversation moved on (takeover, handback), this no longer matches and the
+    # row is stale — cancelled at the gate, never sent.
+    conversation_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    requires_approval: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

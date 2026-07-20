@@ -14,6 +14,7 @@ from app.services.outreach import send_outreach, send_bulk_outreach, queue_email
 from pydantic import BaseModel
 from app.config import get_settings
 from app.utils.logging import get_logger
+from app.utils.run_lock import locked_job
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 logger = get_logger(__name__)
@@ -74,6 +75,7 @@ async def send_single(
 
 
 @router.post("/bulk/{job_id}", summary="Bulk outreach to all shortlisted candidates for a job")
+@locked_job("outreach")
 async def bulk_outreach(
     job_id: int,
     channel: OutreachChannel = OutreachChannel.EMAIL,
@@ -108,6 +110,7 @@ async def bulk_outreach(
 
 
 @router.post("/run-all", summary="WhatsApp every un-contacted candidate (with a phone) across all jobs")
+@locked_job("outreach")
 async def run_all_outreach(db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """One-click 'approach everyone': contact every SHORTLISTED candidate who
     passes the eligibility guard and hasn't been contacted yet — preferring

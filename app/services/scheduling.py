@@ -17,6 +17,7 @@ from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachType
 from app.config import get_settings
 from app.services.outreach import send_outreach
+from app.utils.interview_format import ist_to_utc
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -124,9 +125,11 @@ async def confirm_interview_slot(
         return None
 
     chosen = slots[selected_slot_index]
-    # Parse back to datetime (best-effort)
+    # Parse the IST slot string back to a datetime and store it as UTC-naive (the
+    # UI's tIST and the calendar 'Z' both read scheduled_at as UTC). Without this
+    # the candidate was told 10:00 AM IST but the calendar showed 3:30 PM.
     try:
-        scheduled_at = datetime.strptime(chosen, "%A, %d %B %Y %I:%M %p IST")
+        scheduled_at = ist_to_utc(datetime.strptime(chosen, "%A, %d %B %Y %I:%M %p IST"))
     except ValueError:
         scheduled_at = datetime.utcnow() + timedelta(days=2)
 

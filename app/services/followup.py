@@ -203,6 +203,17 @@ async def send_followups(db: AsyncSession) -> dict:
             blocked[reason] = blocked.get(reason, 0) + 1
             continue
 
+        # Ownership guard (plan §F.1.5): a human-owned / assisted / escalated
+        # conversation pauses ALL automated chasing for that person. Follow-ups
+        # only run where the AI still owns every thread with the candidate.
+        from app.services.conversation_policy import candidate_human_held, effective_mode
+        held = await candidate_human_held(db, entry.candidate_id)
+        if held is not None:
+            blocked["human_owned"] = blocked.get("human_owned", 0) + 1
+            logger.info("Follow-up skipped: candidate=%d job=%d — conversation %d is %s",
+                        entry.candidate_id, entry.job_id, held.id, effective_mode(held))
+            continue
+
         this_attempt = attempts_done + 1            # 2 or 3
         fu_number = this_attempt - 1                # 1st or 2nd follow-up
         has_phone = bool(candidate.whatsapp or candidate.phone)

@@ -7,6 +7,7 @@ The bridge (bridge.js) calls these endpoints every few seconds:
 
 This eliminates the need for any public URL on the bridge machine.
 """
+import asyncio
 import random
 import time
 from datetime import datetime, timezone, timedelta
@@ -37,6 +38,13 @@ _WA_SENDER_ROLES = ("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUIT
 
 _last_claim_ts: float = 0.0   # monotonic ts of the last message handed to the bridge
 
+# Serializes the claim step of /wa/poll. Without it, two overlapping polls
+# (bridge poll ticks every 3 s regardless of how long the previous one took)
+# can both SELECT the same PENDING rows before either claim commits — and the
+# same message goes out twice. asyncio.Lock is enough: the app runs as a
+# single local process.
+_poll_lock = asyncio.Lock()
+
 
 def _auth(x_bridge_key: str = Header(default="")):
     if not BRIDGE_SECRET or x_bridge_key != BRIDGE_SECRET:
@@ -65,56 +73,93 @@ async def poll_queue(
     # 1.0–1.5× so the cadence never looks machine-regular. Set
     # WA_SEND_MIN_GAP_SECONDS=0 to disable.
     global _last_claim_ts
-    gap = settings.wa_send_min_gap_seconds
-    throttled = bool(
-        gap > 0 and _last_claim_ts
-        and (time.monotonic() - _last_claim_ts) < gap * (1 + random.random() * 0.5)
-    )
 
-    rows = []
-    if not throttled:
-        stale = now - timedelta(minutes=3)
-        res = await db.execute(
-            select(WAQueue)
-            .where(
+    async with _poll_lock:               # one claim at a time — overlapping polls must not double-hand a row
+        gap = settings.wa_send_min_gap_seconds
+        throttled = bool(
+            gap > 0 and _last_claim_ts
+            and (time.monotonic() - _last_claim_ts) < gap * (1 + random.random() * 0.5)
+        )
+
+        rows = []
+        if not throttled:
+            stale = now - timedelta(minutes=3)
+            res = await db.execute(
+                select(WAQueue)
+                .where(
+                    WAQueue.status == WAQueueStatus.PENDING,
+                    or_(WAQueue.last_retry_at.is_(None), WAQueue.last_retry_at < stale),  # unclaimed or stale
+                    WAQueue.retry_count < 3,                                              # give up after 3 tries
+                )
+                .order_by(WAQueue.created_at)
+                .limit(1 if gap > 0 else 20)
+            )
+            rows = res.scalars().all()
+            if rows and gap > 0:
+                _last_claim_ts = time.monotonic()
+
+        # ── Dead-letter: exhausted rows must not sit invisible forever ─────
+        # A row that used all 3 claims and never got a SENT/FAILED ack would
+        # otherwise stay PENDING but be excluded from every future poll —
+        # invisible in the queue and in the failed count. Surface it as FAILED
+        # so the dashboard shows it and a human can retry deliberately.
+        dead_res = await db.execute(
+            select(WAQueue).where(
                 WAQueue.status == WAQueueStatus.PENDING,
-                or_(WAQueue.last_retry_at.is_(None), WAQueue.last_retry_at < stale),  # unclaimed or stale
-                WAQueue.retry_count < 3,                                              # give up after 3 tries
+                WAQueue.retry_count >= 3,
+                WAQueue.last_retry_at.isnot(None),
+                WAQueue.last_retry_at < now - timedelta(minutes=3),
             )
-            .order_by(WAQueue.created_at)
-            .limit(1 if gap > 0 else 20)
         )
-        rows = res.scalars().all()
-        if rows and gap > 0:
-            _last_claim_ts = time.monotonic()
+        for r in dead_res.scalars().all():
+            r.status = WAQueueStatus.FAILED
+            r.error = r.error or "no ack after 3 send attempts — delivery unknown (dead-letter)"
+            logger.warning("WA queue item %d dead-lettered after 3 unacked attempts (phone=%s)", r.id, r.phone)
 
-    conn_row = await db.get(WaConnection, 1)
-    if conn_row:
-        conn_row.last_poll_at = now      # bridge heartbeat
+        conn_row = await db.get(WaConnection, 1)
+        if conn_row:
+            conn_row.last_poll_at = now      # bridge heartbeat
 
-    # ── Just-in-time validation: check live job/candidate state ────────────
-    # Messages for closed/paused jobs or rejected/hired candidates are
-    # CANCELLED here and never sent. Legacy rows (no job_id) pass through.
-    from app.services.wa_queue_validator import validate_queue_item
+        # ── Just-in-time validation: check live job/candidate state ────────
+        # Messages for closed/paused jobs or rejected/hired candidates are
+        # CANCELLED here and never sent. Legacy rows (no job_id) pass through.
+        from app.services.wa_queue_validator import validate_queue_item
+        from app.services.conversation_policy import gate_check_for_send, record_event
+        from app.models.conversation import Conversation
 
-    valid_rows = []
-    for r in rows:
-        is_valid, cancel_reason = await validate_queue_item(
-            db, job_id=r.job_id, candidate_id=r.candidate_id,
-        )
-        if is_valid:
-            r.last_retry_at = now        # claim: stops the next poll re-sending
-            r.retry_count = (r.retry_count or 0) + 1
-            valid_rows.append(r)
-        else:
-            r.status = WAQueueStatus.CANCELLED
-            r.cancel_reason = cancel_reason
-            logger.warning(
-                "WA queue item %d CANCELLED at poll time: %s (phone=%s job=%s candidate=%s)",
-                r.id, cancel_reason, r.phone, r.job_id, r.candidate_id,
+        valid_rows = []
+        for r in rows:
+            is_valid, cancel_reason = await validate_queue_item(
+                db, job_id=r.job_id, candidate_id=r.candidate_id,
             )
+            # ── Ownership pre-send gate (AI rows only) ──────────────────────
+            # Last line of defence: the check and the claim commit together
+            # under _poll_lock, so a recruiter takeover between queueing and
+            # this poll kills the message here instead of sending over them.
+            if is_valid and (r.origin or "SYSTEM") == "AI":
+                conv = (await db.get(Conversation, r.conversation_id)) if r.conversation_id else None
+                gate_ok, gate_reason = gate_check_for_send(conv, r, now)
+                if not gate_ok:
+                    is_valid, cancel_reason = False, gate_reason
+                    if r.conversation_id:
+                        await record_event(
+                            db, r.conversation_id, "GATE_BLOCKED",
+                            reason=gate_reason, payload={"queue_id": r.id},
+                        )
+            if is_valid:
+                r.last_retry_at = now        # claim: stops the next poll re-sending
+                r.retry_count = (r.retry_count or 0) + 1
+                r.claimed_at = now
+                valid_rows.append(r)
+            else:
+                r.status = WAQueueStatus.CANCELLED
+                r.cancel_reason = cancel_reason
+                logger.warning(
+                    "WA queue item %d CANCELLED at poll time: %s (phone=%s job=%s candidate=%s)",
+                    r.id, cancel_reason, r.phone, r.job_id, r.candidate_id,
+                )
 
-    await db.commit()                    # persist claims + cancellations
+        await db.commit()                    # persist claims + cancellations
     return [{"id": r.id, "phone": r.phone, "message": r.message} for r in valid_rows]
 
 
@@ -139,17 +184,39 @@ async def ack_messages(
     db: AsyncSession = Depends(get_db),
     _: None = Depends(_auth),
 ):
-    """Bridge reports send results. payload: {results: [{id, status, msg_id?, error?}]}"""
+    """Bridge reports send results. payload: {results: [{id, status, msg_id?, error?}]}
+
+    Idempotent: the bridge may replay an ack after a failed/late delivery
+    (durable ack backlog), so a result can arrive more than once and possibly
+    after the row moved on. Rules:
+      - already SENT → keep SENT (only fill in a missing wa_msg_id)
+      - CANCELLED    → never resurrect into FAILED (a FAILED row is retryable);
+                       but if the bridge really sent it, record SENT — truth
+                       over intent, the message did go out.
+    """
     results = payload.get("results", [])
     for item in results:
         row = await db.get(WAQueue, item["id"])
-        if row:
-            row.status = WAQueueStatus.SENT if item["status"] == "sent" else WAQueueStatus.FAILED
-            row.sent_at = datetime.utcnow()
-            row.error = item.get("error")
-            # WhatsApp message id — lets delivery/read receipts find this row later
-            if item.get("msg_id"):
+        if not row:
+            continue
+        was_sent = item["status"] == "sent"
+        if row.status == WAQueueStatus.SENT:
+            if was_sent and item.get("msg_id") and not row.wa_msg_id:
                 row.wa_msg_id = str(item["msg_id"])[:160]
+            continue                      # replayed ack — already recorded
+        if row.status == WAQueueStatus.CANCELLED and not was_sent:
+            continue                      # stays CANCELLED — don't re-enter the retry loop
+        if row.status == WAQueueStatus.CANCELLED and was_sent:
+            logger.warning(
+                "WA queue item %d was CANCELLED but the bridge already sent it (phone=%s)",
+                row.id, row.phone,
+            )
+        row.status = WAQueueStatus.SENT if was_sent else WAQueueStatus.FAILED
+        row.sent_at = datetime.utcnow()
+        row.error = item.get("error")
+        # WhatsApp message id — lets delivery/read receipts find this row later
+        if item.get("msg_id"):
+            row.wa_msg_id = str(item["msg_id"])[:160]
     return {"acked": len(results)}
 
 
@@ -740,6 +807,13 @@ async def wa_conversations(db: AsyncSession = Depends(get_db)):
         last_intent = cv.last_intent if cv else None
         row["ai_understanding"] = get_ai_understanding(pl_status, last_intent)
 
+        # Conversation ownership — drives the AI/Human badge + takeover controls
+        row["owner_mode"] = (cv.owner_mode or "AI_OWNED") if cv else "AI_OWNED"
+        row["taken_over_by"] = cv.taken_over_by if cv else None
+        row["human_takeover_at"] = (
+            cv.human_takeover_at.isoformat() if (cv and cv.human_takeover_at) else None
+        )
+
         # Full chronological thread for the chat panel. The old message/reply
         # pair could only show the LAST exchange, always rendered out-then-in —
         # for inbound-initiated chats that reversed the real order and mislabeled
@@ -992,75 +1066,159 @@ async def bridge_post_pair_code(
     return {"ok": True}
 
 
+async def _resolve_candidate_and_convs(db: AsyncSession, phone: str):
+    """Phone → (candidate, latest job_id, ALL of the candidate's conversations).
+
+    Ownership actions apply to EVERY conversation with the person: the
+    dashboard collapses threads per phone, so a recruiter taking over "the
+    chat" must silence the AI on all of that candidate's threads, not just
+    the newest one.
+    """
+    from app.models.conversation import Conversation
+    mobile = normalize_indian_mobile(phone)
+    if not mobile:
+        return None, None, []
+    candidate = (await db.execute(
+        select(Candidate).where(
+            or_(
+                Candidate.phone.contains(mobile),
+                Candidate.whatsapp.contains(mobile),
+            )
+        )
+    )).scalars().first()
+    if not candidate:
+        return None, None, []
+    entry = (await db.execute(
+        select(ShortlistEntry).where(ShortlistEntry.candidate_id == candidate.id)
+        .order_by(ShortlistEntry.id.desc())
+    )).scalars().first()
+    convs = (await db.execute(
+        select(Conversation).where(Conversation.candidate_id == candidate.id)
+    )).scalars().all()
+    return candidate, (entry.job_id if entry else None), convs
+
+
 @router.post("/dashboard/send")
 async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
-    """Queue a manual WhatsApp message from the dashboard."""
+    """Queue a manual WhatsApp message from the dashboard.
+
+    Business rule 1 (WA_CONVERSATION_INTELLIGENCE_PLAN.md §F.1): a manual
+    message IS a takeover. Ownership moves to HUMAN_OWNED, auto-reply goes
+    off, and every queued-but-unsent AI message for this person is cancelled —
+    all in the same transaction as the send.
+    """
     phone = (payload.get("phone") or "").strip()
     message = (payload.get("message") or "").strip()
     if not phone or not message:
         raise HTTPException(status_code=422, detail="phone and message required")
     from app.services.whatsapp_openclaw import send_whatsapp
-    
-    # 1. Queue/Send the WhatsApp message (assigning job_id and candidate_id where possible)
-    from app.models.candidate import Candidate
-    from app.utils.phone import normalize_indian_mobile
-    mobile = normalize_indian_mobile(phone)
-    candidate = None
-    job_id = None
-    candidate_id = None
-    if mobile:
-        cand_res = await db.execute(
-            select(Candidate).where(
-                or_(
-                    Candidate.phone.contains(mobile),
-                    Candidate.whatsapp.contains(mobile)
-                )
-            )
-        )
-        candidate = cand_res.scalars().first()
-        if candidate:
-            candidate_id = candidate.id
-            from app.models.shortlist import ShortlistEntry
-            entry = (await db.execute(
-                select(ShortlistEntry).where(ShortlistEntry.candidate_id == candidate.id)
-                .order_by(ShortlistEntry.id.desc())
-            )).scalars().first()
-            if entry:
-                job_id = entry.job_id
+    from app.services.conversation_policy import take_over
+    from app.models.conversation import Conversation
 
-    result = await send_whatsapp(phone, message, db=db, job_id=job_id, candidate_id=candidate_id)
-    if result:
-        # 2. Update Conversation history and last activity timestamp
-        if candidate and job_id:
-            try:
-                from app.models.conversation import Conversation
-                conv = (await db.execute(
-                    select(Conversation).where(
-                        Conversation.candidate_id == candidate.id,
-                        Conversation.job_id == job_id
-                    )
-                )).scalar_one_or_none()
-                
-                if not conv:
-                    conv = Conversation(
-                        candidate_id=candidate.id,
-                        job_id=job_id,
-                        history=[],
-                        status="ACTIVE"
-                    )
-                    db.add(conv)
-                
-                # Append outbound turn to memory history
-                from datetime import datetime as _dt
-                now_iso = _dt.utcnow().isoformat()
-                thread = list(conv.history or [])
-                thread.append({"dir": "out", "text": message[:600], "ts": now_iso})
-                conv.history = thread[-20:]
-                conv.updated_at = _dt.utcnow()
-                
-                # Also commit changes
-                await db.commit()
-            except Exception as exc:
-                logger.warning("Could not update Conversation history on manual send: %s", exc)
-        return {"queued": True, "id": result}
-    raise HTTPException(status_code=502, detail="Failed to queue message")
+    candidate, job_id, convs = await _resolve_candidate_and_convs(db, phone)
+    candidate_id = candidate.id if candidate else None
+
+    # The thread this message lands in (create it if the recruiter is starting
+    # one) — so the queue row carries a conversation_id even for first contact.
+    conv = None
+    if candidate and job_id:
+        conv = next((c for c in convs if c.job_id == job_id), None)
+        if not conv:
+            conv = Conversation(candidate_id=candidate.id, job_id=job_id,
+                                history=[], status="ACTIVE")
+            db.add(conv)
+            await db.flush()
+            convs = list(convs) + [conv]
+
+    result = await send_whatsapp(
+        phone, message, db=db, job_id=job_id, candidate_id=candidate_id,
+        origin="HUMAN", conversation_id=(conv.id if conv else None),
+    )
+    if not result:
+        raise HTTPException(status_code=502, detail="Failed to queue message")
+
+    # ── Automatic takeover: every conversation with this person ─────────────
+    actor = getattr(_user, "username", None) or "recruiter"
+    await take_over(db, convs, actor=actor, reason="manual_send")
+
+    # Append the outbound turn to the thread the message belongs to.
+    if conv is not None:
+        try:
+            now = datetime.utcnow()
+            thread = list(conv.history or [])
+            thread.append({"dir": "out", "text": message[:600], "ts": now.isoformat()})
+            conv.history = thread[-20:]
+            conv.updated_at = now
+        except Exception as exc:
+            logger.warning("Could not update Conversation history on manual send: %s", exc)
+    await db.commit()
+    return {"queued": True, "id": result}
+
+
+@router.post("/dashboard/opened")
+async def wa_thread_opened(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
+    """Rule 2: recruiter opened a thread → temporary AI hold, no ownership change."""
+    from app.services.conversation_policy import HOLD_OPEN_SECONDS, set_open_hold
+    _, _, convs = await _resolve_candidate_and_convs(db, (payload.get("phone") or "").strip())
+    for c in convs:
+        set_open_hold(c)
+    await db.commit()
+    return {"held": len(convs), "seconds": HOLD_OPEN_SECONDS}
+
+
+@router.post("/dashboard/typing")
+async def wa_typing_heartbeat(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
+    """Rule 3: recruiter is typing → hard AI block, refreshed every heartbeat."""
+    from app.services.conversation_policy import TYPING_HOLD_SECONDS, set_typing_hold
+    _, _, convs = await _resolve_candidate_and_convs(db, (payload.get("phone") or "").strip())
+    for c in convs:
+        set_typing_hold(c)
+    await db.commit()
+    return {"held": len(convs), "seconds": TYPING_HOLD_SECONDS}
+
+
+@router.post("/dashboard/takeover")
+async def wa_takeover(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
+    """Explicit 'Take over' button — same effect as sending a manual message."""
+    from app.services.conversation_policy import take_over
+    from app.models.conversation import Conversation
+    phone = (payload.get("phone") or "").strip()
+    candidate, job_id, convs = await _resolve_candidate_and_convs(db, phone)
+    if not convs and candidate and job_id:
+        # No thread yet (fresh outreach, candidate hasn't replied) — a recruiter
+        # may still pre-claim the chat so the AI never answers the first reply.
+        conv = Conversation(candidate_id=candidate.id, job_id=job_id,
+                            history=[], status="ACTIVE")
+        db.add(conv)
+        await db.flush()
+        convs = [conv]
+    if not convs:
+        raise HTTPException(status_code=404, detail="No conversation found for this number")
+    actor = getattr(_user, "username", None) or "recruiter"
+    changed = await take_over(db, convs, actor=actor,
+                              reason=payload.get("reason") or "ui_takeover")
+    await db.commit()
+    return {"taken_over": changed, "owner": actor}
+
+
+@router.post("/dashboard/handback")
+async def wa_handback(payload: dict, db: AsyncSession = Depends(get_db), _user=Depends(require_role(*_WA_SENDER_ROLES))):
+    """'Hand back to AI' button — recruiter explicitly returns the thread."""
+    from app.services.conversation_policy import AI_OWNED, IllegalTransition, transition
+    phone = (payload.get("phone") or "").strip()
+    _, _, convs = await _resolve_candidate_and_convs(db, phone)
+    if not convs:
+        raise HTTPException(status_code=404, detail="No conversation found for this number")
+    actor = getattr(_user, "username", None) or "recruiter"
+    changed, blocked = 0, []
+    for c in convs:
+        try:
+            if await transition(db, c, AI_OWNED, actor_type="RECRUITER",
+                                actor_id=actor, reason="ui_handback"):
+                changed += 1
+            c.ai_hold_until = None
+            c.typing_hold_until = None
+        except IllegalTransition as exc:
+            blocked.append(str(exc))
+    await db.commit()
+    return {"handed_back": changed, "blocked": blocked}

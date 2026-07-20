@@ -13,6 +13,7 @@ from app.services.scheduling import send_interview_reminders
 from app.models.outreach import OutreachChannel, OutreachType
 from app.config import get_settings
 from app.utils.logging import get_logger
+from app.utils.run_lock import locked_job
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -20,6 +21,15 @@ settings = get_settings()
 scheduler = AsyncIOScheduler(timezone="UTC")
 
 
+# Lock names are SHARED with the /cron/* endpoints (see app/utils/run_lock.py):
+# an hourly APScheduler run, a Vercel cron hit, the 10AM daily routine and a
+# dashboard button can otherwise run the same sweep concurrently — both select
+# the same candidates before either commits → double messages (audit CR-8).
+# _job_schedule_interviews carries no decorator: it calls cron_schedule(),
+# which already holds the "schedule" lock (a second lock here would make the
+# job skip itself).
+
+@locked_job("source")
 async def _job_auto_source():
     """Every 6 hours: source new candidates for all ACTIVE jobs."""
     logger.info("[SCHEDULER] Running auto-sourcing for active jobs")
@@ -36,6 +46,7 @@ async def _job_auto_source():
                 await db.rollback()
 
 
+@locked_job("outreach")
 async def _job_auto_outreach():
     """Every hour: contact newly shortlisted candidates who haven't been reached yet."""
     if not settings.auto_outreach_enabled:
@@ -81,6 +92,7 @@ async def _job_auto_outreach():
                 await db.rollback()
 
 
+@locked_job("followup")
 async def _job_followups():
     """Every hour: send 24h-cadence follow-ups (max 3 total attempts per
     candidate-job sequence; idempotency keys make double-runs harmless).
@@ -127,6 +139,7 @@ async def _job_schedule_interviews():
         logger.error("[SCHEDULER] Interview scheduling job failed: %s", exc)
 
 
+@locked_job("post_interview")
 async def _job_post_interview():
     """Every hour: close the loop on interviews that already happened.
 
@@ -147,6 +160,43 @@ async def _job_post_interview():
             await db.rollback()
 
 
+@locked_job("watchdog")
+async def _job_watchdog():
+    """Every 30 min: failure detection + SAFE self-healing.
+
+    Runs the watchdog's safe checks only:
+      • check_bridge_alive   — alerts the owner by email when the WhatsApp bridge
+                               appears dead (the core failure-detection value that
+                               previously never ran on this box).
+      • fix_stuck_pending    — marks PENDING-over-2h messages FAILED (internal).
+      • retry_failed_messages— re-queues FAILED sends (the bridge re-validates them
+                               before sending — no unguarded delivery).
+
+    Deliberately does NOT call reroute_stuck_to_email: that path emails candidates
+    directly, can mis-match a candidate on a duplicate phone, and mass-mails the
+    whole queue on a connection reset. It stays a manual, human-triggered action
+    (/cron/watchdog runs the full cycle including reroute). watchdog.py itself is
+    unchanged — this job just composes its safe pieces.
+    """
+    logger.info("[SCHEDULER] Running watchdog (safe checks)")
+    async with AsyncSessionLocal() as db:
+        try:
+            from app.services.watchdog import (
+                check_bridge_alive, fix_stuck_pending, retry_failed_messages,
+            )
+            result = {
+                "bridge": await check_bridge_alive(db),
+                "stuck": await fix_stuck_pending(db),
+                "retry": await retry_failed_messages(db),
+            }
+            await db.commit()
+            logger.info("[SCHEDULER] Watchdog (safe): %s", result)
+        except Exception as exc:
+            logger.error("[SCHEDULER] Watchdog job failed: %s", exc)
+            await db.rollback()
+
+
+@locked_job("reminders")
 async def _job_send_reminders():
     """Daily at 8 AM UTC: send interview reminders for next-day interviews."""
     logger.info("[SCHEDULER] Sending interview reminders")
@@ -202,6 +252,12 @@ def start_scheduler() -> None:
         _job_post_interview,
         trigger=IntervalTrigger(hours=1),
         id="post_interview",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_watchdog,
+        trigger=IntervalTrigger(minutes=30),
+        id="watchdog",
         replace_existing=True,
     )
     scheduler.add_job(

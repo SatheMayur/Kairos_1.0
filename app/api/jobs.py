@@ -19,6 +19,7 @@ from app.services.sourcing import (
     preview_grouped_candidates,
 )
 from app.utils.logging import get_logger
+from app.utils.run_lock import locked_job
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 logger = get_logger(__name__)
@@ -579,6 +580,13 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
     from app.models.wa_queue import WAQueue
     from app.models.resume_doc import ResumeDoc
     from app.models.naukri_credit_event import NaukriCreditEvent
+    # conversation_event + wa_queue.conversation_id FK into conversation —
+    # clear those references first or the Conversation delete violates FKs.
+    from app.services.conversation_policy import purge_conversation_refs
+    conv_ids = [row[0] for row in (await db.execute(
+        select(Conversation.id).where(Conversation.job_id == job_id)
+    )).all()]
+    await purge_conversation_refs(db, conv_ids)
     for Model in (ShortlistEntry, OutreachLog, Interview, Conversation, JDDoc, WAQueue):
         await db.execute(sa_delete(Model).where(Model.job_id == job_id))
     for Model in (ResumeDoc, NaukriCreditEvent):
@@ -996,6 +1004,7 @@ async def source_debug(job_id: int, db: AsyncSession = Depends(get_db), _user: S
 
 
 @router.post("/{job_id}/contact-all", summary="Contact all reachable, not-yet-contacted candidates for a job")
+@locked_job("outreach")
 async def contact_all_for_job(
     job_id: int,
     include_pending: bool = False,

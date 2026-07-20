@@ -28,6 +28,7 @@ from app.services.scheduling import send_interview_reminders
 from app.services.sourcing import source_candidates_for_job
 from app.utils.logging import get_logger
 from app.utils.error_log import log_error
+from app.utils.run_lock import locked_job
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -81,6 +82,7 @@ async def cron_ai_selftest():
 
 
 @router.post("/source", dependencies=[Depends(_verify_secret)])
+@locked_job("source")
 async def cron_source():
     """Source new candidates for all active jobs and auto-shortlist them."""
     job_results: dict = {}
@@ -102,6 +104,7 @@ async def cron_source():
 
 
 @router.post("/outreach", dependencies=[Depends(_verify_secret)])
+@locked_job("outreach")
 async def cron_outreach():
     """Contact all SHORTLISTED candidates who haven't been reached yet."""
     if not settings.auto_outreach_enabled:
@@ -173,6 +176,7 @@ async def cron_outreach():
 
 
 @router.post("/schedule", dependencies=[Depends(_verify_secret)])
+@locked_job("schedule")
 async def cron_schedule():
     """Advance INTERESTED candidates into interview scheduling.
 
@@ -250,6 +254,16 @@ async def cron_schedule():
             job = await db.get(Job, entry.job_id)
             if not cand or not job:
                 continue
+
+            # Ownership guard (plan §F.1.5): while a recruiter owns / assists /
+            # escalated any thread with this person, automation doesn't message
+            # them — the recruiter proposes times in their own words.
+            from app.services.conversation_policy import candidate_human_held
+            if await candidate_human_held(db, entry.candidate_id) is not None:
+                already += 1
+                logger.info("[CRON/schedule] candidate=%d skipped — human owns the conversation",
+                            entry.candidate_id)
+                continue
             try:
                 # Sends slot options and creates a PROPOSED interview (no time yet).
                 # Candidate stays INTERESTED until they confirm a slot (webhook /
@@ -270,6 +284,7 @@ async def cron_schedule():
 
 
 @router.post("/reminders", dependencies=[Depends(_verify_secret)])
+@locked_job("reminders")
 async def cron_reminders():
     """Send interview reminders for confirmed interviews in the next 24 hours."""
     async with AsyncSessionLocal() as db:
@@ -289,6 +304,7 @@ async def cron_reminders():
 
 
 @router.post("/followup", dependencies=[Depends(_verify_secret)])
+@locked_job("followup")
 async def cron_followup():
     """Send day-3 / day-6 follow-ups for CONTACTED candidates with no reply.
     Marks candidates as DROPPED after day-9 silence.
@@ -310,6 +326,7 @@ async def cron_followup():
 
 
 @router.post("/post-interview", dependencies=[Depends(_verify_secret)])
+@locked_job("post_interview")
 async def cron_post_interview():
     """Auto-complete overdue interviews and nudge candidates with unconfirmed slots."""
     async with AsyncSessionLocal() as db:
@@ -358,6 +375,7 @@ async def cron_digest():
 
 
 @router.post("/watchdog", dependencies=[Depends(_verify_secret)])
+@locked_job("watchdog")
 async def cron_watchdog():
     """Self-healing watchdog — detects failures, retries, and alerts. Runs every 30 min."""
     from app.services.watchdog import run_watchdog
@@ -366,6 +384,7 @@ async def cron_watchdog():
 
 
 @router.post("/daily", dependencies=[Depends(_verify_secret)])
+@locked_job("daily")
 async def cron_daily():
     """The full daily routine — runs by itself every day at 10:00 AM IST.
 

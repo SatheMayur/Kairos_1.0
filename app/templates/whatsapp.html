@@ -282,6 +282,11 @@
           <div class="wa-detail-meta" id="wa-detail-meta">—</div>
         </div>
         <div class="wa-detail-header-actions">
+          <span class="badge" id="wa-owner-badge" style="display:none">🤖 AI</span>
+          <button class="btn btn-secondary btn-sm" id="wa-takeover-btn" style="display:none"
+                  onclick="waTakeover()" title="Take over this chat — AI stops replying immediately">Take over</button>
+          <button class="btn btn-secondary btn-sm" id="wa-handback-btn" style="display:none"
+                  onclick="waHandback()" title="Return this chat to the AI agent">Hand back to AI</button>
           <span class="badge" id="wa-detail-stage-badge">—</span>
           <button class="btn btn-secondary btn-sm wa-info-toggle" onclick="waToggleInfo()" title="Show candidate details">ⓘ Details</button>
         </div>
@@ -308,6 +313,7 @@
         </div>
         <div class="wa-composer-input">
           <textarea id="wa-reply-message" placeholder="Type your reply…" rows="2" disabled
+                    oninput="waTypingPing()"
                     onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();waReply()}"></textarea>
           <button class="wa-send-btn" onclick="waReply()" id="wa-reply-btn" title="Send reply (Enter)" disabled>
             Send
@@ -1190,6 +1196,7 @@ function waSelectConversation(id) {
   const badge = document.getElementById('wa-detail-stage-badge');
   badge.className = 'badge ' + statusClass;
   badge.textContent = statusLabel;
+  waRenderOwnership(c);
 
   // ── Right: candidate detail panel (real data only — else "Not Available") ──
   document.getElementById('wa-info-empty').style.display = 'none';
@@ -1229,6 +1236,10 @@ function waSelectConversation(id) {
   msgEl.disabled = false;
   document.getElementById('wa-reply-btn').disabled = false;
 
+  // Tell the backend the thread is open — temporary AI hold (rule 2);
+  // ownership only changes if the recruiter actually types or sends.
+  waNotifyOpened();
+
   // Mark active in list
   document.querySelectorAll('.wa-conv-row').forEach(el => {
     el.classList.toggle('active', el.dataset.id === String(id));
@@ -1249,6 +1260,7 @@ function waDeselectConversation() {
   msgEl.value = '';
   msgEl.disabled = true;
   msgEl.placeholder = 'Type your reply…';
+  msgEl.dataset.phone = '';   // never leave the previous thread's number behind
   document.getElementById('wa-reply-btn').disabled = true;
   document.querySelectorAll('.wa-conv-row').forEach(el => el.classList.remove('active'));
 }
@@ -1400,6 +1412,100 @@ const WA_TYPE_LABELS = {
   SLOT_PROPOSAL:'Interview slots', INTERVIEW_INVITE:'Interview invite', REMINDER:'Reminder',
   CONFIRMATION:'Confirmed', REJECTION:'Rejection', REPLY:'Their reply',
 };
+
+// ─── Conversation ownership controls ────────────────────────────────────
+// Backed by the conversation-intelligence layer: the badge shows the DB truth
+// (owner_mode), and every action here goes through the audited endpoints.
+function waComposerPhone() {
+  return document.getElementById('wa-reply-message').dataset.phone || '';
+}
+
+function waRenderOwnership(c) {
+  const b  = document.getElementById('wa-owner-badge');
+  const tk = document.getElementById('wa-takeover-btn');
+  const hb = document.getElementById('wa-handback-btn');
+  const mode = c.owner_mode || 'AI_OWNED';
+  const MODES = {
+    AI_OWNED:      { label: '🤖 AI agent',   bg: '#0d7a3e' },
+    HUMAN_OWNED:   { label: '👤 ' + (c.taken_over_by || 'Human'), bg: '#1d63d8' },
+    SHARED_ASSIST: { label: '🤝 Needs review', bg: '#b45309' },
+    ESCALATED:     { label: '🚨 Escalated',   bg: '#be123c' },
+    CLOSED:        { label: '✔ Closed',       bg: '#64748b' },
+  };
+  const m = MODES[mode] || MODES.AI_OWNED;
+  b.textContent = m.label;
+  b.style.cssText = 'display:inline-flex;color:#fff;background:' + m.bg;
+  b.title = mode === 'HUMAN_OWNED' && c.human_takeover_at
+    ? 'Taken over ' + tIST(c.human_takeover_at) : 'Conversation owner: ' + mode;
+  tk.style.display = (mode === 'AI_OWNED') ? '' : 'none';
+  hb.style.display = (mode === 'HUMAN_OWNED' || mode === 'SHARED_ASSIST' || mode === 'ESCALATED') ? '' : 'none';
+}
+
+// Rule 2: opening a thread sets a short server-side AI hold (fire-and-forget)
+function waNotifyOpened() {
+  const phone = waComposerPhone();
+  if (!phone) return;
+  fetch('/api/v1/wa/dashboard/opened', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone })
+  }).catch(() => {});
+}
+
+// Rule 3: typing heartbeat — at most one ping every 5 s while composing
+let _waLastTypingPing = 0;
+function waTypingPing() {
+  const now = Date.now();
+  if (now - _waLastTypingPing < 5000) return;
+  const phone = waComposerPhone();
+  if (!phone) return;
+  _waLastTypingPing = now;
+  fetch('/api/v1/wa/dashboard/typing', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone })
+  }).catch(() => {});
+}
+
+async function waTakeover() {
+  const phone = waComposerPhone();
+  if (!phone) return;
+  try {
+    const r = await fetch('/api/v1/wa/dashboard/takeover', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    if (r.ok) {
+      showToast('Chat is yours — AI replies stopped and pending AI messages cancelled', 'success');
+      await waSoftRefresh();
+    } else {
+      const e = await r.json().catch(() => ({}));
+      showToast('Could not take over: ' + (e.detail || 'unknown error'), 'error');
+    }
+  } catch { showToast('Network error — please try again', 'error'); }
+}
+
+async function waHandback() {
+  const phone = waComposerPhone();
+  if (!phone) return;
+  if (!confirm('Hand this chat back to the AI agent? It will resume replying automatically.')) return;
+  try {
+    const r = await fetch('/api/v1/wa/dashboard/handback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    });
+    if (r.ok) {
+      const d = await r.json().catch(() => ({}));
+      if (d.blocked && d.blocked.length) {
+        showToast('Some threads need explicit resolution first (escalated)', 'warn');
+      } else {
+        showToast('Handed back — AI agent will handle new messages', 'success');
+      }
+      await waSoftRefresh();
+    } else {
+      const e = await r.json().catch(() => ({}));
+      showToast('Could not hand back: ' + (e.detail || 'unknown error'), 'error');
+    }
+  } catch { showToast('Network error — please try again', 'error'); }
+}
 
 // ─── Reply from detail panel ────────────────────────────────────────────
 async function waReply() {

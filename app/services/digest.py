@@ -20,6 +20,7 @@ from app.models.job import Job
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
 from app.services.interview_calendar import is_face_to_face_interview
+from app.utils.interview_format import utc_to_ist
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +204,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
         for iv in todays_interviews:
             c = cand_map.get(iv.candidate_id)
             j = job_map.get(iv.job_id)
-            time_str = iv.scheduled_at.strftime("%I:%M %p IST") if iv.scheduled_at else "TBD"
+            time_str = utc_to_ist(iv.scheduled_at).strftime("%I:%M %p IST") if iv.scheduled_at else "TBD"
             where = iv.location or get_settings().office_address
             rows += f"<tr><td style='padding:6px 10px'><b>{time_str}</b></td><td style='padding:6px 10px'>{c.name if c else 'Unknown'}</td><td style='padding:6px 10px'>{j.title if j else 'Unknown role'}</td><td style='padding:6px 10px'>{iv.round.value}</td><td style='padding:6px 10px'>📍 {where}</td></tr>"
         sections.append(f"""

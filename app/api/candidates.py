@@ -467,6 +467,13 @@ async def cleanup_no_contact(confirm: bool = False, db: AsyncSession = Depends(g
         # violate a foreign key or orphan a dependent row — same coverage as
         # DELETE /candidates/{id}. The Naukri credit-event audit is preserved
         # (candidate_id nulled), never deleted.
+        # conversation_event + wa_queue.conversation_id FK into conversation —
+        # clear those references first or the Conversation delete violates FKs.
+        from app.services.conversation_policy import purge_conversation_refs
+        conv_ids = [row[0] for row in (await db.execute(
+            select(Conversation.id).where(Conversation.candidate_id == c.id)
+        )).all()]
+        await purge_conversation_refs(db, conv_ids)
         for Model in (ShortlistEntry, OutreachLog, Interview, Conversation,
                       ResumeDoc, WAQueue):
             await db.execute(sa_delete(Model).where(Model.candidate_id == c.id))
@@ -717,6 +724,13 @@ async def delete_candidate(candidate_id: int, db: AsyncSession = Depends(get_db)
     from app.models.naukri_credit_event import NaukriCreditEvent
 
     candidate = await _get_or_404(candidate_id, db)
+    # conversation_event + wa_queue.conversation_id FK into conversation —
+    # clear those references first or the Conversation delete violates FKs.
+    from app.services.conversation_policy import purge_conversation_refs
+    conv_ids = [row[0] for row in (await db.execute(
+        select(Conversation.id).where(Conversation.candidate_id == candidate_id)
+    )).all()]
+    await purge_conversation_refs(db, conv_ids)
     for Model in (ShortlistEntry, OutreachLog, Interview, Conversation,
                   ResumeDoc, WAQueue):
         await db.execute(sa_delete(Model).where(Model.candidate_id == candidate_id))

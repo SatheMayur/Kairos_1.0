@@ -33,7 +33,7 @@ from app.services.conversation_agent import (
 )
 from app.services.scheduling import generate_slots, propose_interview_slots
 from app.services.whatsapp_openclaw import is_negative, is_positive, send_whatsapp, _extract_phone
-from app.utils.interview_format import schedule_block
+from app.utils.interview_format import schedule_block, ist_to_utc
 from app.utils.logging import get_logger
 from app.utils.phone import to_local_10
 
@@ -521,6 +521,39 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         first_name = name_parts[0] if name_parts else "there"
         company = job.company or "K. Girdharlal International"
 
+        # ── Ownership check (conversation-intelligence layer, checkpoint 1) ──
+        # If a recruiter owns ANY thread with this person — or has one open /
+        # is typing — the AI does not generate, reply, confirm slots, or move
+        # statuses. The inbound turn is still recorded so the recruiter sees
+        # it in the chat; a ledger event says why the AI stayed silent.
+        from app.services.conversation_policy import (
+            human_involved, record_event as _record_conv_event,
+        )
+        _all_convs = (await db.execute(
+            select(Conversation).where(Conversation.candidate_id == candidate.id)
+        )).scalars().all()
+        _block_reason = None
+        for _c in _all_convs:
+            _held, _why = human_involved(_c)
+            if _held:
+                _block_reason = _why
+                break
+        if _block_reason is not None:
+            from datetime import datetime as _dt
+            _tgt = next((c for c in _all_convs if c.job_id == entry.job_id), _all_convs[0])
+            _thread = list(_tgt.history or [])
+            _thread.append({"dir": "in", "text": body_text[:600], "ts": _dt.utcnow().isoformat()})
+            _tgt.history = _thread[-20:]
+            _tgt.updated_at = _dt.utcnow()
+            await _record_conv_event(
+                db, _tgt.id, "AI_REPLY_SUPPRESSED", actor_type="SYSTEM",
+                reason=_block_reason, payload={"inbound": body_text[:200]},
+            )
+            await _trace(db, "AI_SUPPRESSED",
+                         f"candidate {candidate.id} ({candidate.name}): {_block_reason} — human owns this chat")
+            await db.commit()
+            return
+
         # ── Unassigned bucket: pin down which role they actually want ────────
         # Leads whose first message made no role clear sit in the bucket job.
         # Once their reply picks a role (menu number, title words, or an AI
@@ -588,6 +621,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                         keep.job_id = picked.id
                     hist = list(keep.history or [])
                     coll = dict(keep.collected or {})
+                    from app.services.conversation_policy import merge_conversation_refs
                     for bc in bucket_convs:
                         if bc is keep:
                             continue
@@ -595,6 +629,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                         for k, v in (bc.collected or {}).items():
                             if v not in (None, ""):
                                 coll[k] = v
+                        # Ledger events / queue rows FK into this thread — move
+                        # them to the kept thread or the delete violates FKs.
+                        await merge_conversation_refs(db, bc.id, keep.id)
                         await db.delete(bc)
                     keep.history = hist
                     keep.collected = coll
@@ -614,7 +651,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                     {"dir": "in", "text": body_text[:300], "ts": now_iso},
                     {"dir": "out", "text": confirm[:300], "ts": now_iso},
                 ]
-                await send_whatsapp(reply_to, confirm, db=db)
+                await db.flush()   # bucket_conv may be new — need its id on the queue row
+                await send_whatsapp(reply_to, confirm, db=db,
+                                    conversation_id=bucket_conv.id)
                 await _trace(db, "ROLE_ASSIGNED",
                              f"candidate {candidate.id} -> job {picked.id} ({picked.title})")
                 await db.commit()
@@ -633,7 +672,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 {"dir": "in", "text": body_text[:300], "ts": now_iso},
                 {"dir": "out", "text": ask[:300], "ts": now_iso},
             ]
-            await send_whatsapp(reply_to, ask, db=db)
+            await db.flush()   # bucket_conv may be new — need its id on the queue row
+            await send_whatsapp(reply_to, ask, db=db,
+                                conversation_id=bucket_conv.id)
             await _trace(db, "ROLE_ASKED", f"candidate {candidate.id} asked to pick a role")
             await db.commit()
             return
@@ -658,6 +699,27 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv = Conversation(candidate_id=candidate.id, job_id=entry.job_id,
                                 collected={}, history=[], status="ACTIVE")
             db.add(conv)
+        await db.flush()   # conv.id goes on every queued reply row
+
+        # Ownership context for every automated reply this turn. The version
+        # snapshot is taken BEFORE the model composes: if a recruiter takes
+        # over while the LLM call is in flight, the version moves and the
+        # reply dies at the pre-send gate instead of talking over the human.
+        from app.services.conversation_policy import (
+            CLOSED as _MODE_CLOSED, SHARED_ASSIST as _MODE_SHARED,
+            AI_OWNED as _MODE_AI, effective_mode as _effective_mode,
+            transition as _conv_transition,
+        )
+        # A benignly-closed thread reopens when the candidate writes again
+        # (plan §C: CLOSED → AI_OWNED on a new safe message). Risk-flagged
+        # closes stay closed until Phase 2's classifier decides the routing.
+        if _effective_mode(conv) == _MODE_CLOSED:
+            try:
+                await _conv_transition(db, conv, _MODE_AI, actor_type="SYSTEM",
+                                       reason="reopen_on_candidate_message")
+            except Exception as exc:
+                logger.warning("Reopen failed for conv %d: %s", conv.id, exc)
+        _conv_version = conv.version or 0
 
         collected_now = dict(conv.collected or {})
         collected_now.update(_extract_fields(body_text))
@@ -691,7 +753,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             entry.status = ShortlistStatus.REJECTED
             conv.status = "CLOSED"
             conv.last_intent = "REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db,
+                                conversation_id=conv.id)
+            try:
+                await _conv_transition(db, conv, _MODE_CLOSED, actor_type="SYSTEM",
+                                       reason="score_below_threshold")
+            except Exception as exc:
+                logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
             await _trace(db, "REJECTED", f"candidate {candidate.id} score {entry.score} below {MIN_WHATSAPP_SHORTLIST_SCORE}")
             await db.commit()
             return
@@ -704,7 +772,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = collected_now
             conv.status = "CLOSED"
             conv.last_intent = "AGE_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db,
+                                conversation_id=conv.id)
+            try:
+                await _conv_transition(db, conv, _MODE_CLOSED, actor_type="SYSTEM",
+                                       reason="age_outside_range")
+            except Exception as exc:
+                logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
             await _trace(db, "REJECTED", f"candidate {candidate.id} age {age} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
             await db.commit()
             return
@@ -739,7 +813,8 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             if missing_for_schedule:
                 conv.collected = collected_now
                 conv.status = "ACTIVE"
-                await send_whatsapp(reply_to, details_request_message(), db=db)
+                await send_whatsapp(reply_to, details_request_message(), db=db,
+                                    conversation_id=conv.id)
                 await _trace(db, "DETAILS_REQUIRED", f"candidate {candidate.id} tried slot before details")
                 await db.commit()
                 return
@@ -766,7 +841,9 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                             interview.scheduled_at = datetime.fromisoformat(raw_slot)
                         except ValueError:
                             clean = raw_slot.replace(" IST", "")
-                            interview.scheduled_at = datetime.strptime(clean, "%A, %d %B %Y %I:%M %p")
+                            # IST slot string -> store UTC-naive (matches the UI /
+                            # calendar which read scheduled_at as UTC).
+                            interview.scheduled_at = ist_to_utc(datetime.strptime(clean, "%A, %d %B %Y %I:%M %p"))
                         interview.status = InterviewStatus.CONFIRMED
                         if interview.round == InterviewRound.SCREENING:
                             interview.round = InterviewRound.FACE_TO_FACE
@@ -780,7 +857,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                             "✅ Confirmed! Here are your interview details:\n\n"
                             + schedule_block(designation=job.title, scheduled_at=slot_dt)
                             + "\n\nPlease arrive 10 minutes early. See you then! 👋",
-                            db=db,
+                            db=db, conversation_id=conv.id,
                         )
                         logger.info("Interview %d CONFIRMED — candidate %d slot %d", interview.id, candidate.id, slot_choice + 1)
                         # Auto-add to Google Calendar (face-to-face only; never raises)
@@ -910,7 +987,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = new_collected
             conv.status = "CLOSED"
             conv.last_intent = "AGE_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db,
+                                conversation_id=conv.id)
+            try:
+                await _conv_transition(db, conv, _MODE_CLOSED, actor_type="SYSTEM",
+                                       reason="age_outside_range")
+            except Exception as exc:
+                logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
             await _trace(db, "REJECTED", f"candidate {candidate.id} age {age_after} outside {MIN_CANDIDATE_AGE}-{MAX_CANDIDATE_AGE}")
             await db.commit()
             return
@@ -920,7 +1003,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             conv.collected = new_collected
             conv.status = "CLOSED"
             conv.last_intent = "LOCATION_REJECTED"
-            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db)
+            await send_whatsapp(reply_to, _rejection_message(safe_name, job.title), db=db,
+                                conversation_id=conv.id)
+            try:
+                await _conv_transition(db, conv, _MODE_CLOSED, actor_type="SYSTEM",
+                                       reason="location_not_comfortable")
+            except Exception as exc:
+                logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
             await _trace(db, "REJECTED", f"candidate {candidate.id} not comfortable with location")
             await db.commit()
             return
@@ -949,9 +1038,21 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         # ── Act on the recruiter agent's decision ───────────────────────────
         # The agent screens first (asks CTC / notice / location) and only chooses
         # "schedule" once it has enough — so we never jump straight to slots.
+        _reply_sent = None   # queue id/msg id when the outbound truly went out
+
         if action == "close":
             entry.status = ShortlistStatus.NOT_INTERESTED
-            await send_whatsapp(reply_to, auto_response, db=db)
+            # The goodbye accompanies the CLOSE transition itself, so it goes
+            # out as a SYSTEM (workflow) message — the AI never speaks again
+            # after leaving AI_OWNED, and an AI-origin row queued here would be
+            # killed by its own transition at the gate.
+            _reply_sent = await send_whatsapp(reply_to, auto_response, db=db,
+                                              conversation_id=conv.id)
+            try:
+                await _conv_transition(db, conv, _MODE_CLOSED, actor_type="AI",
+                                       reason="candidate_not_interested")
+            except Exception as exc:
+                logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
 
         elif action == "schedule":
             entry.status = ShortlistStatus.INTERVIEW_PENDING
@@ -966,11 +1067,12 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 )
             )
             if existing.scalars().first():
-                await send_whatsapp(
+                _reply_sent = await send_whatsapp(
                     reply_to,
                     f"{auto_response}\n\nI've already shared a few interview slots — "
                     f"please reply with *1*, *2*, or *3* to confirm your preferred time.",
-                    db=db,
+                    db=db, origin="AI", conversation_id=conv.id,
+                    conversation_version=_conv_version,
                 )
             else:
                 slots = generate_slots(days_ahead=3, num_slots=3)
@@ -984,21 +1086,32 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 avail_line = (f"You mentioned you're available *{avail}* — noted! "
                               f"If that still works, reply *YES*; or pick another time below.\n\n"
                               if avail else "")
-                await send_whatsapp(
+                _reply_sent = await send_whatsapp(
                     reply_to,
                     f"{auto_response}\n\n{avail_line}Here are 3 slots for your face-to-face "
                     f"*{job.title}* interview:\n\n{slot_lines}\n\n"
                     f"Reply with *1*, *2*, or *3* to confirm your preferred slot.\n\n"
                     + schedule_block(designation=job.title),
-                    db=db,
+                    db=db, origin="AI", conversation_id=conv.id,
+                    conversation_version=_conv_version,
                 )
-                try:
-                    await propose_interview_slots(
-                        candidate=candidate, job=job,
-                        channel=OutreachChannel.WHATSAPP, db=db, slots=slots,
-                    )
-                except Exception as exc:
-                    logger.warning("Could not create interview record: %s", exc)
+                if _reply_sent:
+                    try:
+                        await propose_interview_slots(
+                            candidate=candidate, job=job,
+                            channel=OutreachChannel.WHATSAPP, db=db, slots=slots,
+                        )
+                    except Exception as exc:
+                        logger.warning("Could not create interview record: %s", exc)
+                else:
+                    # Slots never reached the candidate (gate/validation blocked
+                    # the send). Creating the PROPOSED interview anyway would
+                    # strand them: cron_schedule skips anyone with an open
+                    # proposal, so nobody would ever re-offer slots. Roll the
+                    # status back so the next safe turn retries.
+                    entry.status = ShortlistStatus.INTERESTED
+                    await _trace(db, "SLOTS_BLOCKED",
+                                 f"candidate {candidate.id} slot message blocked — status reverted to INTERESTED")
 
         else:  # ask_info / answer — screen or answer, but do NOT schedule yet
             already_escalated = (conv.status == "NEEDS_HUMAN")
@@ -1012,14 +1125,34 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 # already set QUERY_PENDING for those; don't overwrite it.
                 if not needs_human and intent == "INTERESTED":
                     entry.status = ShortlistStatus.INTERESTED
-                await send_whatsapp(reply_to, auto_response, db=db)
+                if needs_human:
+                    # Handoff turn: the acknowledgement ("connecting you to our
+                    # HR team") ships as a SYSTEM message because the SHARED_ASSIST
+                    # transition below would kill an AI-origin row at the gate —
+                    # this line IS the transition's outward face.
+                    _reply_sent = await send_whatsapp(reply_to, auto_response, db=db,
+                                                      conversation_id=conv.id)
+                    try:
+                        await _conv_transition(db, conv, _MODE_SHARED, actor_type="AI",
+                                               reason=f"ai_requested_human ({intent})")
+                    except Exception as exc:
+                        logger.warning("SHARED_ASSIST transition failed for conv %d: %s",
+                                       conv.id, exc)
+                else:
+                    _reply_sent = await send_whatsapp(reply_to, auto_response, db=db,
+                                                      origin="AI", conversation_id=conv.id,
+                                                      conversation_version=_conv_version)
 
         # ── Persist conversation memory ──────────────────────────────────────
         from datetime import datetime as _dt
         now_iso = _dt.utcnow().isoformat()
-        outbound_summary = (
-            "(sent interview slot options)" if action == "schedule" else (auto_response or "")
-        )
+        # Only record an outbound turn that actually went out — a gate/validation
+        # blocked send must not leave a phantom bubble in the recruiter's view.
+        outbound_summary = ""
+        if _reply_sent:
+            outbound_summary = (
+                "(sent interview slot options)" if action == "schedule" else (auto_response or "")
+            )
         thread = list(conv.history or [])
         thread.append({"dir": "in", "text": body_text[:600], "ts": now_iso})
         if outbound_summary:

@@ -43,10 +43,15 @@ async def check_bridge_alive(db: AsyncSession) -> dict:
     now = datetime.utcnow()
     minutes_since = (now - conn.last_poll_at).total_seconds() / 60
 
-    if conn.status == "CONNECTED" and minutes_since > _BRIDGE_DEAD_MINUTES:
+    # Bridge is DOWN when it either cleanly reported DISCONNECTED, or still claims
+    # CONNECTED but stopped polling (crashed without disconnecting). Transient
+    # pairing states (QR_READY / RELINKING / PAIR_CODE_READY) are user-initiated and
+    # in-progress — not an outage — so they don't alert (avoids relink spam).
+    # (WD3 fix: a cleanly-DISCONNECTED bridge used to fall through to "OK".)
+    if conn.status == "DISCONNECTED" or (conn.status == "CONNECTED" and minutes_since > _BRIDGE_DEAD_MINUTES):
         hours = minutes_since / 60
         when = f"{hours:.0f} hour(s)" if hours >= 1 else f"{minutes_since:.0f} minutes"
-        detail = f"Bridge last polled {minutes_since:.0f} min ago — appears dead"
+        detail = f"Bridge status={conn.status}, last polled {minutes_since:.0f} min ago — appears down"
         await _log(db, "bridge_alive", "ALERT", detail)
         await _send_alert(
             "WhatsApp is offline",

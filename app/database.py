@@ -99,6 +99,8 @@ def _import_models() -> None:
     import app.models.wa_inbound      # noqa: F401
     import app.models.user            # noqa: F401
     import app.models.naukri_credit_event  # noqa: F401
+    import app.models.source_usage_transaction  # noqa: F401
+    import app.models.conversation_event  # noqa: F401
 
 
 # Schema is ensured lazily on first DB use. Vercel's serverless runtime does not
@@ -261,6 +263,41 @@ async def _ensure_job_lifecycle_columns() -> None:
         pass
 
 
+async def _ensure_conversation_ownership_backfill() -> None:
+    """Backfill ownership columns on existing rows (both dialects).
+
+    Legacy conversations become AI_OWNED except live escalations: a thread the
+    agent already handed to a human (status NEEDS_HUMAN) becomes SHARED_ASSIST
+    so the new gate keeps honouring that handoff. Legacy queue rows get
+    origin=SYSTEM — they pass the ownership gate (only AI rows face it) but
+    keep the existing job/candidate just-in-time checks.
+    """
+    false_lit = "false" if _is_postgres else "0"
+    stmts = [
+        "UPDATE conversation SET owner_mode = CASE WHEN status = 'NEEDS_HUMAN' "
+        "THEN 'SHARED_ASSIST' ELSE 'AI_OWNED' END WHERE owner_mode IS NULL",
+        "UPDATE conversation SET auto_reply_enabled = CASE WHEN status = 'NEEDS_HUMAN' "
+        f"THEN {false_lit} ELSE {'true' if _is_postgres else '1'} END WHERE auto_reply_enabled IS NULL",
+        "UPDATE conversation SET version = 0 WHERE version IS NULL",
+        f"UPDATE conversation SET keep_human = {false_lit} WHERE keep_human IS NULL",
+        "UPDATE wa_queue SET origin = 'SYSTEM' WHERE origin IS NULL",
+        f"UPDATE wa_queue SET requires_approval = {false_lit} WHERE requires_approval IS NULL",
+    ]
+    try:
+        async with engine.connect() as conn:
+            if _is_postgres:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            for stmt in stmts:
+                try:
+                    await conn.exec_driver_sql(stmt)
+                except Exception:
+                    pass
+            if not _is_postgres:
+                await conn.commit()
+    except Exception:
+        pass
+
+
 async def _ensure_interview_round_values() -> None:
     """Add newer enum values before metadata reconciliation on existing Postgres DBs."""
     if not _is_postgres:
@@ -383,6 +420,31 @@ async def ensure_schema() -> None:
                     "ALTER TABLE wa_queue ADD COLUMN job_id INTEGER REFERENCES jobs(id)",
                     "ALTER TABLE wa_queue ADD COLUMN candidate_id INTEGER REFERENCES candidates(id)",
                     "ALTER TABLE wa_queue ADD COLUMN cancel_reason TEXT",
+                    # Conversation ownership context (pre-send gate)
+                    "ALTER TABLE wa_queue ADD COLUMN origin VARCHAR(8)",
+                    "ALTER TABLE wa_queue ADD COLUMN conversation_id INTEGER REFERENCES conversation(id)",
+                    "ALTER TABLE wa_queue ADD COLUMN conversation_version INTEGER",
+                    "ALTER TABLE wa_queue ADD COLUMN requires_approval BOOLEAN",
+                    "ALTER TABLE wa_queue ADD COLUMN claimed_at TIMESTAMP",
+                ],
+                "conversation": [
+                    # Ownership state machine (conversation-intelligence layer)
+                    "ALTER TABLE conversation ADD COLUMN owner_mode VARCHAR(16)",
+                    "ALTER TABLE conversation ADD COLUMN auto_reply_enabled BOOLEAN",
+                    "ALTER TABLE conversation ADD COLUMN version INTEGER",
+                    "ALTER TABLE conversation ADD COLUMN human_takeover_at TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN taken_over_by VARCHAR(64)",
+                    "ALTER TABLE conversation ADD COLUMN takeover_reason VARCHAR(200)",
+                    "ALTER TABLE conversation ADD COLUMN last_human_activity_at TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN keep_human BOOLEAN",
+                    "ALTER TABLE conversation ADD COLUMN ai_hold_until TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN typing_hold_until TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN escalated_at TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN escalated_reason VARCHAR(200)",
+                    "ALTER TABLE conversation ADD COLUMN resolved_at TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN resolved_by VARCHAR(64)",
+                    "ALTER TABLE conversation ADD COLUMN closed_at TIMESTAMP",
+                    "ALTER TABLE conversation ADD COLUMN close_reason VARCHAR(200)",
                 ],
                 "interviews": [
                     "ALTER TABLE interviews ADD COLUMN outcome VARCHAR(20)",
@@ -430,6 +492,9 @@ async def ensure_schema() -> None:
                     await conn.commit()
             except Exception:
                 pass
+
+        # Ownership backfill runs on BOTH dialects, after columns exist.
+        await _ensure_conversation_ownership_backfill()
 
         _schema_ready = True
 

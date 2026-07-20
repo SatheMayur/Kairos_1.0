@@ -4,10 +4,26 @@ Kirti supplied the exact "Face-to-Face Interview Schedule" format she wants ever
 candidate to receive. We render it from here so email, WhatsApp, proposals,
 confirmations and reminders all stay identical and on-brand.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from app.config import get_settings
+
+# Interview times are stored UTC-naive (what the UI's tIST helper and the calendar
+# event's trailing 'Z' both already assume) and shown to people in IST. These two
+# helpers are the single boundary for that conversion — store via ist_to_utc(),
+# display via utc_to_ist(). Fixed +5:30 offset (India has no DST).
+IST_OFFSET = timedelta(hours=5, minutes=30)
+
+
+def ist_to_utc(dt: datetime) -> datetime:
+    """A naive IST wall-clock time -> naive UTC, for storage."""
+    return dt - IST_OFFSET
+
+
+def utc_to_ist(dt: datetime) -> datetime:
+    """A naive UTC time (as stored) -> naive IST, for display."""
+    return dt + IST_OFFSET
 
 
 def schedule_block(
@@ -30,10 +46,11 @@ def schedule_block(
         f"💼 Designation: {designation}",
     ]
     if scheduled_at is not None:
+        ist = utc_to_ist(scheduled_at)
         lines += [
-            f"📅 Date: {scheduled_at.strftime('%d %B %Y')}",
-            f"🗓️ Day: {scheduled_at.strftime('%A')}",
-            f"🕐 Time: {scheduled_at.strftime('%I:%M %p IST')}",
+            f"📅 Date: {ist.strftime('%d %B %Y')}",
+            f"🗓️ Day: {ist.strftime('%A')}",
+            f"🕐 Time: {ist.strftime('%I:%M %p IST')}",
         ]
     lines += [
         f"👤 Concern Person: {s.hr_contact_name}",

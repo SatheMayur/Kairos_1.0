@@ -18,6 +18,8 @@ Phone format: Indian numbers stored as "9876543210" or "+919876543210"
 are normalised to "919876543210@c.us" for WAHA.
 """
 import re
+from datetime import datetime, timedelta
+
 import httpx
 from app.config import get_settings
 from app.utils.logging import get_logger
@@ -172,7 +174,10 @@ async def send_whatsapp_template(phone: str, template: str | None = None,
 
 async def send_whatsapp(phone: str, message: str, db=None,
                         *, job_id: int | None = None,
-                        candidate_id: int | None = None) -> str | None:
+                        candidate_id: int | None = None,
+                        origin: str = "SYSTEM",
+                        conversation_id: int | None = None,
+                        conversation_version: int | None = None) -> str | None:
     """Send a WhatsApp message.
 
     Priority:
@@ -192,6 +197,13 @@ async def send_whatsapp(phone: str, message: str, db=None,
     job_id / candidate_id: optional traceability context for just-in-time
     validation. When set, the poll endpoint will validate the live job/candidate
     state before handing the message to the bridge.
+
+    origin / conversation_id / conversation_version: conversation-ownership
+    context. origin='AI' rows face the ownership pre-send gate twice — here
+    (covers the Cloud path, which sends immediately) and again at /wa/poll
+    claim time. conversation_version is the Conversation.version snapshotted
+    BEFORE the AI started composing; a mismatch means the thread moved on
+    (takeover/handback) and the reply is stale.
     """
     is_jid = "@" in (phone or "")
     if is_jid:
@@ -208,6 +220,113 @@ async def send_whatsapp(phone: str, message: str, db=None,
         # as-is, which is wrong for Baileys.
         queue_phone = f"91{mobile}"
 
+    # ── Tracking + guards (any send path, whenever we have a DB session) ────
+    # EVERY send gets a wa_queue row. Cloud API sends previously left no record
+    # at all — no delivery ticks, no audit trail — and bypassed the just-in-time
+    # validation the bridge queue gets at poll time. The row is created BEFORE
+    # the send attempt: the Cloud path marks it SENT immediately, the bridge
+    # path leaves it PENDING for /wa/poll.
+    row = None
+    if db is not None:
+        try:
+            from sqlalchemy import and_, or_, select
+            from app.models.wa_queue import WAQueue, WAQueueStatus
+
+            # Idempotency: the same text to the same number, either still
+            # waiting (PENDING) or just sent (SENT in the last 10 min — covers
+            # the immediate Cloud path), is a double-trigger, not a new message.
+            recent = datetime.utcnow() - timedelta(minutes=10)
+            existing = (await db.execute(
+                select(WAQueue).where(
+                    WAQueue.phone == queue_phone,
+                    WAQueue.message == message,
+                    or_(
+                        WAQueue.status == WAQueueStatus.PENDING,
+                        and_(WAQueue.status == WAQueueStatus.SENT,
+                             WAQueue.sent_at.isnot(None),
+                             WAQueue.sent_at >= recent),
+                    ),
+                )
+            )).scalars().first()
+            if existing is not None:
+                logger.info("WhatsApp duplicate suppressed for %s (queue id=%d status=%s)",
+                            queue_phone, existing.id, existing.status.value)
+                return existing.wa_msg_id or f"queued:{existing.id}"
+
+            # Just-in-time validation, parity with /wa/poll: a closed/paused
+            # job or terminal-status candidate is blocked on EVERY path —
+            # recorded as CANCELLED for the audit trail, never sent.
+            from app.services.wa_queue_validator import validate_queue_item
+            is_valid, cancel_reason = await validate_queue_item(
+                db, job_id=job_id, candidate_id=candidate_id,
+            )
+            row = WAQueue(
+                phone=queue_phone, message=message,
+                job_id=job_id, candidate_id=candidate_id,
+                origin=origin, conversation_id=conversation_id,
+                conversation_version=conversation_version,
+            )
+
+            # ── Ownership gate, checkpoint 2 (AI messages only) ─────────────
+            # Must run BEFORE any send path: the Cloud API branch below sends
+            # immediately and never sees the poll-time gate. If the recruiter
+            # took over (or the conversation version moved) while the AI was
+            # composing, the reply dies here — recorded, never sent.
+            #
+            # Read gate state with a COLUMN select, not db.get(): the caller's
+            # session loaded this Conversation before a multi-second LLM call,
+            # and db.get() would return that stale identity-mapped object —
+            # blind to a takeover committed by another session in the meantime.
+            # A column select always hits the database.
+            if is_valid and origin == "AI":
+                from types import SimpleNamespace
+                from app.services.conversation_policy import (
+                    gate_check_for_send, record_event,
+                )
+                from app.models.conversation import Conversation
+                conv_view = None
+                if conversation_id:
+                    fresh = (await db.execute(
+                        select(
+                            Conversation.owner_mode,
+                            Conversation.auto_reply_enabled,
+                            Conversation.version,
+                            Conversation.typing_hold_until,
+                            Conversation.ai_hold_until,
+                        ).where(Conversation.id == conversation_id)
+                    )).first()
+                    if fresh is not None:
+                        conv_view = SimpleNamespace(
+                            owner_mode=fresh.owner_mode,
+                            auto_reply_enabled=fresh.auto_reply_enabled,
+                            version=fresh.version,
+                            typing_hold_until=fresh.typing_hold_until,
+                            ai_hold_until=fresh.ai_hold_until,
+                        )
+                gate_ok, gate_reason = gate_check_for_send(conv_view, row)
+                if not gate_ok:
+                    is_valid, cancel_reason = False, gate_reason
+                    if conversation_id:
+                        await record_event(db, conversation_id, "AI_REPLY_CANCELLED",
+                                           reason=gate_reason)
+
+            if not is_valid:
+                row.status = WAQueueStatus.CANCELLED
+                row.cancel_reason = cancel_reason
+                db.add(row)
+                await db.flush()
+                logger.warning("WhatsApp send BLOCKED at send time: %s (phone=%s)",
+                               cancel_reason, queue_phone)
+                return None
+            db.add(row)
+            await db.flush()
+        except Exception as exc:
+            # Fail CLOSED: if we can't record/validate the send, don't send.
+            # An untracked fallback here would silently bypass every guard.
+            logger.error("WA queue tracking/validation failed for %s: %s — send aborted",
+                         queue_phone, exc)
+            return None
+
     # Path 0: official Cloud API, when configured — ban-proof, preferred.
     # Free-form text only lands inside the 24h reply window; if Meta rejects it
     # for being outside the window (error 131047) we retry with the approved
@@ -219,30 +338,33 @@ async def send_whatsapp(phone: str, message: str, db=None,
             "to": queue_phone if not is_jid else jid_local(phone),
             "type": "text", "text": {"preview_url": False, "body": message},
         }, _creds)
+        if not msg_id and err == "131047" and _creds.get("template"):
+            msg_id = await send_whatsapp_template(phone, db=db)
         if msg_id:
+            if row is not None:
+                from app.models.wa_queue import WAQueueStatus as _WQS
+                row.status = _WQS.SENT
+                row.sent_at = datetime.utcnow()
+                row.wa_msg_id = str(msg_id)[:160]
+                # Flush so the SENT state is visible to any query in this
+                # transaction (idempotency checks, dashboards) before the
+                # caller commits. NOTE: only the caller's commit makes it
+                # durable — a caller crash after a real Cloud send still
+                # rolls this back to PENDING and risks a duplicate; that
+                # residual window is inherent to send-then-record.
+                try:
+                    await db.flush()
+                except Exception:
+                    pass
             logger.info("WhatsApp sent via Cloud API to %s id=%s", queue_phone, msg_id)
             return msg_id
-        if err == "131047" and _creds.get("template"):
-            tmpl_id = await send_whatsapp_template(phone, db=db)
-            if tmpl_id:
-                return tmpl_id
         logger.warning("Cloud API send failed (%s) — falling back to bridge queue", err)
 
-    # Path 1: DB queue (bridge.js polls /api/v1/wa/poll).
-    if db is not None:
-        try:
-            from app.models.wa_queue import WAQueue
-            row = WAQueue(
-                phone=queue_phone, message=message,
-                job_id=job_id, candidate_id=candidate_id,
-            )
-            db.add(row)
-            await db.flush()
-            logger.info("WhatsApp queued to DB (id=%d) for %s (job=%s cand=%s)",
-                         row.id, queue_phone, job_id, candidate_id)
-            return f"queued:{row.id}"
-        except Exception as exc:
-            logger.warning("WA DB queue failed: %s — falling back to direct send", exc)
+    # Path 1: DB queue (bridge.js polls /api/v1/wa/poll) — row stays PENDING.
+    if row is not None:
+        logger.info("WhatsApp queued to DB (id=%d) for %s (job=%s cand=%s)",
+                    row.id, queue_phone, job_id, candidate_id)
+        return f"queued:{row.id}"
 
     # Path 2: Direct WAHA call (if URL configured)
     if not settings.openclaw_api_url:

@@ -9,9 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.candidate import Candidate
 from app.models.naukri_credit_event import NaukriCreditEvent
+from app.models.source_usage_transaction import SourceUsageTransaction
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _credit_consumed_for_outcome(outcome: str) -> Optional[bool]:
+    if outcome in {"UNLOCKED", "NO_CONTACT"}:
+        return True
+    if outcome == "SKIPPED_KNOWN":
+        return False
+    return None
 
 
 def parse_uid(source_ref: Optional[str]) -> Optional[str]:
@@ -52,14 +61,28 @@ async def log_credit_event(
 ) -> None:
     """Append one audit row. Never raises — auditing must not break sourcing."""
     try:
+        uid = parse_uid(source_ref)
         db.add(NaukriCreditEvent(
-            external_uid=parse_uid(source_ref),
+            external_uid=uid,
             external_ref=(source_ref or "")[:512] or None,
             action_type=action_type,
             outcome=outcome,
             candidate_id=candidate_id,
             job_id=job_id,
             detail=(detail or "")[:2000] or None,
+        ))
+        failure_reason = (detail or "")[:2000] or None
+        db.add(SourceUsageTransaction(
+            source="NAUKRI",
+            source_candidate_id=uid,
+            internal_candidate_id=candidate_id,
+            action_type=action_type,
+            credit_consumed=_credit_consumed_for_outcome(outcome),
+            import_status=outcome,
+            duplicate_candidate_id=candidate_id if outcome == "SKIPPED_KNOWN" else None,
+            failure_reason=failure_reason if outcome in {"FAILED", "TIMEOUT"} else None,
+            import_batch_id=None,
+            requested_by=None,
         ))
         await db.flush()
     except Exception as exc:

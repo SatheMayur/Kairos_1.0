@@ -158,17 +158,64 @@ async function checkCommand() {
   }
 }
 
-// ── Poll Vercel for outgoing messages ─────────────────────────────────────
-async function pollAndSend() {
-  if (!isConnected) return;
-  await checkCommand();
-  if (relinking) return;
+// ── Durable ACK backlog ─────────────────────────────────────────────────────
+// A message that was SENT but whose ACK never reached the server used to be
+// re-handed to us 3 minutes later and re-sent to the candidate (duplicate
+// message). Send results are now persisted to disk until the server confirms
+// the ACK — surviving crashes/restarts — and any queue id still in the backlog
+// is never sent a second time, only re-ACKed. Lives OUTSIDE session/ so a
+// number relink (which wipes session/) can't drop unacked send results.
+const ACK_BACKLOG_FILE = path.join(__dirname, 'ack-backlog.json');
+let ackBacklog = [];
+try {
+  ackBacklog = JSON.parse(fs.readFileSync(ACK_BACKLOG_FILE, 'utf8')) || [];
+  if (ackBacklog.length) console.log(`[ACK] loaded ${ackBacklog.length} unacked result(s) from disk`);
+} catch (e) { ackBacklog = []; }
+
+function saveAckBacklog() {
+  try { fs.writeFileSync(ACK_BACKLOG_FILE, JSON.stringify(ackBacklog)); }
+  catch (e) { console.error('[ACK] could not persist backlog:', e.message); }
+}
+
+async function flushAcks() {
+  if (!ackBacklog.length) return true;
   try {
+    await axios.post(`${VERCEL}/api/v1/wa/ack`, { results: ackBacklog }, { headers, timeout: 8000 });
+    console.log(`[ACK] flushed ${ackBacklog.length} result(s)`);
+    ackBacklog = [];
+    saveAckBacklog();
+    return true;
+  } catch (err) {
+    console.error(`[ACK] flush failed (${ackBacklog.length} pending, will retry):`, err.message);
+    return false;
+  }
+}
+
+// ── Poll Vercel for outgoing messages ─────────────────────────────────────
+let polling = false;  // setInterval fires every 3 s regardless of how long the
+                      // previous cycle took — overlapping cycles caused double polls
+async function pollAndSend() {
+  if (!isConnected || polling) return;
+  polling = true;
+  try {
+    await checkCommand();
+    if (relinking) return;
+
+    // Unacked results from a previous cycle/crash go first. If the server
+    // can't take them, do NOT fetch new work: sending while ACKs are stuck is
+    // exactly how duplicates happen.
+    if (!(await flushAcks())) return;
+
     const { data: messages } = await axios.get(`${VERCEL}/api/v1/wa/poll`, { headers, timeout: 8000 });
     if (!messages.length) return;
 
-    const results = [];
     for (const msg of messages) {
+      // Already sent in an earlier cycle but the ACK didn't land? Never send
+      // again — the existing backlog entry will re-ACK it.
+      if (ackBacklog.some(r => r.id === msg.id)) {
+        console.log(`[SEND] skip id=${msg.id} — already sent, ack pending`);
+        continue;
+      }
       try {
         // If the server gives us a full JID (e.g. a privacy "<id>@lid" from an
         // inbound reply), send to it AS-IS so the message actually reaches the
@@ -183,19 +230,21 @@ async function pollAndSend() {
         const sent = await sock.sendMessage(jid, { text: msg.message });
         messagesSentToday++;
         console.log(`[SEND] → ${jid}: ${msg.message.substring(0, 50)}`);
-        results.push({ id: msg.id, status: 'sent', msg_id: sent?.key?.id });
+        ackBacklog.push({ id: msg.id, status: 'sent', msg_id: sent?.key?.id });
       } catch (err) {
         console.error(`[SEND ERR] id=${msg.id}: ${err.message}`);
-        results.push({ id: msg.id, status: 'failed', error: err.message });
+        ackBacklog.push({ id: msg.id, status: 'failed', error: err.message });
       }
+      saveAckBacklog();   // persist after EVERY send — a crash mid-batch must not lose sent results
     }
 
-    // ACK back to Vercel
-    await axios.post(`${VERCEL}/api/v1/wa/ack`, { results }, { headers, timeout: 8000 });
+    await flushAcks();
   } catch (err) {
     if (err.response?.status !== 401) {
       console.error('[POLL ERR]', err.message);
     }
+  } finally {
+    polling = false;
   }
 }
 

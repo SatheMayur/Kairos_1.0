@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from app.models.candidate import Candidate, CandidateSource
 from app.models.naukri_credit_event import NaukriCreditEvent, CreditAction, CreditOutcome
+from app.models.source_usage_transaction import SourceUsageTransaction
 from app.services.naukri_credit import parse_uid, find_known_candidate, log_credit_event
 
 
@@ -48,6 +49,13 @@ async def test_log_credit_event_writes_row(db_session):
     assert rows[0].external_uid == "UID9"
     assert rows[0].action_type == "CONTACT_UNLOCK"
     assert rows[0].outcome == "UNLOCKED"
+    txns = (await db_session.execute(select(SourceUsageTransaction))).scalars().all()
+    assert len(txns) == 1
+    assert txns[0].source == "NAUKRI"
+    assert txns[0].source_candidate_id == "UID9"
+    assert txns[0].action_type == "CONTACT_UNLOCK"
+    assert txns[0].credit_consumed is True
+    assert txns[0].import_status == "UNLOCKED"
 
 
 async def test_contact_endpoint_answers_known_profile_without_credit(client, db_session):
@@ -68,6 +76,8 @@ async def test_contact_endpoint_answers_known_profile_without_credit(client, db_
 
     events = (await db_session.execute(select(NaukriCreditEvent))).scalars().all()
     assert any(e.outcome == CreditOutcome.SKIPPED_KNOWN for e in events)
+    txns = (await db_session.execute(select(SourceUsageTransaction))).scalars().all()
+    assert any(t.import_status == CreditOutcome.SKIPPED_KNOWN and t.credit_consumed is False for t in txns)
 
 
 async def test_credit_report_endpoint(client, db_session):
