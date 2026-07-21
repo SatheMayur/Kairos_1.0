@@ -59,7 +59,8 @@ def schedule_block(
         s.office_address,
         f"🗺️ Map: {s.office_maps_url}",
         "",
-        "📄 Kindly carry a hardcopy of your resume with you.",
+        "📄 Kindly carry a hard copy of your updated resume.",
+        "If you have any query, feel free to contact us.",
         "",
         "ALL THE BEST 🙌",
     ]

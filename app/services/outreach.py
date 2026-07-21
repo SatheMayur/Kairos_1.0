@@ -46,13 +46,21 @@ def _render_initial_contact(candidate: Candidate, job: Job, channel: Optional[Ou
                 f"Location: {job.location or 'Ichchhapor, Surat'}\n"
                 f"Experience: {job.experience_min or ''}-{job.experience_max or ''} years"
             )
-        body = f"""Greetings, {settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
-We are hiring for {job.title}.
+        body = f"""Hello {candidate.name},
+
+Greetings!
+
+{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+
+We are currently hiring for the position of {job.title}.
+
+If you are looking for a better opportunity, kindly share your updated resume.
+
+Thank you.
+Please find the job description below:
 
 Job Description:
-{jd}
-
-If you are looking for a better opportunity, kindly share your updated resume."""
+{jd}"""
         return "", body
 
     jd = (job.raw_jd or job.description or "").strip()

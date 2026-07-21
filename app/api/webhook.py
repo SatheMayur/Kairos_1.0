@@ -159,7 +159,7 @@ def _rejection_message(candidate_name: str, job_title: str) -> str:
     name = (candidate_name or "").strip() or "Candidate"
     return (
         f"Hello {name},\n\n"
-        "Thank you for your time.\n\n"
+        "Thank you for applying.\n\n"
         "Unfortunately, your profile has not been shortlisted as per our current "
         "requirements, and we will not be able to proceed further at this stage.\n\n"
         "We wish you all the very best for your future endeavors.\n\n"

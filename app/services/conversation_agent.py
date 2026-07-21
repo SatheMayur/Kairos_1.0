@@ -111,9 +111,12 @@ def details_request_message() -> str:
         "Current Salary:\n"
         "Expected Salary:\n"
         "Notice Period / Joining Period:\n"
+        "Joining Month:\n"
         "Reason for Job Change:\n"
-        "Current Location / City:\n\n"
-        "Our job location is at Ichchapore, near Auro University, Surat. Are you comfortable with this job location?"
+        "Current City / Where do you live:\n\n"
+        "Our job location is at Ichchhapor, Surat, which is approximately 15 minutes away from "
+        "Pal RTO, near AURO University.\n"
+        "Are you comfortable with the job location?"
     )
 
 
