@@ -107,8 +107,55 @@ def _import_models() -> None:
 
 # Schema is ensured lazily on first DB use. Vercel's serverless runtime does not
 # reliably run FastAPI's startup/lifespan, so we cannot depend on init_db() alone.
+#
+# _schema_ready is an in-process flag — worthless on Vercel, where every cold
+# start is a brand-new process. Without a DB-persisted marker, ensure_schema()'s
+# full migration/backfill battery (schema create_all, column backfills, shortlist
+# dedupe, ownership/interview-state backfills — a dozen+ statements) re-runs on
+# EVERY cold start, burning real Active CPU for no reason since it's a no-op
+# after the first genuine run. SCHEMA_VERSION below is checked against a row in
+# app_settings (which survives across processes) so it actually runs once.
 _schema_lock = asyncio.Lock()
 _schema_ready = False
+SCHEMA_MARKER_KEY = "schema_migration_version"
+SCHEMA_VERSION = "3"  # bump this whenever a new one-time step is added to ensure_schema()
+
+
+async def _get_schema_marker() -> str | None:
+    """Cheap read-only check; returns None on a fresh DB (app_settings doesn't exist yet)."""
+    try:
+        async with engine.connect() as conn:
+            result = await conn.exec_driver_sql(
+                f"SELECT value FROM app_settings WHERE key = '{SCHEMA_MARKER_KEY}'"
+            )
+            row = result.first()
+            return row[0] if row else None
+    except Exception:
+        return None
+
+
+async def _set_schema_marker() -> None:
+    try:
+        async with engine.connect() as conn:
+            if _is_postgres:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            existing = await conn.exec_driver_sql(
+                f"SELECT 1 FROM app_settings WHERE key = '{SCHEMA_MARKER_KEY}'"
+            )
+            if existing.first():
+                await conn.exec_driver_sql(
+                    f"UPDATE app_settings SET value = '{SCHEMA_VERSION}', "
+                    f"updated_at = CURRENT_TIMESTAMP WHERE key = '{SCHEMA_MARKER_KEY}'"
+                )
+            else:
+                await conn.exec_driver_sql(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES "
+                    f"('{SCHEMA_MARKER_KEY}', '{SCHEMA_VERSION}', CURRENT_TIMESTAMP)"
+                )
+            if not _is_postgres:
+                await conn.commit()
+    except Exception:
+        logger.warning("Failed to persist schema migration marker", exc_info=True)
 
 
 async def _dedupe_and_reconcile_in_session(db: AsyncSession) -> None:
@@ -388,7 +435,9 @@ async def _ensure_interview_state_backfill() -> None:
 
 
 async def ensure_schema() -> None:
-    """Create tables and backfill any missing columns. Idempotent; runs once per process.
+    """Create tables and backfill any missing columns. Idempotent; runs once per DB
+    (tracked via a DB-persisted marker, not just the in-process _schema_ready flag —
+    see SCHEMA_VERSION above), so a Vercel cold start doesn't redo it.
 
     Each statement runs in AUTOCOMMIT so one failure can't abort the rest (a shared
     transaction would poison every later statement after the first error)."""
@@ -397,6 +446,9 @@ async def ensure_schema() -> None:
         return
     async with _schema_lock:
         if _schema_ready:
+            return
+        if await _get_schema_marker() == SCHEMA_VERSION:
+            _schema_ready = True
             return
         _import_models()
         await _ensure_interview_round_values()
@@ -596,6 +648,7 @@ async def ensure_schema() -> None:
         await _ensure_interview_state_backfill()
 
         _schema_ready = True
+        await _set_schema_marker()
 
 
 async def init_db() -> None:
