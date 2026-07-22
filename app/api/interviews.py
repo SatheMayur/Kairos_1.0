@@ -6,7 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.api.deps import get_db, get_current_user, require_role
 from app.security import SessionUser
-from app.models.interview import Interview, InterviewStatus, InterviewRound
+from app.models.interview import (
+    Interview,
+    InterviewStatus,
+    InterviewRound,
+)
 from app.models.candidate import Candidate
 from app.models.job import Job
 from app.schemas.interview import InterviewCreate, InterviewRead, InterviewUpdate
@@ -17,6 +21,13 @@ from app.services.scheduling import (
 )
 from app.models.outreach import OutreachChannel
 from app.utils.logging import get_logger
+from app.services.interview_status import (
+    apply_manual_interview_status,
+    build_interview_counts,
+    decide_interview_action,
+    mark_interview_completed,
+    mark_interview_no_show,
+)
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 logger = get_logger(__name__)
@@ -29,14 +40,16 @@ class InterviewDirect(InterviewCreate):
 
 
 @router.post("", response_model=InterviewRead, status_code=status.HTTP_201_CREATED)
-async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
+async def create_interview_direct(
+    payload: InterviewDirect, db: AsyncSession = Depends(get_db),
+    user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
     """Admin endpoint — create a pre-confirmed or completed interview directly."""
     from datetime import datetime
     iv = Interview(
         candidate_id=payload.candidate_id,
         job_id=payload.job_id,
         round=payload.round,
-        status=payload.status,
         duration_minutes=payload.duration_minutes or 30,
         interviewer_name=payload.interviewer_name,
         interviewer_email=payload.interviewer_email,
@@ -44,6 +57,14 @@ async def create_interview_direct(payload: InterviewDirect, db: AsyncSession = D
     )
     if payload.scheduled_at:
         iv.scheduled_at = datetime.fromisoformat(payload.scheduled_at)
+    # Reuse the shared status-transition rules (same ones update_interview/
+    # log_interview_outcome use) instead of re-deriving confirmation_status
+    # and the *_at timestamps here — keeps this path in sync with future
+    # changes to the state machine and gives it a real audit trail actor.
+    apply_manual_interview_status(
+        iv, payload.status, actor=user.username,
+        reason=f"Interview created directly with status {payload.status.value}",
+    )
     db.add(iv)
     await db.flush()
     # Auto-add to Google Calendar (face-to-face only; never raises)
@@ -157,6 +178,15 @@ async def list_interviews(
     return result.scalars().all()
 
 
+@router.get("/counts")
+async def interview_counts(
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
+):
+    interviews = (await db.execute(select(Interview))).scalars().all()
+    return build_interview_counts(interviews)
+
+
 @router.get("/awaiting-outcome")
 async def interviews_awaiting_outcome(
     db: AsyncSession = Depends(get_db),
@@ -164,19 +194,18 @@ async def interviews_awaiting_outcome(
 ):
     """Interviews that already happened but whose result hasn't been recorded.
 
-    Powers the "Awaiting Outcome" action queue on the Interviews page: COMPLETED
-    interviews with no outcome yet, on still-active jobs and undecided pipelines
-    (same rule as the morning brief). Enriched with candidate name + job title so
-    the UI can offer one-click Hired / Next-round / Rejected / No-show.
+    Powers the "Awaiting Outcome" action queue on the Interviews page. A row can
+    appear here either because it is a legacy COMPLETED interview without an
+    outcome, or because a confirmed scheduled interview time has passed and the
+    recruiter has not recorded attendance/result yet.
     """
     from app.models.shortlist import ShortlistEntry
     from app.services.interview_calendar import interview_outcome_pending
 
     ivs = (await db.execute(
-        select(Interview).where(
-            Interview.status == InterviewStatus.COMPLETED,
-            Interview.outcome.is_(None),
-        ).order_by(Interview.scheduled_at)
+        select(Interview)
+        .where(Interview.outcome.is_(None))
+        .order_by(Interview.scheduled_at)
     )).scalars().all()
     if not ivs:
         return []
@@ -223,9 +252,58 @@ async def update_interview(
     _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
 ):
     interview = await _get_or_404(interview_id, db)
-    for field, value in payload.model_dump(exclude_none=True).items():
+    data = payload.model_dump(exclude_none=True)
+    requested_status = data.pop("status", None)
+    requested_confirmation = data.pop("candidate_confirmation_status", None)
+    for field, value in data.items():
         setattr(interview, field, value)
+    if requested_status is not None:
+        # Status is authoritative: apply_manual_interview_status derives the
+        # matching confirmation state, so an explicit candidate_confirmation_status
+        # sent alongside a new status is ignored rather than silently overriding
+        # it into a combination (e.g. COMPLETED + PENDING) the rest of the app
+        # doesn't expect.
+        apply_manual_interview_status(interview, requested_status)
+    elif requested_confirmation is not None:
+        interview.candidate_confirmation_status = (
+            requested_confirmation.value
+            if hasattr(requested_confirmation, "value")
+            else str(requested_confirmation)
+        )
     return interview
+
+
+class InterviewDecisionRequest(BaseModel):
+    candidate_response_text: Optional[str] = None
+    candidate_message_id: Optional[str] = None
+    ai_reply_allowed: bool = True
+    human_takeover: bool = False
+    recruiter_typing: bool = False
+
+
+@router.post("/{interview_id}/decision")
+async def decide_interview(
+    interview_id: int,
+    payload: InterviewDecisionRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(get_current_user),
+):
+    """Advisory only — classifies a candidate reply and returns the suggested
+    action (MARK_CONFIRMED, MARK_CANCELLED, ...). Does NOT mutate the interview
+    or commit anything. A human/recruiter (or a future caller) must apply the
+    returned action explicitly via the mark_interview_*/apply_manual_interview_status
+    helpers before it takes effect — this endpoint intentionally never auto-acts
+    on candidate-facing state.
+    """
+    interview = await _get_or_404(interview_id, db)
+    return decide_interview_action(
+        interview=interview,
+        candidate_response_text=payload.candidate_response_text,
+        candidate_message_id=payload.candidate_message_id,
+        ai_reply_allowed=payload.ai_reply_allowed,
+        human_takeover=payload.human_takeover,
+        recruiter_typing=payload.recruiter_typing,
+    )
 
 
 class InterviewOutcome(BaseModel):
@@ -262,13 +340,12 @@ async def log_interview_outcome(
     if not interview:
         raise HTTPException(status_code=404, detail="Interview not found")
 
-    # NO_SHOW is its own terminal interview state (feeds the no-show analytics
-    # that used to under-count because everything was logged COMPLETED); every
-    # other outcome means the interview actually happened → COMPLETED.
-    interview.status = (
-        InterviewStatus.NO_SHOW if payload.outcome == "NO_SHOW"
-        else InterviewStatus.COMPLETED
-    )
+    # NO_SHOW is its own terminal interview state. Every other outcome is the
+    # recruiter/attendance evidence that the interview actually occurred.
+    if payload.outcome == "NO_SHOW":
+        mark_interview_no_show(interview, reason="Recruiter marked candidate as no-show")
+    else:
+        mark_interview_completed(interview, reason="Recruiter logged interview outcome")
     interview.outcome = payload.outcome   # the fact "recruiter submitted a result"
     if payload.notes:
         interview.notes = payload.notes

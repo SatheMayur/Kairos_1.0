@@ -1,7 +1,7 @@
 """Post-interview automation — close the loop after scheduled interviews.
 
 Two jobs:
-  1. CONFIRMED interviews past grace period → mark COMPLETED, email recruiter to log outcome
+  1. CONFIRMED interviews past grace period → ask recruiter to log the outcome
   2. PROPOSED slots with no confirmation after 48 h → send a slot-nudge to candidate
 """
 import json
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.candidate import Candidate
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import CandidateConfirmationStatus, Interview, InterviewStatus
 from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachLog, OutreachType
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
@@ -23,7 +23,7 @@ from app.utils.logging import get_logger
 logger = get_logger(__name__)
 settings = get_settings()
 
-OUTCOME_GRACE_HOURS = 2   # mark COMPLETED this many hours after interview ends
+OUTCOME_GRACE_HOURS = 2   # ask for outcome this many hours after interview ends
 NO_CONFIRM_HOURS = 48     # nudge after this many hours without slot confirmation
 
 RECRUITER_EMAIL = "kirti@kgirdharlal.com"
@@ -32,14 +32,21 @@ RECRUITER_EMAIL = "kirti@kgirdharlal.com"
 async def process_completed_interviews(db: AsyncSession) -> dict:
     """Auto-advance overdue interviews and nudge candidates with unconfirmed slots.
 
-    Returns {auto_completed, slot_nudges_sent}.
+    Returns {outcome_requests_sent, slot_nudges_sent}.
     """
     now = datetime.utcnow()
-    auto_completed = slot_nudges_sent = 0
+    outcome_requests_sent = slot_nudges_sent = 0
 
-    # ── 1. Mark overdue CONFIRMED interviews as COMPLETED ──────────────────────
+    # ── 1. Ask recruiter for outcomes on overdue confirmed interviews ──────────
     res = await db.execute(
-        select(Interview).where(Interview.status == InterviewStatus.CONFIRMED)
+        select(Interview).where(
+            Interview.status.in_([
+                InterviewStatus.CONFIRMED,
+                InterviewStatus.RESCHEDULED_CONFIRMED,
+            ]),
+            Interview.candidate_confirmation_status == CandidateConfirmationStatus.CONFIRMED.value,
+            Interview.outcome.is_(None),
+        )
     )
     for interview in res.scalars().all():
         if not interview.scheduled_at:
@@ -47,9 +54,8 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
         end_time = interview.scheduled_at + timedelta(minutes=interview.duration_minutes)
         if now < end_time + timedelta(hours=OUTCOME_GRACE_HOURS):
             continue
-
-        interview.status = InterviewStatus.COMPLETED
-        auto_completed += 1
+        if interview.outcome_requested_at:
+            continue
 
         # Roll shortlist entry back to PENDING so recruiter sees it
         sl_res = await db.execute(
@@ -61,11 +67,9 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
             )
         )
         entry = sl_res.scalar_one_or_none()
-        # Keep the candidate at INTERVIEW_SCHEDULED — do NOT reset to PENDING.
-        # Resetting erased that they ever reached the interview stage (breaking
-        # the funnel) and dumped interviewed people back into the "fresh review"
-        # pile. The pending outcome is tracked off the Interview record
-        # (interviews_awaiting_outcome), not by downgrading the pipeline status.
+        # Keep the candidate at INTERVIEW_SCHEDULED. Time passing is not evidence
+        # that the interview happened; the pending outcome is tracked off the
+        # Interview record and resolved only when the recruiter logs attendance.
 
         # Fetch names for the notification
         c_res = await db.execute(
@@ -103,14 +107,22 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
                 role=job.title,
                 priority="HIGH",
             )
+            interview.outcome_requested_at = now
+            outcome_requests_sent += 1
             logger.info(
-                "Interview %d COMPLETED — recruiter notified (candidate=%d %s)",
+                "Interview %d needs outcome — recruiter notified (candidate=%d %s)",
                 interview.id, candidate.id, candidate.name,
             )
 
     # ── 2. Nudge candidates who haven't confirmed their slot after 48 h ────────
     res2 = await db.execute(
-        select(Interview).where(Interview.status == InterviewStatus.PROPOSED)
+        select(Interview).where(
+            Interview.status.in_([
+                InterviewStatus.PROPOSED,
+                InterviewStatus.AWAITING_CONFIRMATION,
+            ]),
+            Interview.candidate_confirmation_status == CandidateConfirmationStatus.PENDING.value,
+        )
     )
     for interview in res2.scalars().all():
         age_hours = (now - interview.created_at).total_seconds() / 3600
@@ -171,6 +183,8 @@ If none of these times work, simply reply and we will find a better slot.
 Best regards,
 HR Team | {job.company or 'K. Girdharlal International'}""",
         )
+        interview.confirmation_attempt_count = (interview.confirmation_attempt_count or 0) + 1
+        interview.last_confirmation_request_at = now
         slot_nudges_sent += 1
         logger.info(
             "Slot nudge sent — interview %d candidate=%d %s",
@@ -196,4 +210,8 @@ HR Team | {job.company or 'K. Girdharlal International'}""",
             except Exception:
                 pass
 
-    return {"auto_completed": auto_completed, "slot_nudges_sent": slot_nudges_sent}
+    return {
+        "auto_completed": 0,
+        "outcome_requests_sent": outcome_requests_sent,
+        "slot_nudges_sent": slot_nudges_sent,
+    }

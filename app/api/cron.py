@@ -189,7 +189,8 @@ async def cron_schedule():
 
     from datetime import timedelta
     from app.models.wa_connection import WaConnection
-    from app.models.interview import Interview, InterviewStatus
+    from app.models.interview import CandidateConfirmationStatus, Interview, InterviewStatus
+    from app.services.interview_status import OPEN_INTERVIEW_STATUSES, TERMINAL_INTERVIEW_STATUSES
     from app.services.scheduling import propose_interview_slots
 
     proposed = 0
@@ -217,22 +218,15 @@ async def cron_schedule():
                 select(Interview).where(
                     Interview.candidate_id == entry.candidate_id,
                     Interview.job_id == entry.job_id,
+                    Interview.status.in_([
+                        InterviewStatus.CONFIRMED,
+                        InterviewStatus.RESCHEDULED_CONFIRMED,
+                    ]),
+                    Interview.candidate_confirmation_status == CandidateConfirmationStatus.CONFIRMED.value,
                     Interview.scheduled_at.isnot(None),
                 )
             )).scalars().first()
             if confirmed:
-                # Common sense: a dated interview that already happened is DONE, not
-                # "upcoming". If it's past its end (+2h grace) and still CONFIRMED,
-                # mark it COMPLETED so it surfaces as "log the outcome" instead of
-                # sitting in the upcoming-interviews list forever. Either way the
-                # candidate reached the interview stage, so the pipeline entry is
-                # INTERVIEW_SCHEDULED (outcome-pending is tracked off the interview).
-                if confirmed.status == InterviewStatus.CONFIRMED and confirmed.scheduled_at:
-                    end_time = confirmed.scheduled_at + timedelta(
-                        minutes=confirmed.duration_minutes or 30
-                    )
-                    if datetime.utcnow() >= end_time + timedelta(hours=2):
-                        confirmed.status = InterviewStatus.COMPLETED
                 entry.status = ShortlistStatus.INTERVIEW_SCHEDULED
                 already += 1
                 continue
@@ -243,10 +237,24 @@ async def cron_schedule():
                 select(Interview).where(
                     Interview.candidate_id == entry.candidate_id,
                     Interview.job_id == entry.job_id,
-                    Interview.status.in_([InterviewStatus.PROPOSED, InterviewStatus.RESCHEDULED]),
+                    Interview.status.in_(list(OPEN_INTERVIEW_STATUSES)),
                 )
             )).scalars().first()
             if pending_iv:
+                already += 1
+                continue
+
+            # Candidate already went through an interview for this job (completed,
+            # no-show, declined, cancelled, or expired) — don't auto re-propose.
+            # Re-engaging them is a deliberate recruiter decision, not a cron default.
+            past_iv = (await db.execute(
+                select(Interview).where(
+                    Interview.candidate_id == entry.candidate_id,
+                    Interview.job_id == entry.job_id,
+                    Interview.status.in_(list(TERMINAL_INTERVIEW_STATUSES)),
+                )
+            )).scalars().first()
+            if past_iv:
                 already += 1
                 continue
 
@@ -334,8 +342,8 @@ async def cron_post_interview():
             result = await process_completed_interviews(db)
             await db.commit()
             logger.info(
-                "[CRON/post-interview] completed=%d nudges=%d",
-                result["auto_completed"], result["slot_nudges_sent"],
+                "[CRON/post-interview] outcome_requests=%d nudges=%d",
+                result.get("outcome_requests_sent", 0), result["slot_nudges_sent"],
             )
             return {"ran_at": datetime.utcnow().isoformat() + "Z", **result}
         except Exception as exc:

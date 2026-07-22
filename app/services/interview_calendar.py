@@ -5,7 +5,14 @@ actual face-to-face interviews only.
 """
 from __future__ import annotations
 
-from app.models.interview import Interview, InterviewRound, InterviewStatus
+from datetime import datetime
+
+from app.models.interview import CandidateConfirmationStatus, Interview, InterviewRound, InterviewStatus
+from app.services.interview_status import (
+    CONFIRMED_INTERVIEW_STATUSES,
+    OPEN_INTERVIEW_STATUSES,
+    confirmation_status,
+)
 
 FACE_TO_FACE_ROUNDS = {
     InterviewRound.FACE_TO_FACE,
@@ -16,9 +23,12 @@ FACE_TO_FACE_ROUNDS = {
 
 def is_face_to_face_interview(interview: Interview) -> bool:
     return bool(
-        interview.status == InterviewStatus.CONFIRMED
+        interview.status in CONFIRMED_INTERVIEW_STATUSES
+        and confirmation_status(interview) == CandidateConfirmationStatus.CONFIRMED.value
         and interview.scheduled_at
         and interview.round in FACE_TO_FACE_ROUNDS
+        and getattr(interview, "cancelled_at", None) is None
+        and getattr(interview, "completed_at", None) is None
     )
 
 
@@ -36,12 +46,6 @@ def is_face_to_face_calendar_event(event: dict) -> bool:
 # ── "Needs your attention" business rules — pure workflow state, no dates ──────
 
 # An interview that still occupies the pipeline (recruiter/candidate mid-flow).
-OPEN_INTERVIEW_STATUSES = {
-    InterviewStatus.PROPOSED,
-    InterviewStatus.CONFIRMED,
-    InterviewStatus.RESCHEDULED,
-}
-
 # Pipeline states where the recruiter has already decided — nothing to act on.
 _CLOSED_PIPELINE = {
     "SELECTED", "REJECTED", "OFFER_SENT", "HIRED", "JOINED",
@@ -53,24 +57,31 @@ def _status_value(status) -> str:
     return str(getattr(status, "value", status) or "").upper()
 
 
-def interview_outcome_pending(interview, *, pipeline_status=None, job_status=None) -> bool:
+def interview_outcome_pending(interview, *, pipeline_status=None, job_status=None, now=None) -> bool:
     """TRUE only while the recruiter still owes an outcome for this interview.
 
     State-based, never date-based:
-      - interview COMPLETED and outcome NOT submitted (interview.outcome is NULL)
+      - interview COMPLETED and outcome NOT submitted (legacy/backfilled rows)
+      - OR confirmed interview whose scheduled time has passed and outcome is NULL
       - the candidate's pipeline hasn't already been decided elsewhere
         (selected/rejected/hired/joined/dropped → nothing left to act on)
       - the job is still active (closed/paused jobs need no action)
     """
-    if interview.status != InterviewStatus.COMPLETED:
-        return False
     if getattr(interview, "outcome", None):
         return False
     if pipeline_status is not None and _status_value(pipeline_status) in _CLOSED_PIPELINE:
         return False
     if job_status is not None and _status_value(job_status) != "ACTIVE":
         return False
-    return True
+    if interview.status == InterviewStatus.COMPLETED:
+        return True
+    now = now or datetime.utcnow()
+    return bool(
+        interview.status in CONFIRMED_INTERVIEW_STATUSES
+        and confirmation_status(interview) == CandidateConfirmationStatus.CONFIRMED.value
+        and getattr(interview, "scheduled_at", None)
+        and interview.scheduled_at < now
+    )
 
 
 def needs_interview_scheduling(entry_status, pair_interviews, job_status=None) -> bool:

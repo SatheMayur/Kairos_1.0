@@ -15,13 +15,17 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.candidate import Candidate
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import Interview
 from app.models.job import Job, JobStatus
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
 from app.models.wa_connection import WaConnection
 from app.models.daily_plan import DailyPlan
-from app.services.interview_calendar import is_face_to_face_interview
+from app.services.interview_calendar import (
+    FACE_TO_FACE_ROUNDS,
+    interview_outcome_pending,
+    is_face_to_face_interview,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +56,11 @@ async def build_situation(db: AsyncSession) -> dict:
     )).scalars().all()
     todays_interviews = sum(1 for i in todays_interview_rows if is_face_to_face_interview(i))
 
-    awaiting_outcome_rows = (await db.execute(
-        select(Interview).where(
-            Interview.status == InterviewStatus.CONFIRMED,
-            Interview.scheduled_at < now,
-        )
-    )).scalars().all()
-    awaiting_outcome = sum(1 for i in awaiting_outcome_rows if is_face_to_face_interview(i))
+    all_interview_rows = (await db.execute(select(Interview))).scalars().all()
+    awaiting_outcome = sum(
+        1 for i in all_interview_rows
+        if i.round in FACE_TO_FACE_ROUNDS and interview_outcome_pending(i, now=now)
+    )
 
     new_candidates = (await db.execute(
         select(func.count()).select_from(Candidate).where(Candidate.created_at >= yesterday)

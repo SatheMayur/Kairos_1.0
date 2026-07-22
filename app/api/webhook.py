@@ -826,7 +826,12 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                     and_(
                         Interview.candidate_id == candidate.id,
                         Interview.job_id == entry.job_id,
-                        Interview.status == InterviewStatus.PROPOSED,
+                        Interview.status.in_([
+                            InterviewStatus.PROPOSED,
+                            InterviewStatus.AWAITING_CONFIRMATION,
+                            InterviewStatus.RESCHEDULED,
+                            InterviewStatus.RESCHEDULE_REQUESTED,
+                        ]),
                     )
                 ).order_by(Interview.created_at.desc())
             )
@@ -844,7 +849,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                             # IST slot string -> store UTC-naive (matches the UI /
                             # calendar which read scheduled_at as UTC).
                             interview.scheduled_at = ist_to_utc(datetime.strptime(clean, "%A, %d %B %Y %I:%M %p"))
-                        interview.status = InterviewStatus.CONFIRMED
+                        from app.services.interview_status import mark_interview_confirmed
+                        mark_interview_confirmed(
+                            interview,
+                            scheduled_at=interview.scheduled_at,
+                            source="WHATSAPP",
+                            response_text=body_text,
+                        )
                         if interview.round == InterviewRound.SCREENING:
                             interview.round = InterviewRound.FACE_TO_FACE
                         interview.location = get_settings().office_address
@@ -1062,7 +1073,14 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                     and_(
                         Interview.candidate_id == candidate.id,
                         Interview.job_id == entry.job_id,
-                        Interview.status.in_([InterviewStatus.PROPOSED, InterviewStatus.CONFIRMED]),
+                        Interview.status.in_([
+                            InterviewStatus.PROPOSED,
+                            InterviewStatus.AWAITING_CONFIRMATION,
+                            InterviewStatus.CONFIRMED,
+                            InterviewStatus.RESCHEDULED,
+                            InterviewStatus.RESCHEDULE_REQUESTED,
+                            InterviewStatus.RESCHEDULED_CONFIRMED,
+                        ]),
                     )
                 )
             )

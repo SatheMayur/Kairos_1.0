@@ -15,11 +15,15 @@ import logging
 
 from app.config import get_settings
 from app.models.candidate import Candidate
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import Interview
 from app.models.job import Job
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.wa_queue import WAQueue, WAQueueStatus
-from app.services.interview_calendar import is_face_to_face_interview
+from app.services.interview_calendar import (
+    FACE_TO_FACE_ROUNDS,
+    interview_outcome_pending,
+    is_face_to_face_interview,
+)
 from app.utils.interview_format import utc_to_ist
 
 logger = logging.getLogger(__name__)
@@ -120,13 +124,11 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
     dq_summary = analyze_candidates(all_cands, bounced_ids)["summary"]
 
     # Interviews that already happened but have no logged outcome yet
-    awaiting_outcome_res = await db.execute(
-        select(Interview).where(
-            Interview.status == InterviewStatus.CONFIRMED,
-            Interview.scheduled_at < now,
-        )
+    awaiting_outcome_res = await db.execute(select(Interview))
+    awaiting_outcome = sum(
+        1 for i in awaiting_outcome_res.scalars().all()
+        if i.round in FACE_TO_FACE_ROUNDS and interview_outcome_pending(i, now=now)
     )
-    awaiting_outcome = sum(1 for i in awaiting_outcome_res.scalars().all() if is_face_to_face_interview(i))
 
     # ── Build email body ─────────────────────────────────────────────────────
     date_str = now.strftime("%A, %d %B %Y")
@@ -180,7 +182,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
         followups = (fu.get("followup1_sent", 0) + fu.get("followup2_sent", 0)) if isinstance(fu, dict) and "error" not in fu else 0
         reminders = _n("reminders", "reminders_sent") or 0
         pi = run_results.get("post_interview") or {}
-        wrapped = pi.get("auto_completed", 0) if isinstance(pi, dict) and "error" not in pi else 0
+        outcome_requests = pi.get("outcome_requests_sent", 0) if isinstance(pi, dict) and "error" not in pi else 0
 
         did_items = "".join(
             f"<li style='margin-bottom:4px'>{txt}</li>" for txt in [
@@ -188,7 +190,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
                 f"Sent first contact to <b>{contacted}</b> shortlisted candidate(s){_channel_note}",
                 f"Sent <b>{followups}</b> follow-up message(s) to people who hadn't replied",
                 f"Sent <b>{reminders}</b> interview reminder(s)",
-                f"Wrapped up <b>{wrapped}</b> finished interview(s)",
+                f"Requested outcomes for <b>{outcome_requests}</b> finished interview(s)",
             ]
         )
         sections.append(f"""

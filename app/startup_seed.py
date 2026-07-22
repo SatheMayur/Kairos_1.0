@@ -8,7 +8,12 @@ import logging
 from datetime import datetime
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.interview import Interview, InterviewStatus, InterviewRound
+from app.models.interview import (
+    CandidateConfirmationStatus,
+    Interview,
+    InterviewStatus,
+    InterviewRound,
+)
 from app.models.job import Job, JobStatus
 from app.models.candidate import Candidate, CandidateSource
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
@@ -295,10 +300,15 @@ async def seed_if_empty(session: AsyncSession) -> None:
         cid = cands_map.get(cname)
         jid = jobs_map.get(jtitle)
         if cid and jid:
+            scheduled_at = datetime.fromisoformat(sched)
             session.add(Interview(
                 candidate_id=cid, job_id=jid,
                 round=rnd, status=st,
-                scheduled_at=datetime.fromisoformat(sched),
+                candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
+                scheduled_at=scheduled_at,
+                confirmed_at=scheduled_at,
+                completed_at=scheduled_at if st == InterviewStatus.COMPLETED else None,
+                attendance_marked=True if st == InterviewStatus.COMPLETED else None,
                 duration_minutes=dur,
                 interviewer_name="Kirti Chand",
                 notes=notes,

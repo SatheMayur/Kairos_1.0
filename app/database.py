@@ -1,5 +1,6 @@
 """SQLAlchemy async engine, session factory, and Base."""
 import asyncio
+import logging
 import os
 import re
 
@@ -9,6 +10,7 @@ from sqlalchemy.pool import NullPool
 from app.config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 # Neon provides two URLs:
 #   DATABASE_URL         = pooled (PgBouncer) — incompatible with SQLAlchemy prepared statements
@@ -306,8 +308,83 @@ async def _ensure_interview_round_values() -> None:
         async with engine.connect() as conn:
             conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             await conn.exec_driver_sql("ALTER TYPE interviewround ADD VALUE IF NOT EXISTS 'FACE_TO_FACE'")
+            for value in (
+                "DRAFT",
+                "AWAITING_CONFIRMATION",
+                "RESCHEDULE_REQUESTED",
+                "RESCHEDULED_CONFIRMED",
+                "DECLINED",
+                "EXPIRED",
+            ):
+                await conn.exec_driver_sql(
+                    f"ALTER TYPE interviewstatus ADD VALUE IF NOT EXISTS '{value}'"
+                )
     except Exception:
-        pass
+        logger.warning("Failed to add new interview enum values (will retry next startup)", exc_info=True)
+
+
+async def _ensure_interview_state_backfill() -> None:
+    """Backfill interview confirmation/lifecycle columns on existing rows."""
+    try:
+        async with engine.connect() as conn:
+            if _is_postgres:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+
+            await conn.exec_driver_sql(
+                """
+                UPDATE interviews
+                SET candidate_confirmation_status = CASE
+                    WHEN status IN ('CONFIRMED','RESCHEDULED_CONFIRMED','COMPLETED','NO_SHOW') THEN 'CONFIRMED'
+                    WHEN status = 'DECLINED' THEN 'DECLINED'
+                    WHEN status = 'EXPIRED' THEN 'EXPIRED'
+                    WHEN status = 'RESCHEDULE_REQUESTED' THEN 'RESCHEDULE_REQUESTED'
+                    WHEN status = 'CANCELLED' THEN 'CANCELLED'
+                    ELSE 'PENDING'
+                END
+                WHERE candidate_confirmation_status IS NULL
+                """
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET proposed_at = created_at "
+                "WHERE proposed_at IS NULL AND status IN "
+                "('PROPOSED','AWAITING_CONFIRMATION','RESCHEDULED','RESCHEDULE_REQUESTED')"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET confirmed_at = COALESCE(updated_at, scheduled_at, created_at) "
+                "WHERE confirmed_at IS NULL AND status IN ('CONFIRMED','RESCHEDULED_CONFIRMED','COMPLETED','NO_SHOW')"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET completed_at = COALESCE(updated_at, scheduled_at, created_at) "
+                "WHERE completed_at IS NULL AND status = 'COMPLETED'"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET no_show_at = COALESCE(updated_at, scheduled_at, created_at) "
+                "WHERE no_show_at IS NULL AND status = 'NO_SHOW'"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET cancelled_at = COALESCE(updated_at, created_at) "
+                "WHERE cancelled_at IS NULL AND status = 'CANCELLED'"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET declined_at = COALESCE(updated_at, created_at) "
+                "WHERE declined_at IS NULL AND status = 'DECLINED'"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET expired_at = COALESCE(updated_at, created_at) "
+                "WHERE expired_at IS NULL AND status = 'EXPIRED'"
+            )
+            await conn.exec_driver_sql(
+                "UPDATE interviews SET confirmation_attempt_count = 0 "
+                "WHERE confirmation_attempt_count IS NULL"
+            )
+            if not _is_postgres:
+                await conn.commit()
+    except Exception:
+        logger.warning(
+            "Interview state backfill did not complete — some rows may keep "
+            "NULL candidate_confirmation_status/lifecycle timestamps until next startup",
+            exc_info=True,
+        )
 
 
 async def ensure_schema() -> None:
@@ -448,6 +525,27 @@ async def ensure_schema() -> None:
                 ],
                 "interviews": [
                     "ALTER TABLE interviews ADD COLUMN outcome VARCHAR(20)",
+                    "ALTER TABLE interviews ADD COLUMN candidate_confirmation_status VARCHAR(32)",
+                    "ALTER TABLE interviews ADD COLUMN proposed_start_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN proposed_end_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN proposed_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN confirmed_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN completed_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN cancelled_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN declined_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN expired_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN no_show_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN reschedule_requested_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN outcome_requested_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN confirmation_attempt_count INTEGER",
+                    "ALTER TABLE interviews ADD COLUMN last_confirmation_request_at TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN confirmation_message_id VARCHAR(160)",
+                    "ALTER TABLE interviews ADD COLUMN confirmation_source VARCHAR(40)",
+                    "ALTER TABLE interviews ADD COLUMN candidate_response_text TEXT",
+                    "ALTER TABLE interviews ADD COLUMN candidate_response_timestamp TIMESTAMP",
+                    "ALTER TABLE interviews ADD COLUMN message_delivery_status VARCHAR(40)",
+                    "ALTER TABLE interviews ADD COLUMN calendar_event_id VARCHAR(160)",
+                    "ALTER TABLE interviews ADD COLUMN attendance_marked BOOLEAN",
                 ],
                 "resume_docs": [
                     "ALTER TABLE resume_docs ADD COLUMN file_path VARCHAR(512)",
@@ -495,6 +593,7 @@ async def ensure_schema() -> None:
 
         # Ownership backfill runs on BOTH dialects, after columns exist.
         await _ensure_conversation_ownership_backfill()
+        await _ensure_interview_state_backfill()
 
         _schema_ready = True
 

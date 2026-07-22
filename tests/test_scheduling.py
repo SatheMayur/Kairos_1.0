@@ -4,7 +4,12 @@ import pytest_asyncio
 from datetime import datetime, timedelta
 from app.models.candidate import Candidate, CandidateSource
 from app.models.job import Job
-from app.models.interview import Interview, InterviewRound, InterviewStatus
+from app.models.interview import (
+    CandidateConfirmationStatus,
+    Interview,
+    InterviewRound,
+    InterviewStatus,
+)
 from app.services.scheduling import (
     propose_interview_slots,
     confirm_interview_slot,
@@ -93,6 +98,7 @@ async def test_reminders_sent_for_upcoming(candidate, job, db_session):
         candidate_id=candidate.id,
         job_id=job.id,
         status=InterviewStatus.CONFIRMED,
+        candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
         scheduled_at=datetime.utcnow() + timedelta(hours=12),
         reminder_sent=False,
     )
@@ -110,6 +116,7 @@ async def test_reminders_not_sent_twice(candidate, job, db_session):
         candidate_id=candidate.id,
         job_id=job.id,
         status=InterviewStatus.CONFIRMED,
+        candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
         scheduled_at=datetime.utcnow() + timedelta(hours=12),
         reminder_sent=True,  # already sent
     )

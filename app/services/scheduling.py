@@ -11,7 +11,12 @@ from datetime import datetime, timedelta
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from app.models.interview import Interview, InterviewStatus, InterviewRound
+from app.models.interview import (
+    CandidateConfirmationStatus,
+    Interview,
+    InterviewStatus,
+    InterviewRound,
+)
 from app.models.candidate import Candidate
 from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachType
@@ -19,6 +24,7 @@ from app.config import get_settings
 from app.services.outreach import send_outreach
 from app.utils.interview_format import ist_to_utc
 from app.utils.logging import get_logger
+from app.services.interview_status import mark_interview_confirmed
 
 logger = get_logger(__name__)
 
@@ -71,11 +77,15 @@ async def propose_interview_slots(
         job_id=job.id,
         round=round,
         status=InterviewStatus.PROPOSED,
+        candidate_confirmation_status=CandidateConfirmationStatus.PENDING.value,
         duration_minutes=_SLOT_DURATION_MINUTES,
         interviewer_name=interviewer_name,
         interviewer_email=interviewer_email,
         confirmation_token=token,
         proposed_slots=json.dumps(slot_strs),
+        proposed_at=datetime.utcnow(),
+        confirmation_attempt_count=1,
+        last_confirmation_request_at=datetime.utcnow(),
     )
     db.add(interview)
     await db.flush()
@@ -115,7 +125,12 @@ async def confirm_interview_slot(
         logger.warning("Invalid confirmation token: %s", token)
         return None
 
-    if interview.status not in (InterviewStatus.PROPOSED, InterviewStatus.RESCHEDULED):
+    if interview.status not in (
+        InterviewStatus.PROPOSED,
+        InterviewStatus.AWAITING_CONFIRMATION,
+        InterviewStatus.RESCHEDULED,
+        InterviewStatus.RESCHEDULE_REQUESTED,
+    ):
         logger.info("Interview %d already %s", interview.id, interview.status)
         return interview
 
@@ -133,8 +148,13 @@ async def confirm_interview_slot(
     except ValueError:
         scheduled_at = datetime.utcnow() + timedelta(days=2)
 
-    interview.status = InterviewStatus.CONFIRMED
-    interview.scheduled_at = scheduled_at
+    mark_interview_confirmed(
+        interview,
+        scheduled_at=scheduled_at,
+        source="LINK",
+        confirmation_message_id=token,
+        response_text=f"Candidate selected slot #{selected_slot_index + 1}: {chosen}",
+    )
     # In-person interview: record the office address (no Meet link).
     interview.location = get_settings().office_address
 
@@ -153,6 +173,7 @@ async def send_interview_reminders(db: AsyncSession) -> int:
     result = await db.execute(
         select(Interview).where(
             Interview.status == InterviewStatus.CONFIRMED,
+            Interview.candidate_confirmation_status == CandidateConfirmationStatus.CONFIRMED.value,
             Interview.reminder_sent.is_(False),
             Interview.scheduled_at >= now,
             Interview.scheduled_at <= window_end,

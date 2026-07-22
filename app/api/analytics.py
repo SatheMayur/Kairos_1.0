@@ -8,8 +8,9 @@ from app.security import SessionUser
 from app.models.candidate import Candidate, CandidateSource
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.outreach import OutreachLog, OutreachChannel, OutreachStatus
-from app.models.interview import Interview, InterviewStatus
+from app.models.interview import Interview
 from app.models.job import Job
+from app.services.interview_status import build_interview_counts
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -30,7 +31,9 @@ async def get_true_counts(db: AsyncSession = Depends(get_db), _user: SessionUser
     jobs_total = await _count(select(func.count()).select_from(Job))
     jobs_active = await _count(select(func.count()).select_from(Job).where(Job.status == JobStatus.ACTIVE))
     shortlist_total = await _count(select(func.count()).select_from(ShortlistEntry))
-    interviews_total = await _count(select(func.count()).select_from(Interview))
+    interviews = (await db.execute(select(Interview))).scalars().all()
+    interview_buckets = build_interview_counts(interviews)
+    interviews_total = interview_buckets["total_records"]
 
     sl_by_status = {
         (s.value if hasattr(s, "value") else str(s)): n
@@ -61,6 +64,7 @@ async def get_true_counts(db: AsyncSession = Depends(get_db), _user: SessionUser
         "shortlist_by_status": sl_by_status,
         "interviews": interviews_total,
         "interviews_by_status": iv_by_status,
+        "interview_buckets": interview_buckets,
         "outreach_total": sum(ol_by_status.values()),
         "outreach_by_status": ol_by_status,
         "email_configured": bool(settings.smtp_password or settings.apps_script_web_app_url),
@@ -207,10 +211,11 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db), _user: Sess
     # ── Interview stats ──────────────────────────────────────────────────────
     iv_res = await db.execute(select(Interview))
     interviews = iv_res.scalars().all()
-    iv_total     = len(interviews)
-    iv_confirmed = sum(1 for i in interviews if i.status == InterviewStatus.CONFIRMED)
-    iv_completed = sum(1 for i in interviews if i.status == InterviewStatus.COMPLETED)
-    iv_no_show   = sum(1 for i in interviews if i.status == InterviewStatus.NO_SHOW)
+    interview_buckets = build_interview_counts(interviews)
+    iv_total = interview_buckets["total_records"]
+    iv_confirmed = interview_buckets["confirmed_upcoming"]
+    iv_completed = interview_buckets["completed"]
+    iv_no_show = interview_buckets["no_show"]
 
     # ── Score distribution ───────────────────────────────────────────────────
     all_scores = [e.score for e in entries if e.score is not None]

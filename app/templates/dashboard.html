@@ -166,7 +166,10 @@ const STATUS_OPTIONS=['SHORTLISTED','PENDING','CONTACTED','INTERESTED','NOT_INTE
 const CALENDAR_ROUNDS=new Set(['FACE_TO_FACE','HR','FINAL']);
 
 function isCalendarInterview(i){
-  return !!(i&&i.status==='CONFIRMED'&&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round));
+  return !!(i&&['CONFIRMED','RESCHEDULED_CONFIRMED'].includes(i.status)
+    &&(i.candidate_confirmation_status||'CONFIRMED')==='CONFIRMED'
+    &&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round)
+    &&!i.completed_at&&!i.cancelled_at);
 }
 
 // Funnel stages in order
@@ -262,8 +265,9 @@ async function loadDashboard(){
     // PROPOSED slot the candidate hasn't accepted is NOT a scheduled interview;
     // a CONFIRMED slot whose date has passed needs wrapping up, not counting as
     // "upcoming". This is why the headline differs from the Interviews page total.
-    const ivUpcomingConfirmed=interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()>=nowMs).length;
-    const ivAwaitingConfirm=interviews.filter(i=>i.status==='PROPOSED').length;
+    const ivBuckets=counts&&counts.interview_buckets?counts.interview_buckets:null;
+    const ivUpcomingConfirmed=ivBuckets?ivBuckets.confirmed_upcoming:interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()>=nowMs).length;
+    const ivAwaitingConfirm=ivBuckets?ivBuckets.awaiting_confirmation:interviews.filter(i=>['PROPOSED','AWAITING_CONFIRMATION'].includes(i.status)&&(i.candidate_confirmation_status||'PENDING')==='PENDING').length;
     const ivToWrapUp=interviews.filter(i=>isCalendarInterview(i)&&toDateUTC(i.scheduled_at).getTime()<nowMs).length;
 
     setKPI('kpi-jobs',activeJobs);

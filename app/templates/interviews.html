@@ -14,10 +14,10 @@
 
 <!-- KPIs -->
 <div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:20px">
-  <div class="kpi yellow"><div class="kpi-label">Proposed</div><div class="kpi-value" id="kpi-proposed">–</div></div>
-  <div class="kpi green"><div class="kpi-label">Confirmed</div><div class="kpi-value" id="kpi-confirmed">–</div></div>
-  <div class="kpi blue"><div class="kpi-label">Completed</div><div class="kpi-value" id="kpi-completed">–</div></div>
-  <div class="kpi red"><div class="kpi-label">Cancelled</div><div class="kpi-value" id="kpi-cancelled">–</div></div>
+  <div class="kpi yellow"><div class="kpi-label">Awaiting Confirmation</div><div class="kpi-value" id="kpi-awaiting">–</div></div>
+  <div class="kpi green"><div class="kpi-label">Confirmed Upcoming</div><div class="kpi-value" id="kpi-confirmed">–</div></div>
+  <div class="kpi blue"><div class="kpi-label">Interview Today</div><div class="kpi-value" id="kpi-today">–</div></div>
+  <div class="kpi red"><div class="kpi-label">Completed</div><div class="kpi-value" id="kpi-completed">–</div></div>
   <div class="kpi purple"><div class="kpi-label">Total</div><div class="kpi-value" id="kpi-total">–</div></div>
 </div>
 
@@ -46,10 +46,15 @@
       <select id="istatus-filter" onchange="loadInterviews()" class="filter-select">
         <option value="">All</option>
         <option value="PROPOSED">Proposed</option>
+        <option value="AWAITING_CONFIRMATION">Awaiting Confirmation</option>
         <option value="CONFIRMED">Confirmed</option>
+        <option value="RESCHEDULE_REQUESTED">Reschedule Requested</option>
+        <option value="RESCHEDULED_CONFIRMED">Rescheduled Confirmed</option>
         <option value="COMPLETED">Completed</option>
         <option value="CANCELLED">Cancelled</option>
+        <option value="DECLINED">Declined</option>
         <option value="NO_SHOW">No Show</option>
+        <option value="EXPIRED">Expired</option>
       </select>
     </div>
     <div class="filter-group">
@@ -160,7 +165,7 @@
 
 {% block scripts %}
 <script>
-const ISTAT_COLORS={PROPOSED:'badge-yellow',CONFIRMED:'badge-green',COMPLETED:'badge-blue',CANCELLED:'badge-red',RESCHEDULED:'badge-grey',NO_SHOW:'badge-red'};
+const ISTAT_COLORS={DRAFT:'badge-grey',PROPOSED:'badge-yellow',AWAITING_CONFIRMATION:'badge-yellow',CONFIRMED:'badge-green',RESCHEDULE_REQUESTED:'badge-purple',RESCHEDULED:'badge-grey',RESCHEDULED_CONFIRMED:'badge-green',COMPLETED:'badge-blue',CANCELLED:'badge-red',DECLINED:'badge-red',NO_SHOW:'badge-red',EXPIRED:'badge-grey'};
 const ROUND_COLORS={FACE_TO_FACE:'badge-green',SCREENING:'badge-blue',TECHNICAL:'badge-purple',HR:'badge-yellow',FINAL:'badge-green'};
 // Calendar policy (same as Google Calendar + dashboard): face-to-face stages only
 const CALENDAR_ROUNDS=new Set(['FACE_TO_FACE','HR','FINAL']);
@@ -168,7 +173,8 @@ const CALENDAR_ROUNDS=new Set(['FACE_TO_FACE','HR','FINAL']);
 function renderFtfCalendar(all,candMap,jobMap){
   const now=Date.now();
   const items=all
-    .filter(i=>i.status==='CONFIRMED'&&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round)
+    .filter(i=>['CONFIRMED','RESCHEDULED_CONFIRMED'].includes(i.status)&&i.scheduled_at&&CALENDAR_ROUNDS.has(i.round)
+      &&(i.candidate_confirmation_status||'CONFIRMED')==='CONFIRMED'
       &&toDateUTC(i.scheduled_at).getTime()>=now-3600000)
     .sort((a,b)=>toDateUTC(a.scheduled_at)-toDateUTC(b.scheduled_at));
   const card=document.getElementById('ftf-cal-card');
@@ -251,9 +257,9 @@ async function initSelects(){
 async function loadInterviews(){
   const status=document.getElementById('istatus-filter').value;
   const round=document.getElementById('iround-filter').value;
-  let all,allJobs;
+  let all,allJobs,counts;
   try{
-    [all,allJobs]=await Promise.all([api('/api/v1/interviews?limit=1000'),api('/api/v1/jobs?limit=100')]);
+    [all,allJobs,counts]=await Promise.all([api('/api/v1/interviews?limit=1000'),api('/api/v1/jobs?limit=100'),api('/api/v1/interviews/counts')]);
   }catch(e){
     document.getElementById('iv-table-body').innerHTML=
       `<div class="empty-state"><p>Couldn't load interviews: ${esc(e.message)}</p><button class="btn btn-secondary btn-sm" onclick="loadInterviews()" style="margin-top:10px">Retry</button></div>`;
@@ -271,7 +277,13 @@ async function loadInterviews(){
   renderFtfCalendar(all,candMap,jobMap);
 
   // KPIs with animation
-  const kpis={proposed:all.filter(i=>i.status==='PROPOSED').length,confirmed:all.filter(i=>i.status==='CONFIRMED').length,completed:all.filter(i=>i.status==='COMPLETED').length,cancelled:all.filter(i=>i.status==='CANCELLED').length,total:all.length};
+  const kpis={
+    awaiting:counts.awaiting_confirmation||0,
+    confirmed:counts.confirmed_upcoming||0,
+    today:counts.interview_today||0,
+    completed:counts.completed||0,
+    total:counts.total_records||all.length
+  };
   Object.entries(kpis).forEach(([k,v])=>{
     const el=document.getElementById('kpi-'+k);
     const prev=_prevKPIs[k]??null;
@@ -312,14 +324,15 @@ async function loadInterviews(){
         <td>
           <select class="badge ${ISTAT_COLORS[i.status]||'badge-grey'}" onchange="updateInterview(${i.id},this.value)"
             style="background:transparent;border:none;cursor:pointer;font-size:10.5px;font-weight:600;outline:none;padding:2px 6px">
-            ${['PROPOSED','CONFIRMED','COMPLETED','CANCELLED','RESCHEDULED','NO_SHOW'].map(s=>`<option value="${s}" ${s===i.status?'selected':''} style="background:var(--bg-surface);color:var(--text-primary)">${s}</option>`).join('')}
+            ${['PROPOSED','AWAITING_CONFIRMATION','CONFIRMED','RESCHEDULE_REQUESTED','RESCHEDULED_CONFIRMED','COMPLETED','CANCELLED','DECLINED','NO_SHOW','EXPIRED'].map(s=>`<option value="${s}" ${s===i.status?'selected':''} style="background:var(--bg-surface);color:var(--text-primary)">${s}</option>`).join('')}
           </select>
+          ${i.candidate_confirmation_status?`<div style="font-size:10px;color:var(--text-muted);margin-top:3px">${esc(i.candidate_confirmation_status)}</div>`:''}
         </td>
         <td>${i.location?`<span style="font-size:11px;color:var(--text-secondary)" title="${esc(i.location)}">📍 In person</span>`:'<span style="color:var(--text-dim);font-size:11px">In person</span>'}</td>
         <td class="tr-action">
           <div class="flex gap-2">
             ${i.confirmation_token?`<button class="btn btn-secondary btn-sm" onclick="copyConfirmLink('${esc(i.confirmation_token)}')" title="Copy confirm link">📋</button>`:''}
-            ${(i.status==='CONFIRMED'||(i.status==='COMPLETED'&&!i.outcome))?`<button class="btn btn-primary btn-sm" onclick="showOutcomeModal(${i.id},'${esc(c?c.name:'Candidate')}','${esc(j?j.title:'Role')}')">✓ Outcome</button>`:''}
+            ${((['CONFIRMED','RESCHEDULED_CONFIRMED'].includes(i.status))||(i.status==='COMPLETED'&&!i.outcome))?`<button class="btn btn-primary btn-sm" onclick="showOutcomeModal(${i.id},'${esc(c?c.name:'Candidate')}','${esc(j?j.title:'Role')}')">✓ Outcome</button>`:''}
             ${i.outcome?`<span class="badge badge-green" style="font-size:10px" title="Result logged">${esc(i.outcome.replace(/_/g,' '))}</span>`:''}
             ${i.reminder_sent?'<span class="badge badge-grey" style="font-size:10px">Reminded</span>':''}
           </div>

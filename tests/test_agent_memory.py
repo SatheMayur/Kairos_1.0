@@ -4,7 +4,12 @@ from datetime import datetime, timedelta
 import pytest
 
 from app.models.candidate import Candidate, CandidateSource
-from app.models.interview import Interview, InterviewRound, InterviewStatus
+from app.models.interview import (
+    CandidateConfirmationStatus,
+    Interview,
+    InterviewRound,
+    InterviewStatus,
+)
 from app.models.job import Job, JobStatus
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.conversation import Conversation
@@ -112,6 +117,7 @@ async def test_morning_brief_calendar_shows_only_face_to_face_interviews(db_sess
             job_id=job.id,
             round=InterviewRound.SCREENING,
             status=InterviewStatus.CONFIRMED,
+            candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
             scheduled_at=when,
         ),
         Interview(
@@ -119,6 +125,7 @@ async def test_morning_brief_calendar_shows_only_face_to_face_interviews(db_sess
             job_id=job.id,
             round=InterviewRound.FACE_TO_FACE,
             status=InterviewStatus.CONFIRMED,
+            candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
             scheduled_at=when + timedelta(hours=1),
         ),
     ])
