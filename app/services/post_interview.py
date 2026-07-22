@@ -1,8 +1,11 @@
 """Post-interview automation — close the loop after scheduled interviews.
 
-Two jobs:
+Three jobs:
   1. CONFIRMED interviews past grace period → ask recruiter to log the outcome
-  2. PROPOSED slots with no confirmation after 48 h → send a slot-nudge to candidate
+  2. PROPOSED slots with no confirmation → re-nudge every 48h, up to
+     MAX_CONFIRMATION_ATTEMPTS total (the initial proposal counts as attempt 1)
+  3. Slots that exhausted all attempts + one more silent 48h window → EXPIRED,
+     so cron_schedule() stops treating the candidate as still in play
 """
 import json
 from datetime import datetime, timedelta
@@ -14,8 +17,9 @@ from app.config import get_settings
 from app.models.candidate import Candidate
 from app.models.interview import CandidateConfirmationStatus, Interview, InterviewStatus
 from app.models.job import Job
-from app.models.outreach import OutreachChannel, OutreachLog, OutreachType
+from app.models.outreach import OutreachChannel, OutreachType
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
+from app.services.interview_status import mark_interview_expired, should_expire_interview
 from app.services.outreach import queue_email_direct, send_outreach
 from app.utils.interview_format import utc_to_ist
 from app.utils.logging import get_logger
@@ -23,8 +27,9 @@ from app.utils.logging import get_logger
 logger = get_logger(__name__)
 settings = get_settings()
 
-OUTCOME_GRACE_HOURS = 2   # ask for outcome this many hours after interview ends
-NO_CONFIRM_HOURS = 48     # nudge after this many hours without slot confirmation
+OUTCOME_GRACE_HOURS = 2          # ask for outcome this many hours after interview ends
+NO_CONFIRM_HOURS = 48            # gap between confirmation nudges (and after the last one, before expiry)
+MAX_CONFIRMATION_ATTEMPTS = 3    # the initial proposal is attempt 1; at most 2 nudges follow
 
 RECRUITER_EMAIL = "kirti@kgirdharlal.com"
 
@@ -32,10 +37,10 @@ RECRUITER_EMAIL = "kirti@kgirdharlal.com"
 async def process_completed_interviews(db: AsyncSession) -> dict:
     """Auto-advance overdue interviews and nudge candidates with unconfirmed slots.
 
-    Returns {outcome_requests_sent, slot_nudges_sent}.
+    Returns {outcome_requests_sent, slot_nudges_sent, interviews_expired}.
     """
     now = datetime.utcnow()
-    outcome_requests_sent = slot_nudges_sent = 0
+    outcome_requests_sent = slot_nudges_sent = interviews_expired = 0
 
     # ── 1. Ask recruiter for outcomes on overdue confirmed interviews ──────────
     res = await db.execute(
@@ -114,7 +119,8 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
                 interview.id, candidate.id, candidate.name,
             )
 
-    # ── 2. Nudge candidates who haven't confirmed their slot after 48 h ────────
+    # ── 2. Re-nudge unconfirmed slots every 48h, up to MAX_CONFIRMATION_ATTEMPTS.
+    #      3. Expire slots that exhausted all attempts + one more silent 48h. ──
     res2 = await db.execute(
         select(Interview).where(
             Interview.status.in_([
@@ -125,21 +131,22 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
         )
     )
     for interview in res2.scalars().all():
-        age_hours = (now - interview.created_at).total_seconds() / 3600
-        if age_hours < NO_CONFIRM_HOURS:
+        attempts_done = interview.confirmation_attempt_count or 0
+        if attempts_done >= MAX_CONFIRMATION_ATTEMPTS:
+            if should_expire_interview(
+                interview, now=now, proposal_expiry=timedelta(hours=NO_CONFIRM_HOURS),
+                maximum_confirmation_attempts=MAX_CONFIRMATION_ATTEMPTS,
+            ):
+                mark_interview_expired(interview)
+                interviews_expired += 1
+                logger.info(
+                    "Interview %d expired — %d attempts, no confirmation",
+                    interview.id, attempts_done,
+                )
             continue
 
-        # Skip if we already sent a nudge for this interview
-        nudge_res = await db.execute(
-            select(OutreachLog).where(
-                and_(
-                    OutreachLog.candidate_id == interview.candidate_id,
-                    OutreachLog.job_id == interview.job_id,
-                    OutreachLog.outreach_type == OutreachType.REMINDER,
-                )
-            )
-        )
-        if nudge_res.scalars().first():
+        last_request = interview.last_confirmation_request_at or interview.created_at
+        if (now - last_request) < timedelta(hours=NO_CONFIRM_HOURS):
             continue
 
         c_res = await db.execute(
@@ -214,4 +221,5 @@ HR Team | {job.company or 'K. Girdharlal International'}""",
         "auto_completed": 0,
         "outcome_requests_sent": outcome_requests_sent,
         "slot_nudges_sent": slot_nudges_sent,
+        "interviews_expired": interviews_expired,
     }

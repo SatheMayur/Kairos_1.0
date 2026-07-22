@@ -614,6 +614,15 @@ def mark_interview_no_show(interview: Interview, *, actor: str = "USER", reason:
     )
 
 
+def mark_interview_expired(interview: Interview, *, actor: str = "SYSTEM", reason: str | None = None) -> None:
+    apply_manual_interview_status(
+        interview,
+        InterviewStatus.EXPIRED,
+        actor=actor,
+        reason=reason or "Candidate did not confirm after all scheduled nudges",
+    )
+
+
 def should_expire_interview(
     interview: Interview,
     *,
@@ -621,10 +630,20 @@ def should_expire_interview(
     proposal_expiry: timedelta = timedelta(hours=48),
     maximum_confirmation_attempts: int = 3,
 ) -> bool:
+    """True once the candidate has been nudged the maximum number of times and
+    the grace window has passed since that *last* nudge (not since the original
+    proposal) — mirrors followup.py's '3 attempts + one more silent gap' rule,
+    so the candidate always gets a fair window to respond to the final nudge.
+    """
     now = now or datetime.utcnow()
+    last_request = (
+        getattr(interview, "last_confirmation_request_at", None)
+        or getattr(interview, "proposed_at", None)
+        or getattr(interview, "created_at", None)
+    )
     return (
         confirmation_status(interview) == CandidateConfirmationStatus.PENDING.value
         and (getattr(interview, "confirmation_attempt_count", 0) or 0) >= maximum_confirmation_attempts
-        and bool(getattr(interview, "proposed_at", None) or getattr(interview, "created_at", None))
-        and now >= (getattr(interview, "proposed_at", None) or interview.created_at) + proposal_expiry
+        and bool(last_request)
+        and now >= last_request + proposal_expiry
     )

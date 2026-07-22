@@ -336,14 +336,15 @@ async def cron_followup():
 @router.post("/post-interview", dependencies=[Depends(_verify_secret)])
 @locked_job("post_interview")
 async def cron_post_interview():
-    """Auto-complete overdue interviews and nudge candidates with unconfirmed slots."""
+    """Request outcomes on overdue interviews, nudge/expire unconfirmed slot proposals."""
     async with AsyncSessionLocal() as db:
         try:
             result = await process_completed_interviews(db)
             await db.commit()
             logger.info(
-                "[CRON/post-interview] outcome_requests=%d nudges=%d",
+                "[CRON/post-interview] outcome_requests=%d nudges=%d expired=%d",
                 result.get("outcome_requests_sent", 0), result["slot_nudges_sent"],
+                result.get("interviews_expired", 0),
             )
             return {"ran_at": datetime.utcnow().isoformat() + "Z", **result}
         except Exception as exc:

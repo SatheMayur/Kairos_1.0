@@ -183,6 +183,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
         reminders = _n("reminders", "reminders_sent") or 0
         pi = run_results.get("post_interview") or {}
         outcome_requests = pi.get("outcome_requests_sent", 0) if isinstance(pi, dict) and "error" not in pi else 0
+        interviews_expired = pi.get("interviews_expired", 0) if isinstance(pi, dict) and "error" not in pi else 0
 
         did_items = "".join(
             f"<li style='margin-bottom:4px'>{txt}</li>" for txt in [
@@ -191,6 +192,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
                 f"Sent <b>{followups}</b> follow-up message(s) to people who hadn't replied",
                 f"Sent <b>{reminders}</b> interview reminder(s)",
                 f"Requested outcomes for <b>{outcome_requests}</b> finished interview(s)",
+                f"Expired <b>{interviews_expired}</b> stale interview proposal(s) after no response",
             ]
         )
         sections.append(f"""
