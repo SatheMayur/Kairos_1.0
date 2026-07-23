@@ -82,48 +82,79 @@ async def test_whatsapp_conversations_infers_name_and_hides_invalid_phone(client
 
 
 @pytest.mark.asyncio
-async def test_no_auto_reply_for_offer_made(client, db_session):
+async def test_no_auto_reply_for_offer_made(monkeypatch):
+    """_handle_inbound() opens its OWN session via app.api.webhook.AsyncSessionLocal
+    — it does NOT go through the `db_session`/`client` fixtures' dependency
+    override, so without this isolated engine it silently hit the real
+    production database. That's exactly what happened on 2026-06-29: this test
+    created a real "Hardik Gandhi" / phone 9876543210 lead and queued (and the
+    bridge actually SENT) a live WhatsApp message from production data — a
+    leak of the same kind as the 2026-07-06 pytest-mock bounce storm.
+    Never call _handle_inbound without pointing AsyncSessionLocal at an
+    isolated engine first."""
+    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+    from app.database import Base, _import_models
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
     from app.models.wa_queue import WAQueue
     from app.api.webhook import _handle_inbound
     from sqlalchemy import select
 
-    # 1. Create a job
-    job = Job(title="Graphic Designer", description="Clean design skills.")
-    db_session.add(job)
-    await db_session.flush()
+    _import_models()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    SessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-    # 2. Create a candidate
-    candidate = Candidate(
-        name="Hardik Gandhi",
-        phone="9876543210",
-        whatsapp="9876543210",
-        source=CandidateSource.MANUAL,
-    )
-    db_session.add(candidate)
-    await db_session.flush()
+    import app.api.webhook as webhook
+    monkeypatch.setattr(webhook, "AsyncSessionLocal", SessionLocal)
 
-    # 3. Create a shortlist entry with status OFFER_SENT
-    entry = ShortlistEntry(
-        candidate_id=candidate.id,
-        job_id=job.id,
-        status=ShortlistStatus.OFFER_SENT,
-        score=85,
-    )
-    db_session.add(entry)
-    await db_session.commit()
+    async def fake_send(to, text, db=None, **kw):
+        raise AssertionError("send_whatsapp must not be called for an OFFER_SENT candidate")
+    monkeypatch.setattr(webhook, "send_whatsapp", fake_send)
 
-    # 4. Trigger inbound webhook message
-    await _handle_inbound(
-        from_jid="919876543210@c.us",
-        body_text="Yes I am interested",
-        session="default",
-        raw_jid="919876543210@c.us",
-        push_name="Hardik",
-        message_id="MSG-OFFER-1"
-    )
+    try:
+        async with SessionLocal() as db:
+            # 1. Create a job
+            job = Job(title="Graphic Designer", description="Clean design skills.")
+            db.add(job)
+            await db.flush()
 
-    # 5. Check WAQueue. There should be NO outgoing messages queued for this candidate!
-    q_res = await db_session.execute(select(WAQueue))
-    queued = q_res.scalars().all()
-    assert len(queued) == 0, f"Expected 0 auto replies, got: {[q.message for q in queued]}"
+            # 2. Create a candidate
+            candidate = Candidate(
+                name="Hardik Gandhi",
+                phone="9876543210",
+                whatsapp="9876543210",
+                source=CandidateSource.MANUAL,
+            )
+            db.add(candidate)
+            await db.flush()
+
+            # 3. Create a shortlist entry with status OFFER_SENT
+            entry = ShortlistEntry(
+                candidate_id=candidate.id,
+                job_id=job.id,
+                status=ShortlistStatus.OFFER_SENT,
+                score=85,
+            )
+            db.add(entry)
+            await db.commit()
+
+        # 4. Trigger inbound webhook message
+        await _handle_inbound(
+            from_jid="919876543210@c.us",
+            body_text="Yes I am interested",
+            session="default",
+            raw_jid="919876543210@c.us",
+            push_name="Hardik",
+            message_id="MSG-OFFER-1"
+        )
+
+        # 5. Check WAQueue. There should be NO outgoing messages queued for this candidate!
+        async with SessionLocal() as db:
+            q_res = await db.execute(select(WAQueue))
+            queued = q_res.scalars().all()
+            assert len(queued) == 0, f"Expected 0 auto replies, got: {[q.message for q in queued]}"
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
