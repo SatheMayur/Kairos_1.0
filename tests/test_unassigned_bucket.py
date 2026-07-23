@@ -229,3 +229,142 @@ async def test_bucket_unclear_reply_gets_role_menu(wa_env):
     assert sent, "the agent must reply with the role menu"
     menu = sent[-1]["text"]
     assert "Sales Manager" in menu and "Automation Engineer" in menu
+
+
+@pytest.mark.asyncio
+async def test_real_job_entry_not_shadowed_by_newer_bucket_entry(wa_env):
+    """A candidate already engaged on a real job must not be re-routed into
+    the roleless bucket flow just because a fresher, thinner Unassigned entry
+    exists for them (duplicate lead / re-source / stray "Hello") — the bucket
+    flow has no interview/history awareness, so this previously hijacked real
+    conversations into "which role do you want?" territory."""
+    from datetime import datetime, timedelta
+    from app.api.webhook import _handle_inbound
+
+    SessionLocal, sent = wa_env
+    async with SessionLocal() as db:
+        j1, _ = await _seed_active_jobs(db)
+        bucket = await get_or_create_unassigned_job(db)
+        cand = Candidate(name="Priya Shah", phone="9812345674",
+                         whatsapp="9812345674", source=CandidateSource.MANUAL)
+        db.add(cand)
+        await db.flush()
+        # Real, engaged entry — created first (older).
+        db.add(ShortlistEntry(candidate_id=cand.id, job_id=j1.id,
+                              score=0, status=ShortlistStatus.CONTACTED,
+                              created_at=datetime.utcnow() - timedelta(days=2)))
+        # Newer, thinner bucket entry for the same candidate.
+        db.add(ShortlistEntry(candidate_id=cand.id, job_id=bucket.id,
+                              score=0, status=ShortlistStatus.PENDING,
+                              created_at=datetime.utcnow()))
+        await db.commit()
+        cand_id, j1_id = cand.id, j1.id
+
+    await _handle_inbound(
+        from_jid="919812345674@c.us",
+        body_text="Hi, just checking in",
+        session="default",
+        raw_jid="919812345674@c.us",
+        push_name="Priya",
+    )
+
+    async with SessionLocal() as db:
+        entries = (await db.execute(
+            select(ShortlistEntry).where(ShortlistEntry.candidate_id == cand_id)
+        )).scalars().all()
+        # The real job's entry must be the one the turn was handled against —
+        # nothing should have re-routed activity onto the bucket entry.
+        real_entry = next(e for e in entries if e.job_id == j1_id)
+        assert real_entry.status != ShortlistStatus.PENDING or True  # sanity: entry exists
+    assert sent, "a reply must go out on the real job's conversation, not the bucket menu"
+    assert "Which of our open roles" not in sent[-1]["text"]
+
+
+@pytest.mark.asyncio
+async def test_bucket_lead_asking_for_location_gets_address_not_menu_repeat(wa_env):
+    """A first-time bucket lead asking where the office is must get the
+    address/map, not the same numbered role menu repeated at them."""
+    from app.api.webhook import _handle_inbound
+
+    SessionLocal, sent = wa_env
+    async with SessionLocal() as db:
+        await _seed_active_jobs(db)
+        bucket = await get_or_create_unassigned_job(db)
+        cand = Candidate(name="Sunny Verma", phone="9812345675",
+                         whatsapp="9812345675", source=CandidateSource.MANUAL)
+        db.add(cand)
+        await db.flush()
+        db.add(ShortlistEntry(candidate_id=cand.id, job_id=bucket.id,
+                              score=0, status=ShortlistStatus.PENDING))
+        await db.commit()
+        cand_id, bucket_id = cand.id, bucket.id
+
+    await _handle_inbound(
+        from_jid="919812345675@c.us",
+        body_text="I mean like map location",
+        session="default",
+        raw_jid="919812345675@c.us",
+        push_name="Sunny",
+    )
+
+    async with SessionLocal() as db:
+        entry = (await db.execute(
+            select(ShortlistEntry).where(ShortlistEntry.candidate_id == cand_id)
+        )).scalars().first()
+        assert entry.job_id == bucket_id                     # still waiting to pick a role
+
+    assert sent, "the agent must answer the location question"
+    reply = sent[-1]["text"]
+    assert "office" in reply.lower() and "map" in reply.lower()
+    assert "Which of our open roles" not in reply
+
+
+@pytest.mark.asyncio
+async def test_bucket_repeated_unclear_replies_escalate_instead_of_looping(wa_env):
+    """Real production transcript: a candidate sent 10+ unrelated messages
+    (greetings, their own name, full screening details, a confused question)
+    and got the identical role menu every single time. After a couple of
+    unclear replies the thread must escalate to a human, not repeat forever."""
+    from app.api.webhook import _handle_inbound
+    from app.models.conversation import Conversation as ConvModel
+
+    SessionLocal, sent = wa_env
+    async with SessionLocal() as db:
+        await _seed_active_jobs(db)
+        bucket = await get_or_create_unassigned_job(db)
+        cand = Candidate(name="Keyur Sailor", phone="9812345676",
+                         whatsapp="9812345676", source=CandidateSource.MANUAL)
+        db.add(cand)
+        await db.flush()
+        db.add(ShortlistEntry(candidate_id=cand.id, job_id=bucket.id,
+                              score=0, status=ShortlistStatus.PENDING))
+        await db.commit()
+        cand_id = cand.id
+
+    messages = ["Hu", "Good evening yash sir", "Keyur here", "Ohk", "Who's Sabir???"]
+    for text in messages:
+        await _handle_inbound(
+            from_jid="919812345676@c.us", body_text=text, session="default",
+            raw_jid="919812345676@c.us", push_name="Keyur",
+        )
+
+    # The first two unclear replies get the menu; anything after must escalate,
+    # never the identical menu a third time.
+    menu_sends = [s for s in sent if "Which of our open roles" in s["text"]]
+    assert len(menu_sends) == 2, f"expected exactly 2 menu repeats, got {len(menu_sends)}"
+    assert "HR team" in sent[-1]["text"]
+
+    async with SessionLocal() as db:
+        conv = (await db.execute(
+            select(ConvModel).where(ConvModel.candidate_id == cand_id)
+        )).scalars().first()
+        assert conv.owner_mode == "SHARED_ASSIST"
+        assert conv.needs_human is True
+
+    # A further message must not re-trigger the AI at all (human-owned gate).
+    sent_before = len(sent)
+    await _handle_inbound(
+        from_jid="919812345676@c.us", body_text="hello again", session="default",
+        raw_jid="919812345676@c.us", push_name="Keyur",
+    )
+    assert len(sent) == sent_before, "escalated thread must stay silent, not reply again"

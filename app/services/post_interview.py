@@ -41,6 +41,7 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
     """
     now = datetime.utcnow()
     outcome_requests_sent = slot_nudges_sent = interviews_expired = 0
+    nudges_blocked_human_owned = 0
 
     # ── 1. Ask recruiter for outcomes on overdue confirmed interviews ──────────
     res = await db.execute(
@@ -158,6 +159,18 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
         if not candidate or not job:
             continue
 
+        # Ownership guard (plan §F.1.5): a human-owned / assisted / escalated
+        # conversation pauses this nudge too — same rule followup.py already
+        # applies. Without it, a recruiter (or the candidate's own reply) can
+        # be talked over by a cron that only looks at elapsed time.
+        from app.services.conversation_policy import candidate_human_held, effective_mode
+        held = await candidate_human_held(db, interview.candidate_id)
+        if held is not None:
+            nudges_blocked_human_owned += 1
+            logger.info("Slot nudge skipped: interview=%d candidate=%d — conversation %d is %s",
+                        interview.id, interview.candidate_id, held.id, effective_mode(held))
+            continue
+
         try:
             slots = json.loads(interview.proposed_slots or "[]")
         except Exception:
@@ -222,4 +235,5 @@ HR Team | {job.company or 'K. Girdharlal International'}""",
         "outcome_requests_sent": outcome_requests_sent,
         "slot_nudges_sent": slot_nudges_sent,
         "interviews_expired": interviews_expired,
+        "nudges_blocked_human_owned": nudges_blocked_human_owned,
     }

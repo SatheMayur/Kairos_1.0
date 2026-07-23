@@ -254,6 +254,18 @@ async def _trace(db, status: str, detail: str):
         logger.warning("inbound trace failed: %s", exc)
 
 
+def _append_turn(conv, in_text: str, out_text: str | None) -> None:
+    """Append one candidate+reply exchange to the thread, capped to the last 20 turns."""
+    from datetime import datetime as _dt
+    now_iso = _dt.utcnow().isoformat()
+    thread = list(conv.history or [])
+    thread.append({"dir": "in", "text": (in_text or "")[:600], "ts": now_iso})
+    if out_text:
+        thread.append({"dir": "out", "text": out_text[:600], "ts": now_iso})
+    conv.history = thread[-20:]
+    conv.updated_at = _dt.utcnow()
+
+
 async def _front_desk(db, phone_10: str, body_text: str, push_name: str | None,
                       raw_jid: str | None = None):
     """HR front desk for people not yet in the system. Like a real employee, it
@@ -473,6 +485,24 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
 
         # Prefer an active entry, but fall back to the most recent entry of ANY
         # status so a genuine reply is never silently dropped on a technicality.
+        #
+        # Among candidates, prefer a REAL (non-bucket) job over the "General
+        # Inquiry (Unassigned)" sentinel, even if the bucket entry is newer.
+        # Without this, a candidate already engaged on a real job — possibly
+        # with an open interview — who gets a second, thinner Unassigned entry
+        # (duplicate lead, re-source, stray "Hello") has that newer entry win
+        # on recency alone, silently routing them into the roleless bucket
+        # flow, which has no interview/history awareness at all.
+        from app.services.unassigned import UNASSIGNED_JOB_TITLE
+        _bucket_job_id = (await db.execute(
+            select(Job.id).where(Job.title == UNASSIGNED_JOB_TITLE)
+        )).scalar_one_or_none()
+
+        def _prefer_real_job(entries: list) -> "ShortlistEntry | None":
+            if not entries:
+                return None
+            return next((e for e in entries if e.job_id != _bucket_job_id), entries[0])
+
         sl_res = await db.execute(
             select(ShortlistEntry)
             .where(
@@ -489,14 +519,14 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             )
             .order_by(ShortlistEntry.created_at.desc())
         )
-        entry = sl_res.scalars().first()
+        entry = _prefer_real_job(sl_res.scalars().all())
         if not entry:
             any_res = await db.execute(
                 select(ShortlistEntry)
                 .where(ShortlistEntry.candidate_id == candidate.id)
                 .order_by(ShortlistEntry.created_at.desc())
             )
-            entry = any_res.scalars().first()
+            entry = _prefer_real_job(any_res.scalars().all())
         if not entry:
             await _trace(db, "NO_ENTRY",
                           f"candidate {candidate.id} ({candidate.name}) has no shortlist entry")
@@ -659,15 +689,88 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 await db.commit()
                 return
 
+            # A first-time lead who hasn't picked a role yet may still
+            # reasonably ask where the office is. Answering that isn't "an
+            # unclear role reply" — resending the identical role menu for it
+            # (the old behaviour) is exactly the "open-jobs spam for unrelated
+            # queries" pattern this bucket flow must not produce.
+            _text_l = (body_text or "").lower()
+            if picked is None and any(
+                w in _text_l for w in
+                ("address", "where is", "location", "how to reach", "how do i reach",
+                 "directions", "office located", "map")
+            ):
+                from app.config import get_settings as _get_settings
+                _addr_s = _get_settings()
+                # Nudge forward without re-listing the whole numbered menu again
+                # — that would just be a smaller version of the same repeat.
+                menu_reminder = (
+                    "\n\nOnce you let me know which role you're interested in, "
+                    "I can share the full details!" if active_jobs else ""
+                )
+                ask = (f"Sure! 📍 Our office is:\n\n{_addr_s.office_address}\n\n"
+                       f"🗺️ Map: {_addr_s.office_maps_url}{menu_reminder}")
+                if not bucket_conv:
+                    bucket_conv = Conversation(candidate_id=candidate.id, job_id=job.id,
+                                               collected={}, history=[], status="ACTIVE")
+                    db.add(bucket_conv)
+                bucket_conv.history = (bucket_conv.history or []) + [
+                    {"dir": "in", "text": body_text[:300], "ts": now_iso},
+                    {"dir": "out", "text": ask[:300], "ts": now_iso},
+                ]
+                await db.flush()
+                await send_whatsapp(reply_to, ask, db=db, conversation_id=bucket_conv.id)
+                await _trace(db, "BUCKET_LOCATION_ANSWERED",
+                             f"candidate {candidate.id} asked for office location while unassigned")
+                await db.commit()
+                return
+
             if not active_jobs:
                 await _trace(db, "NO_ACTIVE_JOBS",
                              f"candidate {candidate.id} waiting in Unassigned; no open roles to offer")
                 return
-            ask = roles_menu_message(active_jobs)
+
             if not bucket_conv:
                 bucket_conv = Conversation(candidate_id=candidate.id, job_id=job.id,
                                            collected={}, history=[], status="ACTIVE")
                 db.add(bucket_conv)
+
+            # Anti-repeat / escalation: a real candidate replied to this exact
+            # menu 10+ times over several days — greetings, their own name,
+            # full screening details, a confused question, an interview
+            # confirmation — and got the identical numbered list every single
+            # time because none of it named a role. Resending forever is not
+            # acceptable; after a couple of unclear replies, stop and hand the
+            # thread to a human instead of repeating.
+            bucket_coll = dict(bucket_conv.collected or {})
+            bucket_asks = int(bucket_coll.get("_bucket_asks", 0))
+            if bucket_asks >= 2:
+                ask = ("No problem — let me connect you with our HR team who can help "
+                       "you directly from here. 🙏")
+                await _trace(db, "BUCKET_ESCALATED",
+                             f"candidate {candidate.id} unclear after {bucket_asks} attempts — handed to HR")
+                bucket_conv.history = (bucket_conv.history or []) + [
+                    {"dir": "in", "text": body_text[:300], "ts": now_iso},
+                    {"dir": "out", "text": ask[:300], "ts": now_iso},
+                ]
+                bucket_conv.needs_human = True
+                await db.flush()
+                await send_whatsapp(reply_to, ask, db=db, conversation_id=bucket_conv.id)
+                from app.services.conversation_policy import (
+                    SHARED_ASSIST as _bucket_shared, transition as _bucket_transition,
+                )
+                try:
+                    await _bucket_transition(db, bucket_conv, _bucket_shared, actor_type="AI",
+                                             reason="bucket_unclear_after_repeated_attempts")
+                except Exception as exc:
+                    logger.warning("SHARED_ASSIST transition failed for bucket conv %d: %s",
+                                   bucket_conv.id, exc)
+                await db.commit()
+                return
+
+            ask = roles_menu_message(active_jobs)
+            bucket_coll["_bucket_asks"] = bucket_asks + 1
+            bucket_conv.collected = bucket_coll
             bucket_conv.history = (bucket_conv.history or []) + [
                 {"dir": "in", "text": body_text[:300], "ts": now_iso},
                 {"dir": "out", "text": ask[:300], "ts": now_iso},
@@ -880,6 +983,124 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 return
             # No active proposal — fall through to AI classification
 
+        # ── Interview-response classification (deterministic, before the AI
+        # agent) ─────────────────────────────────────────────────────────────
+        # A candidate may already have an open interview. Free-text confirm /
+        # decline / reschedule / cancel replies (English or Hinglish) must be
+        # recognized here — previously only a bare "1"/"2"/"3" digit (above)
+        # could confirm a slot, so any natural-language reply fell straight
+        # through to converse() below, which had no interview data at all.
+        from app.models.interview import InterviewStatus as _IStatus
+        from app.services.interview_status import (
+            OPEN_INTERVIEW_STATUSES, apply_manual_interview_status,
+            decide_interview_action, mark_interview_confirmed,
+            mark_interview_reschedule_requested,
+        )
+        candidate_visible_statuses = [s for s in OPEN_INTERVIEW_STATUSES if s != _IStatus.DRAFT]
+        interview_ctx_res = await db.execute(
+            select(Interview).where(
+                and_(
+                    Interview.candidate_id == candidate.id,
+                    Interview.job_id == entry.job_id,
+                    Interview.status.in_(candidate_visible_statuses),
+                )
+            ).order_by(Interview.created_at.desc())
+        )
+        open_interview = interview_ctx_res.scalars().first()
+
+        if open_interview is not None:
+            decision = decide_interview_action(
+                interview=open_interview,
+                candidate_response_text=body_text,
+                candidate_message_id=message_id,
+            )
+            action_kind = decision["action"]
+            interview_first = (candidate.name or "").split()[0] if candidate.name else "there"
+
+            if action_kind == "MARK_CONFIRMED":
+                mark_interview_confirmed(
+                    open_interview, scheduled_at=open_interview.scheduled_at,
+                    source="WHATSAPP", confirmation_message_id=message_id,
+                    response_text=body_text,
+                )
+                if open_interview.round == InterviewRound.SCREENING:
+                    open_interview.round = InterviewRound.FACE_TO_FACE
+                open_interview.location = open_interview.location or get_settings().office_address
+                entry._change_actor = "CANDIDATE"
+                entry._change_reason = f"Candidate confirmed interview via WhatsApp: '{body_text[:60]}'"
+                entry.status = ShortlistStatus.INTERVIEW_CONFIRMED
+                conv.last_intent = "INTERVIEW_ATTENDANCE_CONFIRMATION"
+                reply = ("✅ Confirmed! Here are your interview details:\n\n"
+                         + schedule_block(designation=job.title, scheduled_at=open_interview.scheduled_at)
+                         + "\n\nPlease arrive 10 minutes early. See you then! 👋")
+                _append_turn(conv, body_text, reply)
+                await send_whatsapp(reply_to, reply, db=db, conversation_id=conv.id)
+                from app.services.calendar_invite import send_face_to_face_calendar_invite
+                await send_face_to_face_calendar_invite(open_interview, candidate, job, db=db)
+                await _trace(db, "INTERVIEW_CONFIRMED_FREETEXT",
+                             f"candidate {candidate.id} confirmed via free text: '{body_text[:60]}'")
+                await db.commit()
+                return
+
+            if action_kind == "MARK_DECLINED":
+                apply_manual_interview_status(
+                    open_interview, InterviewStatus.DECLINED, actor="CANDIDATE",
+                    reason=f"Candidate declined via WhatsApp: '{body_text[:60]}'",
+                )
+                entry._change_actor = "CANDIDATE"
+                entry._change_reason = decision["reason"]
+                entry.status = ShortlistStatus.NOT_INTERESTED
+                conv.last_intent = "NOT_INTERESTED"
+                reply = (f"No problem at all, {interview_first} — thank you for letting me know. "
+                         f"I'll keep your profile on file and reach out if a better-suited role comes up. "
+                         f"Wishing you all the best! 🙏")
+                _append_turn(conv, body_text, reply)
+                await send_whatsapp(reply_to, reply, db=db, conversation_id=conv.id)
+                try:
+                    await _conv_transition(db, conv, _MODE_CLOSED, actor_type="AI",
+                                           reason="candidate_declined_interview")
+                except Exception as exc:
+                    logger.warning("Ownership close failed for conv %d: %s", conv.id, exc)
+                await _trace(db, "INTERVIEW_DECLINED",
+                             f"candidate {candidate.id} declined interview via free text")
+                await db.commit()
+                return
+
+            if action_kind in ("MARK_CANCELLED", "MARK_RESCHEDULE_REQUESTED"):
+                if action_kind == "MARK_CANCELLED":
+                    apply_manual_interview_status(
+                        open_interview, InterviewStatus.CANCELLED, actor="CANDIDATE",
+                        reason=f"Candidate cancelled via WhatsApp: '{body_text[:60]}'",
+                    )
+                else:
+                    mark_interview_reschedule_requested(
+                        open_interview, response_text=body_text, source_message_id=message_id,
+                    )
+                entry._change_actor = "CANDIDATE"
+                entry._change_reason = decision["reason"]
+                reply = decision.get("suggested_reply") or (
+                    f"No problem, {interview_first} — could you share a time that works better? "
+                    f"I'll connect you with our HR team to confirm a new slot."
+                )
+                conv.last_intent = "RESCHEDULE"
+                conv.needs_human = True
+                _append_turn(conv, body_text, reply)
+                await send_whatsapp(reply_to, reply, db=db, conversation_id=conv.id)
+                try:
+                    await _conv_transition(db, conv, _MODE_SHARED, actor_type="AI",
+                                           reason=f"interview_{action_kind.lower()}")
+                except Exception as exc:
+                    logger.warning("SHARED_ASSIST transition failed for conv %d: %s", conv.id, exc)
+                await _trace(db, "INTERVIEW_" + action_kind,
+                             f"candidate {candidate.id}: '{body_text[:60]}'")
+                await db.commit()
+                return
+            # SEND_CLARIFICATION / NEEDS_VERIFICATION / NO_ACTION /
+            # MARK_AWAITING_CONFIRMATION / SUGGEST_TO_RECRUITER: not confident
+            # enough to auto-act. Fall through to converse() below, which now
+            # receives this interview's real facts (see interview_* kwargs)
+            # instead of having no idea one exists.
+
         # ── Conversation Agent (multi-turn, with memory) ─────────────────────
         salary_info = "No bar for the right candidate"
         if job.salary_min and job.salary_max:
@@ -918,6 +1139,17 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         )).scalars().all()
         other_active_jobs = [j.title for j in _oa if j.id != job.id and not _is_unassigned(j)]
 
+        # Interview facts for the agent (anti-blindness): `open_interview` was
+        # resolved above by the deterministic interview-response check, which
+        # only reaches this point when it did NOT auto-act — converse() must
+        # still be able to see and talk about the interview accurately.
+        interview_proposed_slots = None
+        if open_interview is not None and not open_interview.scheduled_at and open_interview.proposed_slots:
+            try:
+                interview_proposed_slots = json.loads(open_interview.proposed_slots)
+            except Exception:
+                interview_proposed_slots = None
+
         classification = await converse(
             candidate=candidate,
             job=job,
@@ -928,6 +1160,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             name_trusted=name_trusted,
             job_confirmed=job_confirmed,
             other_active_jobs=other_active_jobs,
+            interview_status=(
+                getattr(open_interview.status, "value", open_interview.status)
+                if open_interview else None
+            ),
+            interview_scheduled_at=(open_interview.scheduled_at if open_interview else None),
+            interview_location=(open_interview.location if open_interview else None),
+            interview_proposed_slots=interview_proposed_slots,
         )
 
         intent = classification.get("intent", "GENERAL")
@@ -1104,10 +1343,21 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 avail_line = (f"You mentioned you're available *{avail}* — noted! "
                               f"If that still works, reply *YES*; or pick another time below.\n\n"
                               if avail else "")
+                # WhatsApp reply document, Step 4: candidates should be told
+                # they're shortlisted and asked if they're available for a
+                # face-to-face interview before slots appear. We keep the
+                # faster system-proposes-3-slots mechanic (rather than the
+                # document's separate "share your preferred date, HR confirms"
+                # round-trip) but fold the shortlisted framing into this same
+                # first message rather than skipping it entirely.
+                shortlisted_line = (
+                    f"Your profile has been shortlisted for the *{job.title}* role! 🎉 "
+                    f"Are you available for a face-to-face interview?\n\n"
+                )
                 _reply_sent = await send_whatsapp(
                     reply_to,
-                    f"{auto_response}\n\n{avail_line}Here are 3 slots for your face-to-face "
-                    f"*{job.title}* interview:\n\n{slot_lines}\n\n"
+                    f"{auto_response}\n\n{shortlisted_line}{avail_line}Here are 3 slots for your "
+                    f"face-to-face *{job.title}* interview:\n\n{slot_lines}\n\n"
                     f"Reply with *1*, *2*, or *3* to confirm your preferred slot.\n\n"
                     + schedule_block(designation=job.title),
                     db=db, origin="AI", conversation_id=conv.id,

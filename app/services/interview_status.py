@@ -258,12 +258,48 @@ def proposed_slot_label(interview: Interview) -> str | None:
     return None
 
 
-_DECLINE_RE = re.compile(r"\b(no|not interested|declin(?:e|ed)|reject|can't attend|cannot attend)\b", re.I)
+# These patterns match plain English AND common Latin-script (Hinglish)
+# transliterations of Hindi — candidates overwhelmingly reply in Hinglish over
+# WhatsApp, and only having English phrases here meant a message like "Kal
+# subah 11:30 baje interview ke liye pahoch jaunga" matched nothing at all.
+# Transliteration spelling varies (pahoch/pahunch/pahonch, aaunga/aunga, ...);
+# this covers the common spellings, not every one — a genuinely fuzzy or
+# LLM-assisted match would be more robust if gaps keep showing up.
+_DECLINE_RE = re.compile(
+    r"\b(no|not interested|declin(?:e|ed)|reject|can't attend|cannot attend|"
+    r"nahi\s+(?:aa(?:unga|ungi)|aa\s+sakta|aa\s+sakti|aa\s+paunga|aa\s+paungi|"
+    r"aa\s+raha|aa\s+rahi|pahoch|pahunch|pahonch)|interested\s+nahi|dilchaspi\s+nahi)\b",
+    re.I,
+)
 _CANCEL_RE = re.compile(r"\b(cancel|cancelled|canceled|call off)\b", re.I)
-_RESCHEDULE_RE = re.compile(r"\b(resched|another time|different time|change (?:the )?time|change (?:the )?date|after \d|tomorrow possible|not available)\b", re.I)
-_AMBIGUOUS_RE = re.compile(r"^\s*(ok|okay|fine|sure|interested|send details|i will check|maybe|let me confirm)\s*[.!]?\s*$", re.I)
-_CONFIRM_RE = re.compile(r"\b(confirm(?:ed)?|will attend|will come|i can attend|i will be there|works for me|scheduled time|mentioned time|given time|yes[, ]+i)\b", re.I)
-_TIME_CONTEXT_RE = re.compile(r"\b(\d{1,2}(:\d{2})?\s*(am|pm)|today|tomorrow|\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|scheduled time|mentioned time|given time)\b", re.I)
+_RESCHEDULE_RE = re.compile(
+    r"\b(resched|another time|different time|change (?:the )?time|change (?:the )?date|"
+    r"after \d|tomorrow possible|not available|"
+    r"koi\s+aur\s+time|dusra\s+time|alag\s+time|dusre\s+din|kisi\s+aur\s+din|"
+    r"time\s+change\s+kar|nahi\s+ho\s+payega|abhi\s+nahi\s+ho\s+payega)\b",
+    re.I,
+)
+_AMBIGUOUS_RE = re.compile(
+    r"^\s*(ok|okay|fine|sure|interested|send details|i will check|maybe|let me confirm|"
+    r"theek hai|thik hai|theek|ji haan)\s*[.!]?\s*$",
+    re.I,
+)
+_CONFIRM_RE = re.compile(
+    r"\b(confirm(?:ed)?|will attend|will come|i can attend|i will be there|works for me|"
+    r"scheduled time|mentioned time|given time|yes[, ]+i|"
+    r"pahoch\s+jaunga|pahoch\s+jaungi|pahunch\s+jaunga|pahunch\s+jaungi|"
+    r"pahonch\s+jaunga|pahonch\s+jaungi|aa\s+jaunga|aa\s+jaungi|aa(?:unga|ungi)|"
+    r"aa\s+raha\s+hoon|aa\s+rahi\s+hoon|zaroor\s+aa(?:unga|ungi)|chala\s+aaunga|"
+    r"chali\s+aaungi|attend\s+kar(?:unga|ungi)|haan\s+aa(?:unga|ungi))\b",
+    re.I,
+)
+_TIME_CONTEXT_RE = re.compile(
+    r"\b(\d{1,2}(:\d{2})?\s*(am|pm)|today|tomorrow|"
+    r"\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|"
+    r"scheduled time|mentioned time|given time|"
+    r"kal|aaj|subah|shaam|dopahar|raat|baje)\b",
+    re.I,
+)
 
 
 def _blank_decision(

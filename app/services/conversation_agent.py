@@ -201,7 +201,10 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
         )
 
     # Address / location / directions question — share it freely (face-to-face interview).
-    if any(w in text for w in ("address", "where is", "location of", "how to reach",
+    # Bare "location" (e.g. "send me location") must trigger this too, not just
+    # "location of" — a candidate asking for THE location wants the map, not
+    # the vaguer city-only LOCATION_QUERY reply below.
+    if any(w in text for w in ("address", "where is", "location", "how to reach",
                                "how do i reach", "directions", "office located", "map")):
         from app.config import get_settings
         _s = get_settings()
@@ -322,6 +325,10 @@ async def converse(
     name_trusted: bool = True,
     job_confirmed: bool = True,
     other_active_jobs: list | None = None,
+    interview_status: str | None = None,
+    interview_scheduled_at=None,
+    interview_location: str | None = None,
+    interview_proposed_slots: list | None = None,
 ) -> dict:
     """Decide intent + craft a context-aware reply, updating collected facts.
 
@@ -423,6 +430,35 @@ async def converse(
         f"Do NOT state *{job.title}* as “their role” unless their own message clearly refers to it."
     )
 
+    # ── Interview context (anti-blindness) ────────────────────────────────────
+    # A deterministic classifier (app.services.interview_status.decide_interview_action)
+    # already looked at this message for an explicit confirm/decline/reschedule/
+    # cancel before this prompt was ever built; converse() only runs when that
+    # check was inconclusive, or the message isn't about the interview at all.
+    # Either way the model must see the interview's real facts — previously it
+    # was never told one existed at all.
+    interview_line = "No interview is currently scheduled or proposed for this candidate — do not imply one exists."
+    if interview_status:
+        when_str = "not yet fixed"
+        if interview_scheduled_at:
+            try:
+                from app.utils.interview_format import utc_to_ist
+                when_str = utc_to_ist(interview_scheduled_at).strftime("%A, %d %B %Y %I:%M %p IST")
+            except Exception:
+                when_str = str(interview_scheduled_at)
+        elif interview_proposed_slots:
+            when_str = "not yet confirmed — proposed options: " + "; ".join(
+                str(s) for s in interview_proposed_slots[:3])
+        interview_line = (
+            f"This candidate has an interview on file — status *{interview_status}*, time: {when_str}, "
+            f"location: {interview_location or _s.office_address}. A separate deterministic check already "
+            f"looked at their latest message for an explicit confirm/decline/reschedule/cancel and found it "
+            f"inconclusive — if their message still seems to be about attending, changing, or cancelling "
+            f"this interview, ask ONE direct clarifying question instead of guessing. If they're only asking "
+            f"a factual question (date/time/location/status), answer it directly from the facts above — "
+            f"never invent a different time."
+        )
+
     prompt = f"""You are a professional HR recruiter assistant for {job.company or 'K. Girdharlal HR'}, \
 a diamond manufacturer in Surat. You are chatting on WhatsApp with {who}. In our system this \
 candidate is currently linked to the *{job.title}* role.
@@ -457,6 +493,7 @@ ONE next thing if needed. Never repeat something you already said earlier in the
 • Google Maps (only with the address): {_s.office_maps_url}
 • Contact person: {_s.hr_contact_name}
 • Candidate source: {source_context}
+• Interview: {interview_line}
 
 You do NOT have data on: transport/bus routes, working hours/shift, benefits, accommodation, exact \
 qualification bar, joining date, or anything not listed above. NEVER invent these. If asked something \
@@ -487,6 +524,9 @@ useful, ask the one thing that helps (e.g. their area for transport).
   profile on {source_label}; invite them to proceed. Do NOT escalate unless they're angry.
 • Unclear message: ask a short clarifying question (salary, location, transport, interview, or job \
   details?) — do NOT send the JD.
+• Interview date/time/location/status ("what time is my interview", "where do I come", "is it still \
+  on", or attendance confirmations our deterministic check found inconclusive): use the Interview line \
+  above only — never guess or invent a date/time/location that isn't there.
 
 ── SCREENING (only when appropriate) ──
 Only AFTER the candidate shows interest, gently collect what's missing: full name, total experience, \
@@ -515,7 +555,7 @@ Candidate's new message:
 
 Return ONLY valid JSON:
 {{
-  "intent": "<GREETING|INTERESTED|NOT_INTERESTED|WHICH_JOB|JD_QUERY|SALARY_QUERY|LOCATION_QUERY|TRANSPORT_QUERY|HOURS_QUERY|EXPERIENCE_QUERY|QUALIFICATION_QUERY|BENEFITS_QUERY|SCHEDULE_QUERY|INTERVIEW_LOCATION|RESCHEDULE|JOB_AVAILABLE|RESUME_RECEIVED|DETAILS_SHARED|COMPANY_QUERY|RECRUITER_IDENTITY|CALL_REQUEST|GENERAL_QUERY|WITHDRAWAL|WRONG_NUMBER|UNCLEAR|ABUSIVE|NEEDS_HR>",
+  "intent": "<GREETING|INTERESTED|NOT_INTERESTED|WHICH_JOB|JD_QUERY|SALARY_QUERY|LOCATION_QUERY|TRANSPORT_QUERY|HOURS_QUERY|EXPERIENCE_QUERY|QUALIFICATION_QUERY|BENEFITS_QUERY|SCHEDULE_QUERY|INTERVIEW_LOCATION|INTERVIEW_ATTENDANCE_CONFIRMATION|RESCHEDULE|JOB_AVAILABLE|RESUME_RECEIVED|DETAILS_SHARED|COMPANY_QUERY|RECRUITER_IDENTITY|CALL_REQUEST|GENERAL_QUERY|WITHDRAWAL|WRONG_NUMBER|UNCLEAR|ABUSIVE|NEEDS_HR>",
   "action": "<ask_info|schedule|answer|close>",
   "reply": "<your short WhatsApp reply, plain text>",
   "should_escalate_to_hr": <true|false>,

@@ -100,6 +100,69 @@ async def test_explicit_confirmation_requires_date_or_time_context(db_session):
 
 
 @pytest.mark.asyncio
+async def test_hinglish_confirmation_is_recognized(db_session):
+    """Candidates overwhelmingly reply in Hinglish, not English — a
+    transliterated confirmation must match just like the English phrasing."""
+    candidate, job = await _candidate_job(db_session)
+    scheduled_at = datetime.utcnow() + timedelta(days=1)
+    interview = Interview(
+        candidate_id=candidate.id,
+        job_id=job.id,
+        status=InterviewStatus.AWAITING_CONFIRMATION,
+        candidate_confirmation_status=CandidateConfirmationStatus.PENDING.value,
+        scheduled_at=scheduled_at,
+        proposed_slots='["22 July 2026 11:30 AM IST"]',
+    )
+
+    decision = decide_interview_action(
+        interview=interview,
+        candidate_response_text="Kal subah 11:30 baje interview ke liye pahoch jaunga",
+        candidate_message_id="wamid.hinglish-confirm",
+    )
+
+    assert decision["action"] == "MARK_CONFIRMED"
+    assert decision["candidate_confirmation_status"] == "CONFIRMED"
+
+
+@pytest.mark.asyncio
+async def test_hinglish_decline_is_not_mistaken_for_confirmation(db_session):
+    candidate, job = await _candidate_job(db_session)
+    interview = Interview(
+        candidate_id=candidate.id,
+        job_id=job.id,
+        status=InterviewStatus.PROPOSED,
+        candidate_confirmation_status=CandidateConfirmationStatus.PENDING.value,
+        proposed_slots='["22 July 2026 11:00 AM IST"]',
+    )
+
+    decision = decide_interview_action(
+        interview=interview,
+        candidate_response_text="Sorry, kal main nahi aa sakta, kuch kaam aa gaya",
+    )
+
+    assert decision["action"] == "MARK_DECLINED"
+
+
+@pytest.mark.asyncio
+async def test_hinglish_reschedule_request_is_recognized(db_session):
+    candidate, job = await _candidate_job(db_session)
+    interview = Interview(
+        candidate_id=candidate.id,
+        job_id=job.id,
+        status=InterviewStatus.PROPOSED,
+        candidate_confirmation_status=CandidateConfirmationStatus.PENDING.value,
+        proposed_slots='["22 July 2026 11:00 AM IST"]',
+    )
+
+    decision = decide_interview_action(
+        interview=interview,
+        candidate_response_text="Kal nahi ho payega, koi aur time de dijiye",
+    )
+
+    assert decision["action"] == "MARK_RESCHEDULE_REQUESTED"
+
+
+@pytest.mark.asyncio
 async def test_reschedule_request_wins_over_bare_no(db_session):
     candidate, job = await _candidate_job(db_session)
     interview = Interview(
