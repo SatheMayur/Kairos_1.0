@@ -94,6 +94,8 @@ _SKILL_TOKENS = [
     "excel", "tableau", "power bi", "sap", "salesforce",
     "html", "css", "git", "linux", "rest api", "graphql",
     "manual testing", "selenium", "jira", "agile", "scrum",
+    "customer service", "guest service", "guest handling", "order taking",
+    "table service", "cash handling", "menu knowledge",
 ]
 
 
@@ -141,12 +143,47 @@ def _split_skill_line(line: str) -> list[str]:
             if p:
                 out.append(p)
     main = re.sub(r"\([^)]*\)", "", line).strip(" .;:")
-    # If the main part is itself a comma list, split it; else keep as one phrase.
-    if "," in main:
-        out = [m.strip() for m in main.split(",") if m.strip()] + out
+    # If the main part is itself a list, split it; else keep as one phrase.
+    if "," in main or re.search(r"\s+(?:and|or)\s+", main, re.I):
+        out = [
+            m.strip()
+            for m in re.split(r",|/|\s+(?:and|or)\s+", main, flags=re.I)
+            if m.strip()
+        ] + out
     elif main:
         out = [main] + out
     return out
+
+
+def _normalize_skills(skills: list[str]) -> list[str]:
+    """Clean parser/LLM skill output into concise, matchable phrases."""
+    normalized: list[str] = []
+    for raw in skills or []:
+        text = re.sub(r"\s+", " ", str(raw or "").strip(" .;:"))
+        if not text:
+            continue
+        for part in _split_skill_line(text):
+            part = re.sub(r"\s+", " ", part.strip(" .;:"))
+            part = re.sub(r"^(?:and|or)\s+", "", part, flags=re.I)
+            part = re.sub(r"\s+skills?$", "", part, flags=re.I)
+            if not part:
+                continue
+            # LLMs sometimes return a full qualification sentence as one skill.
+            # Keep concrete phrases that deterministic matching can use.
+            if len(part.split()) > 7:
+                lower = part.lower()
+                for token in _SKILL_TOKENS:
+                    if re.search(r"\b" + re.escape(token) + r"\b", lower):
+                        normalized.append(token.title() if " " not in token else token)
+                continue
+            normalized.append(part)
+
+    seen: dict[str, str] = {}
+    for skill in normalized:
+        key = skill.lower()
+        if key not in seen and 1 < len(skill) <= 60:
+            seen[key] = skill
+    return list(seen.values())[:20]
 
 
 def _extract_skills_section(text: str) -> list[str]:
@@ -181,13 +218,7 @@ def _extract_skills(text: str) -> list[str]:
     for token in _SKILL_TOKENS:
         if re.search(r"\b" + re.escape(token) + r"\b", lower):
             found.append(token.title() if " " not in token else token)
-    # Case-insensitive dedup, preserve order.
-    seen: dict[str, str] = {}
-    for s in found:
-        k = s.lower()
-        if k not in seen and 1 < len(s) <= 60:
-            seen[k] = s
-    return list(seen.values())[:20]
+    return _normalize_skills(found)
 
 
 def _extract_experience(text: str) -> tuple[Optional[float], Optional[float]]:
@@ -366,8 +397,13 @@ def _extract_title(text: str) -> Optional[str]:
 
 _FRESHER_ALLOWED_RE = re.compile(
     r"freshers?\s+(?:are\s+)?(?:welcome|allowed|eligible|encouraged|may\s+apply|"
-    r"can\s+(?:also\s+)?apply)|open\s+to\s+freshers?|freshers?\s+(?:can|may)\s+also",
+    r"can\s+(?:also\s+)?apply)|open\s+to\s+freshers?|freshers?\s+(?:can|may)\s+also|"
+    r"fresh\s+graduates?",
     re.IGNORECASE)
+_ENTRY_LEVEL_RE = re.compile(
+    r"\b(entry[\s-]?level|no\s+experience\s+(?:required|needed)|0\s*[–\-—to]+\s*1\s+years?)\b",
+    re.IGNORECASE,
+)
 
 
 def _extract_fresher_allowed(text: str):
@@ -375,7 +411,8 @@ def _extract_fresher_allowed(text: str):
 
     Never inferred from experience_min=0 — missing information is not permission.
     """
-    return True if _FRESHER_ALLOWED_RE.search(text or "") else None
+    text = text or ""
+    return True if (_FRESHER_ALLOWED_RE.search(text) or _ENTRY_LEVEL_RE.search(text)) else None
 
 
 def analyze_jd(raw_jd: str) -> JDAnalysisResult:
@@ -434,6 +471,7 @@ async def analyze_jd_smart(raw_jd: str) -> JDAnalysisResult:
         '  "location": city/region string or null.\n'
         '  "education": required education string or null.\n'
         '  "job_type": one of full-time/part-time/contract/internship/remote or null.\n'
+        '  "fresher_allowed": true only if the JD explicitly welcomes freshers or says entry-level, else null.\n'
         '  "description": a 1-2 sentence plain summary of the role.\n\n'
         "Job description:\n\n" + (raw_jd or "")[:6000]
     )
@@ -448,9 +486,13 @@ async def analyze_jd_smart(raw_jd: str) -> JDAnalysisResult:
         skills = data.get("skills") or []
         if isinstance(skills, str):
             skills = [s.strip() for s in skills.split(",") if s.strip()]
+        fresher_allowed = data.get("fresher_allowed")
+        if fresher_allowed is not True:
+            fresher_allowed = _extract_fresher_allowed(raw_jd)
         return JDAnalysisResult(
             title=(data.get("title") or "").strip() or None,
-            skills=[str(s).strip() for s in skills if str(s).strip()][:20],
+            fresher_allowed=fresher_allowed,
+            skills=_normalize_skills([str(s).strip() for s in skills if str(s).strip()]),
             experience_min=_num(data.get("experience_min")),
             experience_max=_num(data.get("experience_max")),
             salary_min=_num(data.get("salary_min")),

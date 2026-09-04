@@ -367,7 +367,7 @@ async def cron_digest():
                 to=settings.digest_recipient_email,
                 subject=subject,
                 body=body,
-                candidate_name="Kirti Chand",
+                candidate_name="HR Team",
                 role="HR Manager",
                 priority="HIGH",
             )
@@ -478,7 +478,7 @@ async def cron_daily():
                     to=settings.digest_recipient_email,
                     subject=subject,
                     body=body,
-                    candidate_name="Kirti Chand",
+                    candidate_name="HR Team",
                     role="HR Manager",
                     priority="HIGH",
                 )

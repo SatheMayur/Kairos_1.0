@@ -377,7 +377,7 @@ async def build_morning_brief(db: AsyncSession, hours: int = 16) -> dict:
     return {
         "generated_at": now.isoformat(),
         "window_hours": hours,
-        "greeting": "Good morning, Kirti!",
+        "greeting": "Good morning, HR Team!",
         "whatsapp": {
             "new_replies": len(wa_replies),
             "items": [{"candidate": names.get(r["candidate_id"], f"#{r['candidate_id']}"),

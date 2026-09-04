@@ -31,7 +31,7 @@ OUTCOME_GRACE_HOURS = 2          # ask for outcome this many hours after intervi
 NO_CONFIRM_HOURS = 48            # gap between confirmation nudges (and after the last one, before expiry)
 MAX_CONFIRMATION_ATTEMPTS = 3    # the initial proposal is attempt 1; at most 2 nudges follow
 
-RECRUITER_EMAIL = "kirti@kgirdharlal.com"
+RECRUITER_EMAIL = settings.digest_recipient_email or settings.email_from_address
 
 
 async def process_completed_interviews(db: AsyncSession) -> dict:
@@ -91,7 +91,7 @@ async def process_completed_interviews(db: AsyncSession) -> dict:
             await queue_email_direct(
                 to=RECRUITER_EMAIL,
                 subject=f"[Log outcome] {candidate.name} — {job.title} interview done",
-                body=f"""Hi Kirti,
+                body=f"""Hi HR Team,
 
 The {interview.round.value} interview for {candidate.name} ({job.title}) was \
 scheduled at {scheduled_str} and should now be complete.
@@ -176,10 +176,11 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
         except Exception:
             slots = []
         slot_lines = "\n".join(f"  • {s}" for s in slots) or "  (see previous email)"
-        confirm_url = (
-            f"{settings.interview_confirmation_base_url_resolved}"
-            f"/api/v1/interviews/confirm/{interview.confirmation_token}"
-        )
+        public_base = settings.public_app_base_url
+        if public_base:
+            confirm_line = f"Confirm your slot here:\n{public_base}/api/v1/interviews/confirm/{interview.confirmation_token}\n\n"
+        else:
+            confirm_line = "Reply with 1, 2, or 3 to confirm your slot.\n\n"
 
         await send_outreach(
             candidate=candidate, job=job,
@@ -195,10 +196,7 @@ and wanted to make sure you received them.
 Available slots:
 {slot_lines}
 
-Confirm your slot here:
-{confirm_url}
-
-If none of these times work, simply reply and we will find a better slot.
+{confirm_line}If none of these times work, simply reply and we will find a better slot.
 
 Best regards,
 HR Team | {job.company or 'K. Girdharlal International'}""",

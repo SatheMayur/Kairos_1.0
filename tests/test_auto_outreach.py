@@ -9,9 +9,11 @@ Rules under test:
   • A real send flips the entry to CONTACTED; re-running is idempotent.
 """
 import pytest
+from sqlalchemy import select
 
 from app.models.candidate import Candidate, CandidateSource
 from app.models.job import Job
+from app.models.resume_doc import ResumeDoc
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
 from app.models.outreach import OutreachChannel
 from app.services.auto_outreach import contact_job_entries, contact_candidate_now
@@ -59,6 +61,43 @@ async def test_contact_job_entries_sends_and_marks_contacted(db_session):
     assert res["sent"] == 1
     assert res["contacted"] == 1
     assert e.status == ShortlistStatus.CONTACTED
+
+
+@pytest.mark.asyncio
+async def test_contact_job_entries_saves_resume_to_bank_after_approach(db_session, monkeypatch):
+    import app.services.resume_capture as resume_capture
+
+    async def fake_download(url):
+        assert url == "https://apna.co/resumes/aarti.txt"
+        text = (
+            "Aarti Resume\n"
+            "Email: aarti.design@gmail.com\n"
+            "Phone: +91 98765 43210\n"
+            "AutoCAD designer resume saved after approach.\n"
+        )
+        return {
+            "ok": True,
+            "file_bytes": text.encode("utf-8"),
+            "filename": "aarti.txt",
+            "content_type": "text/plain",
+        }
+
+    monkeypatch.setattr(resume_capture, "_download_resume_url", fake_download)
+
+    job, c, e = await _setup(db_session, reachable=True)
+    c.source = CandidateSource.APNA
+    c.resume_url = "https://apna.co/resumes/aarti.txt"
+    await db_session.flush()
+
+    res = await contact_job_entries(db_session, job, [e], channel=OutreachChannel.EMAIL)
+    assert res["contacted"] == 1
+    assert res["resumes_saved"] == 1
+
+    doc = (await db_session.execute(select(ResumeDoc))).scalar_one()
+    assert doc.candidate_id == c.id
+    assert doc.source == "APNA"
+    assert "resume saved after approach" in doc.text
+    assert doc.file_path.startswith("/static/resumes/")
 
 
 @pytest.mark.asyncio

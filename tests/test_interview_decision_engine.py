@@ -125,6 +125,30 @@ async def test_hinglish_confirmation_is_recognized(db_session):
 
 
 @pytest.mark.asyncio
+async def test_extend_slot_timing_phrasing_is_recognized_as_reschedule(db_session):
+    """Live incident: 'Please can you extend my slot timings to 20 july 11:00
+    AM please' was never recognized as a reschedule request at all — it fell
+    through to the AI, which promised to 'check with HR' and then repeated
+    that same stall for a week."""
+    candidate, job = await _candidate_job(db_session)
+    interview = Interview(
+        candidate_id=candidate.id,
+        job_id=job.id,
+        status=InterviewStatus.CONFIRMED,
+        candidate_confirmation_status=CandidateConfirmationStatus.CONFIRMED.value,
+        scheduled_at=datetime(2026, 7, 1, 5, 30),
+        proposed_slots='["Wednesday, 01 July 2026 11:00 AM IST"]',
+    )
+
+    decision = decide_interview_action(
+        interview=interview,
+        candidate_response_text="Please can you extend my slot timings to 20 july 11:00 AM please",
+    )
+
+    assert decision["action"] == "MARK_RESCHEDULE_REQUESTED"
+
+
+@pytest.mark.asyncio
 async def test_hinglish_decline_is_not_mistaken_for_confirmation(db_session):
     candidate, job = await _candidate_job(db_session)
     interview = Interview(

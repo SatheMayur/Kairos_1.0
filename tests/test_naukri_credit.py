@@ -1,9 +1,13 @@
 """Naukri credit protection: idempotency + audit trail (2026-07 credit-burn fix)."""
+import base64
+import time
+
 import pytest
 from sqlalchemy import select
 
 from app.models.candidate import Candidate, CandidateSource
 from app.models.naukri_credit_event import NaukriCreditEvent, CreditAction, CreditOutcome
+from app.models.resume_doc import ResumeDoc
 from app.models.source_usage_transaction import SourceUsageTransaction
 from app.services.naukri_credit import parse_uid, find_known_candidate, log_credit_event
 
@@ -94,3 +98,96 @@ async def test_credit_report_endpoint(client, db_session):
     assert body["events_by_action_outcome"]["CONTACT_UNLOCK:UNLOCKED"] == 1
     # R1 was attempted twice → shows up as a repeated access
     assert any(x["external_uid"] == "R1" for x in body["repeated_access_uids"])
+
+
+async def test_resume_fetch_saves_downloaded_file_to_resume_bank(client, db_session, monkeypatch):
+    import app.api.sourcing as sourcing_api
+
+    cand = Candidate(
+        name="Naukri Resume Candidate",
+        source=CandidateSource.NAUKRI,
+        source_ref="naukri:RESUME1:live-key",
+    )
+    db_session.add(cand)
+    await db_session.flush()
+
+    resume_text = (
+        "Naukri Resume Candidate\n"
+        "Email: resume.candidate@example.com\n"
+        "Phone: +91 98765 43210\n"
+        "Summary: Store this downloaded resume in the Resume Bank.\n"
+    )
+
+    async def fake_queue_resume(key, sid):
+        assert key == "live-key"
+        return {
+            "resume_url": "https://resdex.naukri.com/resume/resume1.txt",
+            "filename": "resume1.txt",
+            "content_type": "text/plain",
+            "file_base64": base64.b64encode(resume_text.encode("utf-8")).decode("ascii"),
+            "size_bytes": len(resume_text.encode("utf-8")),
+        }
+
+    monkeypatch.setattr(sourcing_api, "_last_relay_poll", time.time())
+    monkeypatch.setattr(sourcing_api, "_queue_resume_and_wait", fake_queue_resume)
+
+    resp = await client.post(
+        "/api/v1/sourcing/naukri-resdex/get-resume",
+        json={"candidate_id": cand.id},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["saved_to_resume_bank"] is True
+    assert body["resume_id"]
+    assert body["resume_url"].startswith("/static/resumes/")
+
+    doc = (await db_session.execute(
+        select(ResumeDoc).where(ResumeDoc.id == body["resume_id"])
+    )).scalar_one()
+    assert doc.candidate_id == cand.id
+    assert doc.source == "NAUKRI"
+    assert "Store this downloaded resume" in doc.text
+    assert doc.file_path.startswith("/static/resumes/")
+
+    await db_session.refresh(cand)
+    assert cand.resume_url == doc.file_path
+
+
+async def test_resume_fetch_url_only_still_creates_resume_bank_row(client, db_session, monkeypatch):
+    import app.api.sourcing as sourcing_api
+
+    cand = Candidate(
+        name="URL Only Candidate",
+        source=CandidateSource.NAUKRI,
+        source_ref="naukri:RESUME2:rotated-key",
+        raw_profile="URL Only Candidate profile from Naukri",
+    )
+    db_session.add(cand)
+    await db_session.flush()
+
+    async def fake_queue_resume(key, sid):
+        assert key == "rotated-key"
+        return {"resume_url": "https://resdex.naukri.com/resume/resume2.pdf"}
+
+    monkeypatch.setattr(sourcing_api, "_last_relay_poll", time.time())
+    monkeypatch.setattr(sourcing_api, "_queue_resume_and_wait", fake_queue_resume)
+
+    resp = await client.post(
+        "/api/v1/sourcing/naukri-resdex/get-resume",
+        json={"candidate_id": cand.id},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["saved_to_resume_bank"] is True
+    assert body["resume_url"] == "https://resdex.naukri.com/resume/resume2.pdf"
+
+    doc = (await db_session.execute(
+        select(ResumeDoc).where(ResumeDoc.id == body["resume_id"])
+    )).scalar_one()
+    assert doc.candidate_id == cand.id
+    assert doc.source == "NAUKRI"
+    assert doc.file_path == "https://resdex.naukri.com/resume/resume2.pdf"
+    assert doc.size_bytes == 0
+
+    await db_session.refresh(cand)
+    assert cand.resume_url == doc.file_path

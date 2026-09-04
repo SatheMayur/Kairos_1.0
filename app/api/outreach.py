@@ -21,6 +21,37 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 
+_REAL_SENT_CHANNELS = {
+    OutreachChannel.WHATSAPP,
+    OutreachChannel.EMAIL,
+    OutreachChannel.SMS,
+}
+_PRE_CONTACT_STATUSES = {
+    ShortlistStatus.PENDING,
+    ShortlistStatus.NEW_LEAD,
+    ShortlistStatus.SHORTLISTED,
+}
+
+
+def _mark_entry_contacted_after_send(
+    entry: ShortlistEntry | None,
+    log: OutreachLog,
+    *,
+    actor: str,
+) -> None:
+    """Keep the pipeline in sync with an explicit successful first contact."""
+    if (
+        entry is not None
+        and log.outreach_type == OutreachType.INITIAL_CONTACT
+        and log.status.value == "SENT"
+        and log.channel in _REAL_SENT_CHANNELS
+        and entry.status in _PRE_CONTACT_STATUSES
+    ):
+        entry._change_actor = actor or "SYSTEM"
+        entry._change_reason = f"Initial outreach sent successfully via {log.channel.value}"
+        entry.status = ShortlistStatus.CONTACTED
+
+
 @router.post("/send", response_model=OutreachLogRead)
 async def send_single(
     candidate_id: int,
@@ -40,6 +71,7 @@ async def send_single(
     """
     candidate = await _get_candidate(candidate_id, db)
     job = await _get_job(job_id, db)
+    entry: ShortlistEntry | None = None
 
     if outreach_type == OutreachType.INITIAL_CONTACT:
         from app.models.job import JobStatus
@@ -71,6 +103,7 @@ async def send_single(
         outreach_type=outreach_type,
         db=db,
     )
+    _mark_entry_contacted_after_send(entry, log, actor=getattr(_user, "username", "SYSTEM"))
     return log
 
 

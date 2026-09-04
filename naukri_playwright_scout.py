@@ -27,10 +27,13 @@ candidates AND approaches them via phone/WhatsApp/email.
 """
 
 import asyncio
+import base64
 import json
 import sys
 import time
 import argparse
+import re
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -67,6 +70,7 @@ PENDING_CONTACT_URL = f"{KAIROS_SERVER}/api/v1/sourcing/naukri-resdex/pending-co
 CONTACT_DONE_URL    = f"{KAIROS_SERVER}/api/v1/sourcing/naukri-resdex/contact-done"
 PENDING_RESUME_URL  = f"{KAIROS_SERVER}/api/v1/sourcing/naukri-resdex/pending-resume"
 RESUME_DONE_URL     = f"{KAIROS_SERVER}/api/v1/sourcing/naukri-resdex/resume-done"
+MAX_RESUME_BYTES    = 5 * 1024 * 1024
 
 
 def _kairos_headers(extra=None):
@@ -664,9 +668,25 @@ def post_contact_done(contact_id, phone="", email="", error=None):
         return rsp.read().decode()[:150]
 
 
-def post_resume_done(resume_id, resume_url="", error=None):
-    payload = json.dumps({"resume_id": resume_id, "resume_url": resume_url or "",
-                          "error": error}).encode()
+def post_resume_done(
+    resume_id,
+    resume_url="",
+    error=None,
+    filename=None,
+    content_type=None,
+    file_base64=None,
+    size_bytes=None,
+):
+    payload_obj = {
+        "resume_id": resume_id,
+        "resume_url": resume_url or "",
+        "filename": filename or "",
+        "content_type": content_type or "",
+        "file_base64": file_base64 or "",
+        "size_bytes": size_bytes or 0,
+        "error": error,
+    }
+    payload = json.dumps(payload_obj).encode()
     with kairos_open(RESUME_DONE_URL, data=payload, method="POST", timeout=20,
                      headers={"Content-Type": "application/json"}) as rsp:
         return rsp.read().decode()[:150]
@@ -700,6 +720,50 @@ def _extract_resume_url(cd: dict):
 
 
 # ── One-shot mode ────────────────────────────────────────────────────────────
+def _filename_from_resume_response(resume_url: str, headers: dict) -> str:
+    """Best-effort filename from Content-Disposition or URL path."""
+    cd = (headers or {}).get("content-disposition") or ""
+    m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', cd, flags=re.I)
+    if m:
+        name = urllib.parse.unquote(m.group(1)).strip()
+    else:
+        name = urllib.parse.unquote(urllib.parse.urlparse(resume_url or "").path).rsplit("/", 1)[-1].strip()
+    safe = "".join(ch if ch.isalnum() or ch in "._- " else "_" for ch in name).strip(" ._")
+    return safe[:180]
+
+
+async def download_resume_payload(page, resume_url: str) -> dict:
+    """Download a returned Naukri CV URL using the authenticated browser context."""
+    if not resume_url:
+        return {}
+    try:
+        rsp = await page.context.request.get(
+            resume_url,
+            headers={"referer": page.url, "accept": "application/pdf,application/msword,*/*"},
+            timeout=30000,
+        )
+        status = rsp.status
+        if status < 200 or status >= 300:
+            return {"download_error": f"http_{status}"}
+        data = await rsp.body()
+        if not data:
+            return {"download_error": "empty_file"}
+        if len(data) > MAX_RESUME_BYTES:
+            return {"download_error": f"too_large_{len(data)}"}
+        headers = dict(rsp.headers or {})
+        content_type = headers.get("content-type", "")
+        if "text/html" in content_type.lower() and b"<html" in data[:500].lower():
+            return {"download_error": "html_response"}
+        return {
+            "filename": _filename_from_resume_response(resume_url, headers),
+            "content_type": content_type,
+            "file_base64": base64.b64encode(data).decode("ascii"),
+            "size_bytes": len(data),
+        }
+    except Exception as e:
+        return {"download_error": f"exception: {str(e)[:120]}"}
+
+
 async def run_scout(keywords, location, exp_min=None, exp_max=None, limit=20,
                     job_id=None, search_id=None):
     from playwright.async_api import async_playwright
@@ -1004,6 +1068,7 @@ async def run_relay(poll_interval=2.0):
             cr = await page.evaluate(_JS_CONTACT, {"url": contact_url, "key": key, "sid": rsid})
             if cr.get("status") == 200:
                 resume_url = None
+                resume_file = {}
                 try:
                     cd = json.loads(cr.get("text", "{}"))
                     resume_url = _extract_resume_url(cd)
@@ -1016,8 +1081,15 @@ async def run_relay(poll_interval=2.0):
                                 f"{str(cr.get('text',''))[:800]}")
                 except Exception as e:
                     logline(f"Resume id={rid} parse error: {e}")
+                if resume_url:
+                    resume_file = await download_resume_payload(page, resume_url)
+                    if resume_file.get("download_error"):
+                        logline(f"Resume id={rid}: download skipped ({resume_file['download_error']})")
+                        resume_file = {}
+                    elif resume_file.get("file_base64"):
+                        logline(f"Resume id={rid}: downloaded {resume_file.get('size_bytes', 0)} bytes")
                 logline(f"Resume id={rid}: url={resume_url or '-'}")
-                post_resume_done(rid, resume_url=resume_url or "")
+                post_resume_done(rid, resume_url=resume_url or "", **resume_file)
             else:
                 logline(f"Resume id={rid} HTTP {cr.get('status')}: {str(cr.get('text',''))[:120]}")
                 post_resume_done(rid, error=f"http_{cr.get('status')}")

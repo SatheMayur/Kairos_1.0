@@ -1,9 +1,12 @@
 """Sourcing API — Apify-powered LinkedIn search + Naukri Resdex live search."""
 import asyncio
+import base64
+import binascii
 import uuid as _uuid
 from collections import deque
 from pathlib import Path
 from typing import Optional
+from urllib.parse import unquote, urlparse
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -357,6 +360,10 @@ async def get_pending_resume():
 class BrowserResumeResult(BaseModel):
     resume_id: str
     resume_url: Optional[str] = None
+    filename: Optional[str] = None
+    content_type: Optional[str] = None
+    file_base64: Optional[str] = None
+    size_bytes: Optional[int] = None
     error: Optional[str] = None
 
 
@@ -366,7 +373,12 @@ async def resume_done(payload: BrowserResumeResult, _user: SessionUser = Depends
     if _pending_resume and _pending_resume[0].get("id") == payload.resume_id:
         _pending_resume.popleft()
     _resume_results[payload.resume_id] = {
-        "resume_url": payload.resume_url, "error": payload.error,
+        "resume_url": payload.resume_url,
+        "filename": payload.filename,
+        "content_type": payload.content_type,
+        "file_base64": payload.file_base64,
+        "size_bytes": payload.size_bytes,
+        "error": payload.error,
     }
     return {"ok": True}
 
@@ -386,6 +398,97 @@ async def _queue_resume_and_wait(key: str, sid: int, timeout: float = 90.0) -> d
     except (StopIteration, ValueError):
         pass
     raise TimeoutError("resume relay timed out — is the relay running?")
+
+
+_MAX_NAUKRI_RESUME_BYTES = 5 * 1024 * 1024
+_RESUME_EXTS = {"pdf", "doc", "docx", "txt", "rtf"}
+
+
+def _resume_ext_from_payload(
+    file_bytes: bytes | None,
+    filename: Optional[str],
+    content_type: Optional[str],
+    resume_url: Optional[str],
+) -> str:
+    """Best-effort file extension for Naukri CV downloads."""
+    for value in (filename, unquote(urlparse(resume_url or "").path).rsplit("/", 1)[-1]):
+        if value and "." in value:
+            ext = value.rsplit(".", 1)[-1].strip().lower()
+            if ext in _RESUME_EXTS:
+                return ext
+    if file_bytes:
+        if file_bytes.startswith(b"%PDF"):
+            return "pdf"
+        if file_bytes.startswith(b"PK\x03\x04"):
+            return "docx"
+        if file_bytes[:4] == b"\xd0\xcf\x11\xe0":
+            return "doc"
+    ct = (content_type or "").lower()
+    if "pdf" in ct:
+        return "pdf"
+    if "wordprocessingml" in ct:
+        return "docx"
+    if "msword" in ct:
+        return "doc"
+    if "text/" in ct or "html" in ct:
+        return "txt"
+    return "txt"
+
+
+def _safe_resume_filename(
+    *,
+    candidate_id: int,
+    file_bytes: bytes | None = None,
+    filename: Optional[str] = None,
+    content_type: Optional[str] = None,
+    resume_url: Optional[str] = None,
+) -> str:
+    name = (filename or "").strip()
+    if not name and resume_url:
+        name = unquote(urlparse(resume_url).path).rsplit("/", 1)[-1].strip()
+    safe = "".join(ch if ch.isalnum() or ch in "._- " else "_" for ch in name).strip(" ._")
+    if not safe or "." not in safe:
+        ext = _resume_ext_from_payload(file_bytes, safe, content_type, resume_url)
+        safe = f"naukri_resume_{candidate_id}.{ext}"
+    return safe[:180]
+
+
+async def _ensure_naukri_resume_link_doc(
+    db: AsyncSession,
+    *,
+    candidate,
+    resume_url: str,
+    filename: Optional[str] = None,
+) -> Optional[int]:
+    """Create a Resume Bank row for older relay responses that only return a URL."""
+    if not resume_url:
+        return None
+    from datetime import datetime
+    from app.models.resume_doc import ResumeDoc
+
+    existing = (await db.execute(
+        select(ResumeDoc)
+        .where(ResumeDoc.candidate_id == candidate.id, ResumeDoc.file_path == resume_url)
+        .order_by(ResumeDoc.received_at.desc())
+    )).scalars().first()
+    if existing:
+        return existing.id
+
+    doc = ResumeDoc(
+        candidate_id=candidate.id,
+        source="NAUKRI",
+        filename=_safe_resume_filename(candidate_id=candidate.id, filename=filename, resume_url=resume_url),
+        content_type=None,
+        from_contact=candidate.email or candidate.phone or candidate.whatsapp,
+        text=candidate.raw_profile or "",
+        text_hash=None,
+        size_bytes=0,
+        received_at=datetime.utcnow(),
+        file_path=resume_url,
+    )
+    db.add(doc)
+    await db.flush()
+    return doc.id
 
 
 class ResumeFetchRequest(BaseModel):
@@ -413,7 +516,17 @@ async def naukri_get_resume(
     if not cand:
         raise HTTPException(status_code=404, detail="Candidate not found.")
     if cand.resume_url:
-        return {"ok": True, "resume_url": cand.resume_url, "already_had": True}
+        resume_id = await _ensure_naukri_resume_link_doc(
+            db, candidate=cand, resume_url=cand.resume_url
+        )
+        await db.commit()
+        return {
+            "ok": True,
+            "resume_url": cand.resume_url,
+            "resume_id": resume_id,
+            "saved_to_resume_bank": bool(resume_id),
+            "already_had": True,
+        }
 
     ref = (cand.source_ref or "").strip()
     parts = ref.split(":")
@@ -450,6 +563,50 @@ async def naukri_get_resume(
         raise HTTPException(status_code=502, detail=f"Naukri resume fetch failed: {r['error']}")
 
     resume_url = r.get("resume_url")
+    file_bytes = None
+    file_b64 = r.get("file_base64")
+    if file_b64:
+        try:
+            file_bytes = base64.b64decode(file_b64, validate=True)
+        except (binascii.Error, ValueError):
+            file_bytes = None
+
+    if file_bytes and len(file_bytes) <= _MAX_NAUKRI_RESUME_BYTES:
+        from app.services.resume_bank import ingest_resume
+
+        filename = _safe_resume_filename(
+            candidate_id=cand.id,
+            file_bytes=file_bytes,
+            filename=r.get("filename"),
+            content_type=r.get("content_type"),
+            resume_url=resume_url,
+        )
+        ingest_result = await ingest_resume(
+            file_bytes=file_bytes,
+            filename=filename,
+            source="NAUKRI",
+            from_contact=cand.email or cand.phone or cand.whatsapp,
+            candidate_id=cand.id,
+            db=db,
+        )
+        if ingest_result.get("ok"):
+            saved_url = ingest_result.get("file_path") or resume_url
+            await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
+                                   outcome=CreditOutcome.UNLOCKED, candidate_id=cand.id,
+                                   detail="saved to Resume Bank")
+            await db.commit()
+            return {
+                "ok": True,
+                "resume_url": saved_url,
+                "resume_id": ingest_result.get("resume_id"),
+                "saved_to_resume_bank": True,
+                "duplicate": bool(ingest_result.get("duplicate")),
+            }
+        logger.warning(
+            "Naukri resume bytes could not be ingested for candidate %s: %s",
+            cand.id, ingest_result.get("reason"),
+        )
+
     if not resume_url:
         await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
                                outcome=CreditOutcome.NO_CONTACT, candidate_id=cand.id,
@@ -457,13 +614,23 @@ async def naukri_get_resume(
         return {"ok": False, "resume_url": None,
                 "detail": "No resume is attached to this candidate on Naukri (or the view quota is exhausted)."}
 
-    # Persist onto the candidate so the profile / Resume Bank can show it.
+    # Persist onto the candidate and create a link-only Resume Bank row. This keeps
+    # older relay versions useful until they are restarted with file-byte support.
     cand.resume_url = resume_url
+    resume_id = await _ensure_naukri_resume_link_doc(
+        db, candidate=cand, resume_url=resume_url, filename=r.get("filename")
+    )
     await log_credit_event(db, source_ref=ref, action_type=CreditAction.RESUME_FETCH,
-                           outcome=CreditOutcome.UNLOCKED, candidate_id=cand.id)
+                           outcome=CreditOutcome.UNLOCKED, candidate_id=cand.id,
+                           detail="saved URL to Resume Bank")
     await db.flush()
     await db.commit()
-    return {"ok": True, "resume_url": resume_url}
+    return {
+        "ok": True,
+        "resume_url": resume_url,
+        "resume_id": resume_id,
+        "saved_to_resume_bank": bool(resume_id),
+    }
 
 
 @router.get("/naukri-resdex/search-result/{search_id}")

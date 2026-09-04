@@ -68,3 +68,32 @@ def test_extracts_salary():
     result = analyze_jd(jd)
     assert result.salary_min == 125_000.0
     assert result.salary_max == 166_667.0
+
+
+def test_entry_level_jd_allows_freshers():
+    jd = "Job Title: Server. Work Experience: Entry-level or 1 year of experience. Location: Surat"
+    result = analyze_jd(jd)
+    assert result.fresher_allowed is True
+
+
+def test_fresh_graduates_jd_allows_freshers():
+    jd = "Work Experience: Open to Experienced Professionals and Fresh Graduates"
+    result = analyze_jd(jd)
+    assert result.fresher_allowed is True
+
+
+def test_hospitality_skill_phrases_are_concise():
+    jd = """
+    Server
+
+    Qualifications:
+    Ability to effectively communicate with guests and colleagues.
+    Dedication to providing exceptional customer service and guest handling.
+    Strong guest service orientation with excellent communication and interpersonal skills.
+    """
+    result = analyze_jd(jd)
+    skills_lower = [s.lower() for s in result.skills]
+    assert "customer service" in skills_lower
+    assert "guest handling" in skills_lower
+    assert "and customer service skills" not in skills_lower
+    assert all(len(skill.split()) <= 7 for skill in result.skills)

@@ -138,7 +138,7 @@ async function loadShortlist(){
     <tbody>${entries.map(e=>{
       const c=candMap[e.candidate_id];
       const j=jobsMap[e.job_id];
-      const sc=e.score||0;
+      const sc=e.computed_score != null ? e.computed_score : (e.score||0);
       const scColor=sc>=65?'var(--accent)':sc>=40?'var(--yellow)':'var(--red)';
       return`<tr>
         <td>

@@ -274,6 +274,7 @@ _DECLINE_RE = re.compile(
 _CANCEL_RE = re.compile(r"\b(cancel|cancelled|canceled|call off)\b", re.I)
 _RESCHEDULE_RE = re.compile(
     r"\b(resched|another time|different time|change (?:the )?time|change (?:the )?date|"
+    r"extend\s+(?:my\s+)?(?:slot|time|timing)|push\s+(?:the\s+)?(?:slot|time|timing)|"
     r"after \d|tomorrow possible|not available|"
     r"koi\s+aur\s+time|dusra\s+time|alag\s+time|dusre\s+din|kisi\s+aur\s+din|"
     r"time\s+change\s+kar|nahi\s+ho\s+payega|abhi\s+nahi\s+ho\s+payega)\b",

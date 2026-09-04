@@ -31,6 +31,11 @@ _TITLE_SYNONYMS = {
     "ai": ["artificial intelligence", "machine learning", "ml"],
     "automation": ["process automation", "ai automation", "rpa"],
     "ml": ["machine learning", "ai", "artificial intelligence"],
+    "guest": ["guest service", "guest relations", "front office"],
+    "waiter": ["server", "steward", "food server", "restaurant waiter"],
+    "waitress": ["waiter", "server", "steward"],
+    "steward": ["waiter", "server", "food server"],
+    "ems": ["energy management", "electrical engineer", "automation engineer"],
 }
 
 
@@ -41,6 +46,10 @@ _TITLE_SYNONYMS = {
 # poorly because Apna does substring matching on the candidate's stated role.
 
 _JD_ROLE_PATTERNS = [
+    r"\b(ems|energy management systems?|energy management system)\s+(engineer|executive|technician|specialist)\b",
+    r"\b(electrical|electronics|instrumentation|maintenance|plc|scada)\s+(engineer|executive|technician|specialist)\b",
+    r"\b(guest\s+(?:relationship|relations?|service)\s+(?:executive|associate|officer|manager)|front\s+office\s+executive|receptionist\s*/\s*front\s+office\s+executive|hospitality\s+executive)\b",
+    r"\b(restaurant\s+waiter|room\s+service\s+waiter|front\s+waiter|waiter(?:/waitress)?|waitress|steward|food\s+server|server(?!\s+(?:engineer|administrator|admin|developer)))\b",
     # Common AI/ML/engineering role phrases — ordered most-specific → most-generic.
     r"\b(ai|ml|machine learning|artificial intelligence)\s+(engineer|developer|specialist|lead)\b",
     r"\b(data|backend|frontend|full[\s-]?stack|software|devops|cloud|mobile|ios|android)\s+(engineer|developer)\b",
@@ -72,7 +81,7 @@ def jd_to_search_keywords(title: str | None, description: str | None,
     seen: set[str] = set()
 
     # Acronyms that should stay UPPERCASE (str.title() would mangle these).
-    _UPPER_ACRONYMS = {"ai", "ml", "ui", "ux", "qa", "rpa", "ca", "cfo", "hr",
+    _UPPER_ACRONYMS = {"ai", "ml", "ui", "ux", "qa", "rpa", "ca", "cfo", "hr", "ems",
                        "sql", "seo", "bd", "ios"}
 
     def _smart_title(s: str) -> str:
@@ -99,6 +108,15 @@ def jd_to_search_keywords(title: str | None, description: str | None,
         seen.add(key)
         out.append(cleaned)
 
+    role_context = f"{title or ''} {description or ''}".lower()
+    is_ems_electrical_role = any(
+        term in role_context
+        for term in (
+            "ems", "energy management", "electrical", "electronics",
+            "instrumentation", "plc", "scada", "bms", "hvac",
+        )
+    )
+
     # 1) Title → match against role patterns first
     title_text = (title or "").strip()
     if title_text:
@@ -112,6 +130,17 @@ def jd_to_search_keywords(title: str | None, description: str | None,
         # Special case: titles like "AI & Process Automation Engineer" — extract
         # "AI Engineer" by pairing the first specialty token with the trailing role.
         # This produces a SECOND keyword on top of the pattern match above.
+        if is_ems_electrical_role:
+            # Portals often index EMS roles under adjacent electrical or
+            # automation titles. Add those before generic skills, especially
+            # when JD extraction produced noisy software skills.
+            if re.search(r"\bems\b|energy management", title_l):
+                add("Energy Management")
+            if re.search(r"\belectrical\b|ems|energy management", title_l):
+                add("Electrical Engineer")
+            if re.search(r"\bautomation\b|plc|scada|ems|energy management", role_context):
+                add("Automation Engineer")
+
         ai_match = re.search(
             r"\b(ai|ml|data|cloud|devops|backend|frontend|full[\s-]?stack)\b.*?\b(engineer|developer|specialist|analyst|manager|lead)\b",
             title_l,
@@ -120,7 +149,38 @@ def jd_to_search_keywords(title: str | None, description: str | None,
             add(f"{ai_match.group(1)} {ai_match.group(2)}")
 
     # 2) Top listed skills — Apna matches these directly against candidate skills
-    for s in (skills or [])[:2]:
+    role_context = f"{title or ''} {description or ''}".lower()
+    skill_terms = list(skills or [])
+    if is_ems_electrical_role:
+        software_noise = {
+            "python", "sql", "mysql", "postgresql", "javascript", "typescript",
+            "react", "node.js", "django", "fastapi", "flask",
+        }
+        domain_terms = (
+            "ems", "energy management", "electrical", "electronics",
+            "instrumentation", "plc", "scada", "bms", "hvac", "automation",
+        )
+        skill_terms = [
+            value for value in skill_terms
+            if str(value or "").strip().lower() not in software_noise
+            or any(term in str(value or "").lower() for term in domain_terms)
+        ]
+    if any(term in role_context for term in ("guest", "hospitality", "waiter", "steward")):
+        priority_terms = ("guest", "hospitality", "customer service", "front office", "restaurant", "food")
+        generic_terms = ("communication", "english", "interpersonal", "problem")
+
+        def skill_priority(item: tuple[int, str]) -> tuple[int, int]:
+            index, value = item
+            lower = str(value or "").lower()
+            if any(term in lower for term in priority_terms):
+                return (0, index)
+            if any(term in lower for term in generic_terms):
+                return (2, index)
+            return (1, index)
+
+        skill_terms = [value for _, value in sorted(enumerate(skill_terms), key=skill_priority)]
+
+    for s in skill_terms[:2]:
         add(s)
 
     # 3) JD description → look for role phrases (often more accurate than title)
@@ -300,7 +360,10 @@ async def source_candidates_for_job_live_import(
 
 async def _live_import_single_pass(
     job: Job, db: AsyncSession, keywords: list[str], location: str | None, limit: int,
-    *, portals: set[str] | None = None,
+    *, portals: set[str] | None = None, diagnostic: dict | None = None,
+    allow_no_contact_pipeline: bool = False,
+    allow_rule_review_pipeline: bool = False,
+    unlock_limit: int | None = None,
 ) -> list[ShortlistEntry]:
     """One search pass with specific keywords/location — no retry.
 
@@ -340,8 +403,19 @@ async def _live_import_single_pass(
     # Apna lives outside the registry (DB token, not a credential in build_registry),
     # so it's queried explicitly — but only when APNA is in scope.
     if want is None or "APNA" in want:
-        apna_raw = await _source_from_apna_with_keywords(job, keywords, location, db)
+        apna_raw = await _source_from_apna_with_keywords(
+            job, keywords, location, db,
+            diagnostic=diagnostic,
+            search_size=limit,
+            unlock_limit=unlock_limit if unlock_limit is not None else limit,
+            skip_ineligible_unlocks=not allow_rule_review_pipeline,
+        )
         raw_candidates.extend(apna_raw)
+
+    if diagnostic is not None:
+        diagnostic["raw_profiles_considered"] = (
+            int(diagnostic.get("raw_profiles_considered") or 0) + len(raw_candidates)
+        )
 
     # Location validation: when the job has a city, DROP candidates that classify
     # as outstation (different city/state, no relocation signal). Local / nearby /
@@ -357,6 +431,10 @@ async def _live_import_single_pass(
             kept.append(raw)
         raw_candidates = kept
         dropped = before - len(raw_candidates)
+        if diagnostic is not None:
+            diagnostic["skipped_location_mismatch"] = (
+                int(diagnostic.get("skipped_location_mismatch") or 0) + dropped
+            )
         if dropped:
             logger.info("Live import location filter dropped %d outstation candidates for job %d", dropped, job.id)
 
@@ -365,11 +443,34 @@ async def _live_import_single_pass(
     for raw in raw_candidates[:limit]:
         key = (raw.source_ref or "", (raw.email or "").lower())
         if key != ("", "") and key in seen:
+            if diagnostic is not None:
+                diagnostic["skipped_duplicate"] = int(diagnostic.get("skipped_duplicate") or 0) + 1
             continue
         seen.add(key)
+        candidate_preview = _candidate_from_raw(raw)
+        skip_reason = _auto_pipeline_rule_skip_reason(candidate_preview, job)
+        if not skip_reason:
+            from app.services.data_quality import is_reachable
+            if not is_reachable(candidate_preview):
+                skip_reason = "CONTACT_NOT_AVAILABLE"
+        if skip_reason:
+            if diagnostic is not None:
+                by_reason = diagnostic.setdefault("skipped_by_reason", {})
+                by_reason[skip_reason] = int(by_reason.get(skip_reason) or 0) + 1
+            if skip_reason == "CONTACT_NOT_AVAILABLE" and allow_no_contact_pipeline:
+                pass
+            elif skip_reason in {"NOT_ELIGIBLE", "JOB_CONFIG_INCOMPLETE"} and allow_rule_review_pipeline:
+                pass
+            else:
+                continue
         candidate = await _upsert_candidate(raw, db)
-        entry = await _import_without_score(candidate, job, db)
-        entries.append(entry)
+        entry = await _import_without_score(
+            candidate, job, db,
+            allow_no_contact_pipeline=allow_no_contact_pipeline,
+            allow_rule_review_pipeline=allow_rule_review_pipeline,
+        )
+        if entry:
+            entries.append(entry)
 
     await db.flush()
     return entries
@@ -378,6 +479,9 @@ async def _live_import_single_pass(
 async def source_candidates_for_job_live_import_with_retry(
     job: Job, db: AsyncSession, *, limit: int = 20, max_attempts: int = 4,
     portals: set[str] | None = None, broaden_location: bool = True,
+    allow_no_contact_pipeline: bool = False,
+    allow_rule_review_pipeline: bool = False,
+    unlock_limit: int | None = None,
 ) -> tuple[list[ShortlistEntry], dict]:
     """Search live portals with up to max_attempts broadening strategies.
 
@@ -457,6 +561,10 @@ async def source_candidates_for_job_live_import_with_retry(
                 location=strategy["location"],
                 limit=limit,
                 portals=portals,
+                diagnostic=diagnostic,
+                allow_no_contact_pipeline=allow_no_contact_pipeline,
+                allow_rule_review_pipeline=allow_rule_review_pipeline,
+                unlock_limit=unlock_limit,
             )
         except Exception as exc:
             logger.warning("Sourcing attempt %d failed for job %d: %s", attempt, job.id, exc)
@@ -473,10 +581,30 @@ async def source_candidates_for_job_live_import_with_retry(
 
         logger.info("Attempt %d: 0 candidates for job %d — trying broader strategy", attempt, job.id)
 
-    diagnostic["detail"] = (
-        f"Tried {diagnostic['attempts']} strategies ({'; '.join(diagnostic['strategies_tried'])}), "
-        "all returned 0. Check that your Apna token is saved and not expired on the Import page."
-    )
+    skipped_by_reason = diagnostic.get("skipped_by_reason") or {}
+    apna_found = int(diagnostic.get("apna_total_found") or 0)
+    apna_loaded = int(diagnostic.get("apna_profiles_loaded") or 0)
+    if apna_found or apna_loaded:
+        reason_bits = []
+        if skipped_by_reason.get("CONTACT_NOT_AVAILABLE"):
+            reason_bits.append(f"{skipped_by_reason['CONTACT_NOT_AVAILABLE']} contact locked/missing")
+        if skipped_by_reason.get("NOT_ELIGIBLE"):
+            reason_bits.append(f"{skipped_by_reason['NOT_ELIGIBLE']} failed job rules")
+        if skipped_by_reason.get("JOB_CONFIG_INCOMPLETE"):
+            reason_bits.append(f"{skipped_by_reason['JOB_CONFIG_INCOMPLETE']} need HR review data")
+        if diagnostic.get("skipped_location_mismatch"):
+            reason_bits.append(f"{diagnostic['skipped_location_mismatch']} location mismatch")
+        suffix = "; ".join(reason_bits) or "filters/contact gates removed them"
+        diagnostic["detail"] = (
+            f"Apna returned {apna_found or apna_loaded} profiles and loaded {apna_loaded}, "
+            f"but none could be saved into this job batch: {suffix}. "
+            "Use Search Apna to unlock/save selected candidates, or edit this job's filters."
+        )
+    else:
+        diagnostic["detail"] = (
+            f"Tried {diagnostic['attempts']} strategies ({'; '.join(diagnostic['strategies_tried'])}), "
+            "but Apna returned 0 profiles for those searches. Try broader role terms or use Search Apna."
+        )
     return [], diagnostic
 
 
@@ -651,6 +779,8 @@ async def source_candidates_mixed_portals(
                 len(needs_fetch), job.id,
             )
             for raw in needs_fetch:
+                if _auto_pipeline_rule_skip_reason(_candidate_from_raw(raw), job):
+                    continue
                 parts = (raw.source_ref or "").split(":")
                 nk = parts[2] if len(parts) >= 3 else ""
                 if not nk:
@@ -702,9 +832,12 @@ async def source_candidates_mixed_portals(
 
     entries: list[ShortlistEntry] = []
     for raw in unique:
+        if _auto_pipeline_skip_reason(_candidate_from_raw(raw), job):
+            continue
         candidate = await _upsert_candidate(raw, db)
         entry     = await _import_without_score(candidate, job, db)
-        entries.append(entry)
+        if entry:
+            entries.append(entry)
 
     await db.flush()
 
@@ -863,6 +996,8 @@ async def source_recent_top_candidates(
         for raw in naukri_top:
             # Contact views cost quota — spend them only on candidates we can
             # actually auto-approach (location verified local/nearby/relocate).
+            if _auto_pipeline_rule_skip_reason(_candidate_from_raw(raw), job):
+                continue
             if loc_class(raw) == "missing":
                 continue
             parts = (raw.source_ref or "").split(":")
@@ -920,9 +1055,13 @@ async def source_recent_top_candidates(
         if key != ("", "") and key in seen:
             continue
         seen.add(key)
+        if _auto_pipeline_skip_reason(_candidate_from_raw(raw), job):
+            continue
         candidate = await _upsert_candidate(raw, db)
         entry     = await _import_without_score(candidate, job, db,
                                                 location_status=loc_class(raw))
+        if entry is None:
+            continue
         # Outstation entries are saved for the review section but are NOT part of
         # the approach list below.
         (outstation_entries if loc_class(raw) == "outstation" else entries).append(entry)
@@ -932,12 +1071,15 @@ async def source_recent_top_candidates(
     approached = 0
     approach_result: dict = {}
     if approach and entries:
-        from app.services.auto_outreach import contact_job_entries, decide_primary_channel
+        from app.services.auto_outreach import (
+            contact_job_entries, decide_primary_channel, _ALL_OPEN_STATUSES,
+        )
         from app.config import get_settings as _gs
         try:
             channel, _ = await decide_primary_channel(db)
             approach_result = await contact_job_entries(
                 db, job, entries, channel=channel,
+                statuses=_ALL_OPEN_STATUSES,
                 require_active_job=False, require_phone=True,
                 limit=_gs().max_outreach_per_run,
             )
@@ -1132,7 +1274,10 @@ async def preview_grouped_candidates(
 
 async def _source_from_apna_with_keywords(
     job: Job, keywords: list[str], location: str | None, db: AsyncSession,
-    *, unlock_contacts: bool = True,
+    *, unlock_contacts: bool = True, diagnostic: dict | None = None,
+    search_size: int = 20,
+    unlock_limit: int = 10,
+    skip_ineligible_unlocks: bool = True,
 ) -> list[RawCandidate]:
     """Run an Apna live search if a token is saved on the server.
 
@@ -1180,10 +1325,17 @@ async def _source_from_apna_with_keywords(
             experience_min=job.experience_min,
             experience_max=job.experience_max,
             page=1,
-            size=20,
+            size=max(1, min(int(search_size or 10), 10)),
         )
         total_apna = _extract_total(raw_data)
         raw_list = _extract_live(raw_data)
+        if diagnostic is not None:
+            diagnostic["apna_total_found"] = (
+                int(diagnostic.get("apna_total_found") or 0) + int(total_apna or 0)
+            )
+            diagnostic["apna_profiles_loaded"] = (
+                int(diagnostic.get("apna_profiles_loaded") or 0) + len(raw_list)
+            )
         logger.info(
             "Apna raw response for job %d: total=%d extracted=%d | keywords=%s location=%s | response_keys=%s",
             job.id, total_apna, len(raw_list),
@@ -1217,13 +1369,18 @@ async def _source_from_apna_with_keywords(
         locked_pairs = []  # (apna_id, candidate_dict)
         if unlock_contacts:
             for c in raw_list:
+                rc = _live_to_raw(c)
+                if (skip_ineligible_unlocks
+                        and rc
+                        and _auto_pipeline_rule_skip_reason(_candidate_from_raw(rc), job)):
+                    continue
                 apna_id = _live_id(c)
                 has_phone = bool(c.get("phone") or c.get("phoneNumber") or c.get("mobile"))
                 if apna_id and not has_phone:
                     locked_pairs.append((apna_id, c))
 
         # Cap to keep credit cost predictable.
-        locked_pairs = locked_pairs[:15]
+        locked_pairs = locked_pairs[:max(0, min(int(unlock_limit or 10), 10))]
         locked_ids = [aid for aid, _ in locked_pairs]
 
         unlocked_map: dict[str, dict] = {}
@@ -1329,6 +1486,13 @@ async def _source_from_apna_with_keywords(
                 results.append(rc)
 
         reachable = sum(1 for r in results if r.phone or r.email)
+        if diagnostic is not None:
+            diagnostic["apna_profiles_parsed"] = (
+                int(diagnostic.get("apna_profiles_parsed") or 0) + len(results)
+            )
+            diagnostic["apna_profiles_reachable"] = (
+                int(diagnostic.get("apna_profiles_reachable") or 0) + reachable
+            )
         logger.info(
             "Apna live search: %d raw -> %d parsed, %d reachable for job %d (keywords=%s, location=%s)",
             len(raw_list), len(results), reachable, job.id, keywords, location,
@@ -1431,10 +1595,62 @@ async def _upsert_candidate(raw: RawCandidate, db: AsyncSession) -> Candidate:
     return candidate
 
 
+def _candidate_from_raw(raw: RawCandidate) -> Candidate:
+    return Candidate(
+        name=raw.name,
+        email=raw.email,
+        phone=raw.phone,
+        whatsapp=raw.whatsapp or raw.phone,
+        skills=raw.skills,
+        experience_years=raw.experience_years,
+        current_salary=raw.current_salary,
+        expected_salary=raw.expected_salary,
+        location=raw.location,
+        notice_period_days=raw.notice_period_days,
+        education=raw.education,
+        current_employer=raw.current_employer,
+        current_role=raw.current_role,
+        raw_profile=raw.raw_profile,
+        resume_url=raw.resume_url,
+        source=raw.source,
+        source_ref=raw.source_ref,
+        designation_source="PORTAL" if raw.current_role else None,
+    )
+
+
+def _auto_pipeline_skip_reason(candidate: Candidate, job: Job) -> str | None:
+    """Reject paid-source candidates before they pollute a job pipeline.
+
+    Portal sourcing is operational, not an archive: no contact means we cannot
+    act, and confirmed rule failures should not become HR pipeline rows.
+    Missing-but-reviewable data can still land in PENDING if the person is
+    reachable.
+    """
+    from app.services.data_quality import is_reachable
+
+    if not is_reachable(candidate):
+        return "CONTACT_NOT_AVAILABLE"
+    return _auto_pipeline_rule_skip_reason(candidate, job)
+
+
+def _auto_pipeline_rule_skip_reason(candidate: Candidate, job: Job) -> str | None:
+    """Skip reason based only on eligibility data visible before contact unlock."""
+    from app.services.shortlist_rules import evaluate_candidate_for_job
+
+    rules = evaluate_candidate_for_job(candidate, job)
+    if rules.outcome == "NOT_ELIGIBLE":
+        return "NOT_ELIGIBLE"
+    if rules.outcome == "JOB_CONFIG_INCOMPLETE":
+        return "JOB_CONFIG_INCOMPLETE"
+    return None
+
+
 async def _import_without_score(
     candidate: Candidate, job: Job, db: AsyncSession,
     *, location_status: str | None = None,
-) -> ShortlistEntry:
+    allow_no_contact_pipeline: bool = False,
+    allow_rule_review_pipeline: bool = False,
+) -> ShortlistEntry | None:
     if location_status is None:
         location_status = classify_location(
             candidate.location, job.location, relocate_text=candidate.raw_profile,
@@ -1454,9 +1670,27 @@ async def _import_without_score(
     # flow and HR.
     from app.services.shortlist_rules import evaluate_candidate_for_job
     rules = evaluate_candidate_for_job(candidate, job)
+    skip_reason = _auto_pipeline_skip_reason(candidate, job)
+    if skip_reason:
+        if skip_reason == "CONTACT_NOT_AVAILABLE" and allow_no_contact_pipeline:
+            breakdown["contact_gate"] = {
+                "reason": "CONTACT_NOT_AVAILABLE",
+                "message": "Contact details are locked or missing; keep for HR review, but do not send outreach.",
+            }
+        elif skip_reason in {"NOT_ELIGIBLE", "JOB_CONFIG_INCOMPLETE"} and allow_rule_review_pipeline:
+            breakdown["rules_review_gate"] = {
+                "reason": skip_reason,
+                "message": "Saved for HR review from Apna; do not auto-approach unless HR confirms fit.",
+            }
+        else:
+            logger.info(
+                "Live import skipped candidate %s for job %d: %s",
+                candidate.name, job.id, skip_reason,
+            )
+            return None
     breakdown["rules"] = rules.as_dict()
     import_status = (
-        ShortlistStatus.SHORTLISTED if rules.outcome == "SHORTLIST"
+        ShortlistStatus.SHORTLISTED if rules.outcome == "SHORTLIST" and not skip_reason
         else ShortlistStatus.PENDING
     )
     result = await db.execute(

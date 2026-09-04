@@ -403,9 +403,9 @@ async def log_interview_outcome(
                     body=(
                         f"Dear {candidate.name},\n\n"
                         f"We are pleased to offer you the position of {job.title} at {company}, Surat.\n\n"
-                        f"Kirti Chand will contact you shortly to discuss compensation, joining date, and next steps.\n\n"
+                        f"Our HR team will contact you shortly to discuss compensation, joining date, and next steps.\n\n"
                         f"Warm regards,\n"
-                        f"Kirti Chand\nHR Manager | {company}\nPh: 9033410606"
+                        f"HR Team\n{company}\nPh: 9033410606"
                     ),
                     candidate_name=candidate.name,
                     role=job.title,
@@ -472,7 +472,7 @@ async def log_interview_outcome(
                             f"After careful consideration, we have decided to move forward with other candidates "
                             f"whose qualifications more closely match our current requirements.\n\n"
                             f"We appreciate your interest and wish you the very best in your career journey.\n\n"
-                            f"Warm regards,\nKirti Chand\nHR Manager | {company}"
+                            f"Warm regards,\nHR Team\n{company}"
                         ),
                         candidate_name=candidate.name,
                         role=job.title,

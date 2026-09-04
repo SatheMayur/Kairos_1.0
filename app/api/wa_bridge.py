@@ -330,12 +330,42 @@ async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
     # "Candidates replied" = anyone who has sent us an inbound message. Count
     # distinct candidates with an inbound in a conversation (covers people who
     # messaged in first), plus outreach logs marked REPLIED.
+    #
+    # Excluded when the sender-identity check (see app.services.sender_identity)
+    # found EVERY inbound from that candidate to be a business account,
+    # automated bot, or wrong number — e.g. the confirmed Nirmaya Care /
+    # whatauto.ai auto-reply that was previously counted as candidate Rahul
+    # Srivastava's own reply. A candidate with no identity checks at all
+    # (conversations that predate this feature) is never excluded by this —
+    # only a confirmed non-candidate signal removes them.
     from app.models.conversation import Conversation
+    from app.models.sender_identity import SenderIdentityCheck
     convs = (await db.execute(select(Conversation))).scalars().all()
+
+    identity_checks = (await db.execute(select(SenderIdentityCheck))).scalars().all()
+    _non_candidate_types = {"BUSINESS_ACCOUNT", "AUTOMATED_BOT", "WRONG_NUMBER"}
+    _types_by_candidate: dict = {}
+    for c in identity_checks:
+        _types_by_candidate.setdefault(c.candidate_id, set()).add(c.sender_type)
+
+    def _confirmed_non_candidate(candidate_id) -> bool:
+        types = _types_by_candidate.get(candidate_id)
+        return bool(types) and types.issubset(_non_candidate_types)
+
     repliers = {cv.candidate_id for cv in convs
-                if any(h.get("dir") == "in" for h in (cv.history or []))}
+                if any(h.get("dir") == "in" for h in (cv.history or []))
+                and not _confirmed_non_candidate(cv.candidate_id)}
     repliers |= {l.candidate_id for l in wa_logs if l.status == OutreachStatus.REPLIED}
     replied = len(repliers)
+
+    business_account_replies = sum(
+        1 for types in _types_by_candidate.values() if "BUSINESS_ACCOUNT" in types)
+    automated_bot_replies = sum(
+        1 for types in _types_by_candidate.values() if "AUTOMATED_BOT" in types)
+    wrong_number_replies = sum(
+        1 for types in _types_by_candidate.values() if "WRONG_NUMBER" in types)
+    unverified_contact_replies = sum(
+        1 for types in _types_by_candidate.values() if "UNVERIFIED_CONTACT" in types)
 
     return {
         "queue_pending": q_pending,
@@ -344,6 +374,10 @@ async def wa_dashboard_stats(db: AsyncSession = Depends(get_db)):
         "outreach_sent": len(wa_logs),
         "replied": replied,
         "interested": interested,
+        "business_account_replies": business_account_replies,
+        "automated_bot_replies": automated_bot_replies,
+        "wrong_number_replies": wrong_number_replies,
+        "unverified_contact_replies": unverified_contact_replies,
     }
 
 
@@ -1147,7 +1181,7 @@ async def wa_manual_send(payload: dict, db: AsyncSession = Depends(get_db), _use
             now = datetime.utcnow()
             thread = list(conv.history or [])
             thread.append({"dir": "out", "text": message[:600], "ts": now.isoformat()})
-            conv.history = thread[-20:]
+            conv.history = thread[-500:]
             conv.updated_at = now
         except Exception as exc:
             logger.warning("Could not update Conversation history on manual send: %s", exc)

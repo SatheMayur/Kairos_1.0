@@ -19,7 +19,8 @@ title Kairos Server  (keep this window open)
 
 set "LOG=%~dp0server_supervisor.log"
 set "LOCK=%~dp0.server_supervisor.lock"
-set "PY=C:\Users\Kirti.chand\AppData\Local\Programs\Python\Python312\python.exe"
+set "PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%PY%" set "PY=C:\Users\Kirti.chand\AppData\Local\Programs\Python\Python312\python.exe"
 if not exist "%PY%" set "PY=python"
 
 REM Try to grab the lock (exclusive write handle on FD 9). If another supervisor

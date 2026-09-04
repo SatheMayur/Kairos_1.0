@@ -202,6 +202,7 @@ async def ingest_resume(
     filename: str,
     source: str = "UPLOAD",
     from_contact: Optional[str] = None,
+    candidate_id: Optional[int] = None,
     db: AsyncSession,
 ) -> dict:
     """Extract → dedup → link/create candidate → store. Never raises.
@@ -223,7 +224,22 @@ async def ingest_resume(
             select(ResumeDoc).where(ResumeDoc.text_hash == thash)
         )).scalar_one_or_none()
         if dup is not None:
-            return {"ok": True, "duplicate": True, "resume_id": dup.id}
+            if candidate_id:
+                existing = await db.get(Candidate, candidate_id)
+                if existing is not None:
+                    if dup.file_path and not existing.resume_url:
+                        existing.resume_url = dup.file_path
+                    if not existing.raw_profile:
+                        existing.raw_profile = text[:20000]
+                    await db.flush()
+                    await db.commit()
+            return {
+                "ok": True,
+                "duplicate": True,
+                "resume_id": dup.id,
+                "candidate_id": candidate_id or dup.candidate_id,
+                "file_path": dup.file_path,
+            }
 
         parsed = parse_resume(text)
 
@@ -253,7 +269,8 @@ async def ingest_resume(
         match_email = parsed.get("email") or contact_email
         match_phone = parsed.get("phone") or contact_phone
 
-        candidate = await _find_candidate(db, email=match_email, phone=match_phone)
+        candidate = await db.get(Candidate, candidate_id) if candidate_id else None
+        candidate = candidate or await _find_candidate(db, email=match_email, phone=match_phone)
         matched = candidate is not None
 
         if candidate is None:
@@ -276,6 +293,8 @@ async def ingest_resume(
         else:
             if relative_url:
                 candidate.resume_url = relative_url
+            if not candidate.raw_profile:
+                candidate.raw_profile = text[:20000]
             # Fill a blank designation from the CV — never overwrite, and never
             # touch an HR-confirmed MANUAL value.
             if parsed.get("designation") and not candidate.current_role \
@@ -305,6 +324,7 @@ async def ingest_resume(
             "candidate_id": candidate.id,
             "candidate_name": candidate.name,
             "matched": matched,
+            "file_path": relative_url,
         }
     except Exception as exc:
         logger.warning("ingest_resume failed: %s", exc)

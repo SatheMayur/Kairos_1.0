@@ -754,6 +754,7 @@ async def get_candidate_profile(
     from app.models.job import Job
     from app.models.outreach import OutreachLog
     from app.models.interview import Interview
+    from app.services.scoring import score_candidate
 
     candidate = await db.get(Candidate, candidate_id)
     if not candidate:
@@ -776,6 +777,23 @@ async def get_candidate_profile(
     for e in entries:
         j = jobs_map.get(e.job_id)
         bd = e.score_breakdown or {}
+        computed_score = None
+        if j is not None and (e.score or 0.0) == 0.0 and bd.get("auto_import"):
+            computed_score = score_candidate(
+                candidate_skills=candidate.skills or [],
+                candidate_experience=candidate.experience_years,
+                candidate_expected_salary=candidate.expected_salary,
+                candidate_location=candidate.location,
+                candidate_role=candidate.current_role,
+                job_title=j.title,
+                job_skills=j.skills or [],
+                job_experience_min=j.experience_min,
+                job_experience_max=j.experience_max,
+                job_salary_min=j.salary_min,
+                job_salary_max=j.salary_max,
+                job_location=j.location,
+            ).total
+        display_score = computed_score if computed_score is not None else e.score
         shortlist_data.append({
             "id": e.id,
             "job_id": e.job_id,
@@ -783,7 +801,9 @@ async def get_candidate_profile(
             "job_company": j.company if j else "",
             "status": e.status.value,
             "relationship_type": e.relationship_type,
-            "score": e.score,
+            "score": display_score,
+            "stored_score": e.score,
+            "computed_score": computed_score,
             "recruiter_notes": e.recruiter_notes,
             "ai_strengths": bd.get("ai_strengths", []),
             "ai_concerns": bd.get("ai_concerns", []),

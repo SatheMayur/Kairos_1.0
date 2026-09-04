@@ -310,7 +310,7 @@ async def seed_if_empty(session: AsyncSession) -> None:
                 completed_at=scheduled_at if st == InterviewStatus.COMPLETED else None,
                 attendance_marked=True if st == InterviewStatus.COMPLETED else None,
                 duration_minutes=dur,
-                interviewer_name="Kirti Chand",
+                interviewer_name="HR Team",
                 notes=notes,
             ))
 

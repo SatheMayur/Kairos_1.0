@@ -196,6 +196,28 @@ async def _job_watchdog():
             await db.rollback()
 
 
+async def _job_apna_refresh():
+    """Every 12h: silently renew the Apna login token from the logged-in profile.
+
+    The Apna JWT expires every ~7 days; refreshing twice a day keeps it always
+    fresh so posted-jobs / live search never break with an expired token. A no-op
+    (logs a hint) if the profile needs a one-time login. Never raises.
+    """
+    logger.info("[SCHEDULER] Refreshing Apna token")
+    try:
+        from app.services.apna_session import refresh_headless
+        result = await refresh_headless()
+        if result.get("ok"):
+            logger.info("[SCHEDULER] Apna token refreshed (expires_at=%s)", result.get("expires_at"))
+        elif result.get("needs_login"):
+            logger.warning("[SCHEDULER] Apna profile needs a one-time login "
+                           "(Apna Jobs page → Connect Apna). Token not refreshed.")
+        else:
+            logger.info("[SCHEDULER] Apna refresh skipped: %s", result.get("reason"))
+    except Exception as exc:
+        logger.error("[SCHEDULER] Apna refresh job failed: %s", exc)
+
+
 @locked_job("reminders")
 async def _job_send_reminders():
     """Daily at 8 AM UTC: send interview reminders for next-day interviews."""
@@ -264,6 +286,12 @@ def start_scheduler() -> None:
         _job_send_reminders,
         trigger=CronTrigger(hour=8, minute=0),
         id="send_reminders",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _job_apna_refresh,
+        trigger=IntervalTrigger(hours=12),
+        id="apna_refresh",
         replace_existing=True,
     )
     scheduler.start()

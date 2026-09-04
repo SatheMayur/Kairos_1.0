@@ -15,6 +15,9 @@ async def test_auto_import_candidates_on_job_creation(client, db_session):
             current_role="AI Engineer",
             phone=f"987654320{i}",
             whatsapp=f"987654320{i}",
+            expected_salary=25000.0,
+            experience_years=2.0,
+            skills=["AI", "Automation"],
             source=CandidateSource.MANUAL,
         ) for i in range(5)
     ]
@@ -50,6 +53,10 @@ async def test_auto_import_candidates_on_job_creation(client, db_session):
         "title": "AI & Process Automation Engineer",
         "company": "KGI",
         "location": "Surat",
+        "salary_max": 50000.0,
+        "experience_min": 0.0,
+        "experience_max": 5.0,
+        "skills": ["AI", "Automation"],
         "description": "Looking for AI Engineers",
     }
     
@@ -67,11 +74,10 @@ async def test_auto_import_candidates_on_job_creation(client, db_session):
     # longer blind-shortlists (KEYUR PATIL incident, 2026-07-10).
     assert len(entries) == 5
     for entry in entries:
-        assert entry.status == ShortlistStatus.PENDING
+        assert entry.status == ShortlistStatus.SHORTLISTED
         assert entry.score == 0.0
         assert entry.score_breakdown.get("auto_import") is True
-        assert entry.score_breakdown["rules"]["outcome"] in (
-            "NEEDS_REVIEW", "JOB_CONFIG_INCOMPLETE")
+        assert entry.score_breakdown["rules"]["outcome"] == "SHORTLIST"
 
     # Assert non-matching candidate was not imported
     candidate_ids = [e.candidate_id for e in entries]
@@ -91,6 +97,9 @@ async def test_auto_import_location_case_insensitive(client, db_session):
         location="surat",
         current_role="Automation Developer",
         phone="9876543220",
+        expected_salary=25000.0,
+        experience_years=2.0,
+        skills=["Automation"],
         source=CandidateSource.MANUAL,
     )
     c2 = Candidate(
@@ -98,6 +107,9 @@ async def test_auto_import_location_case_insensitive(client, db_session):
         location="SURAT",
         current_role="Automation Developer",
         phone="9876543221",
+        expected_salary=25000.0,
+        experience_years=2.0,
+        skills=["Automation"],
         source=CandidateSource.MANUAL,
     )
     c3 = Candidate(
@@ -105,6 +117,9 @@ async def test_auto_import_location_case_insensitive(client, db_session):
         location="Surat",
         current_role="Automation Developer",
         phone="9876543222",
+        expected_salary=25000.0,
+        experience_years=2.0,
+        skills=["Automation"],
         source=CandidateSource.MANUAL,
     )
     db_session.add(c1)
@@ -118,6 +133,10 @@ async def test_auto_import_location_case_insensitive(client, db_session):
         "title": "Automation Developer",
         "company": "KGI",
         "location": "Surat",
+        "salary_max": 50000.0,
+        "experience_min": 0.0,
+        "experience_max": 5.0,
+        "skills": ["Automation"],
         "description": "Developer",
     })
     assert resp.status_code == 201
@@ -137,6 +156,9 @@ async def test_auto_import_cap_limit(client, db_session):
             location="Surat",
             current_role="AI Engineer",
             phone=f"98765000{i:02d}",
+            expected_salary=25000.0,
+            experience_years=2.0,
+            skills=["AI"],
             source=CandidateSource.MANUAL,
         ))
     await db_session.flush()
@@ -147,6 +169,10 @@ async def test_auto_import_cap_limit(client, db_session):
         "title": "AI Engineer",
         "company": "KGI",
         "location": "Surat",
+        "salary_max": 50000.0,
+        "experience_min": 0.0,
+        "experience_max": 5.0,
+        "skills": ["AI"],
     })
     assert resp.status_code == 201
     job_id = resp.json()["id"]

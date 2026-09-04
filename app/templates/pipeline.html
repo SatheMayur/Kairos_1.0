@@ -151,8 +151,9 @@ function renderCard(e, stage) {
   const name = c ? esc(c.name) : '#' + e.candidate_id;
   const role = c ? esc(c.current_role || c.location || '') : '';
   const job = j ? esc(j.title) : '';
-  const score = e.score != null ? Math.round(e.score) : null;
-  const scoreColor = score >= 65 ? 'var(--accent)' : score >= 40 ? 'var(--yellow)' : 'var(--red)';
+  const rawScore = e.computed_score != null ? e.computed_score : e.score;
+  const score = rawScore != null ? Math.round(rawScore) : null;
+  const scoreColor = rawScore >= 65 ? 'var(--accent)' : rawScore >= 40 ? 'var(--yellow)' : 'var(--red)';
 
   return `<div style="background:var(--bg-elevated);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:12px;cursor:pointer;transition:border-color .15s"
     onmouseover="this.style.borderColor='${stage.color}'" onmouseout="this.style.borderColor='var(--border-default)'"

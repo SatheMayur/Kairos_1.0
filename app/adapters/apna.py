@@ -135,6 +135,15 @@ from typing import Optional as _Opt
 
 APNA_SEARCH_URL = "https://production.apna.co/cerebro/api/v1/white-collar-search/ic"
 APNA_UNLOCK_URL = "https://production.apna.co/cerebro/api/v1/employer-user-activity/performCreditAction/VIEW_PHONE_NUMBER"
+# Employer "All Jobs" dashboard feed — the list of jobs we've POSTED on Apna
+# (title, status, applicants, database matches). Paginated (page_size ≤ 10).
+APNA_JOBS_URL = "https://production.apna.co/api/employer/v10/jobs/"
+# Per-job applicants feed ("selectedTab=applied" on the Apna job page).
+# POST {jobId,size,page,sortKey,sortOrder,filters:{tab,subTab}}. {job_id} is filled in.
+APNA_APPLICATIONS_URL = "https://production.apna.co/quarter-master/api/v4/jobs/{job_id}/applications/"
+# "View Number" action — mark an applicant connected; the response returns their
+# phone. PUT {application_id, connection_status:"connected", connection_remark}.
+APNA_CONNECTION_URL = "https://production.apna.co/api/employer/v3/update_connection_status/"
 
 
 def _search_url() -> str:
@@ -269,7 +278,12 @@ class ApnaAdapter(BasePortalAdapter):
 
     async def search_raw(self, keywords, location=None, experience_min=None, experience_max=None, page=1, size=20) -> dict:
         body = self._body(keywords, location, experience_min, experience_max, page, size)
-        async with httpx.AsyncClient(timeout=30) as client:
+        # trust_env=False → connect DIRECTLY, ignoring any ambient HTTP(S)_PROXY /
+        # ALL_PROXY env vars. On some hosts the server process inherits a dead
+        # "block-egress" proxy (e.g. http://127.0.0.1:9) that httpx would otherwise
+        # route through, making every Apna call fail with "All connection attempts
+        # failed" even though the network is fine.
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
             resp = await client.post(_search_url(), json=body, headers=self._headers())
             resp.raise_for_status()
             return resp.json()
@@ -292,7 +306,7 @@ class ApnaAdapter(BasePortalAdapter):
             "job_id": "",
             "route": "cerebro",
         }
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
             resp = await client.post(_unlock_url(), json=body, headers=self._headers())
             resp.raise_for_status()
             data = resp.json()
@@ -321,7 +335,7 @@ class ApnaAdapter(BasePortalAdapter):
             "job_id": "",
             "route": "cerebro",
         }
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             resp = await client.post(_unlock_url(), json=body, headers=self._headers())
             # Log status before raising so we can see WHY a 4xx happened.
             if resp.status_code >= 400:
@@ -335,6 +349,269 @@ class ApnaAdapter(BasePortalAdapter):
                 "Apna batch unlock succeeded for %d candidates", len(candidate_ids),
             )
             return data
+
+    async def list_jobs_page(self, page: int = 1, page_size: int = 10) -> dict:
+        """Fetch ONE page of the employer 'All Jobs' feed (jobs we posted on Apna).
+
+        Returns the raw Apna response: {count, next, previous, active_count,
+        expired_count, under_review_count, payment_pending_count, paid_jobs_count,
+        archived_count, results: [...]}.
+        """
+        url = _jobs_url()
+        params = {"page": page, "page_size": max(1, min(int(page_size), 10))}
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            resp = await client.get(url, params=params, headers=self._headers())
+            if resp.status_code >= 400:
+                logger.error(
+                    "Apna list_jobs failed: status=%d body=%s",
+                    resp.status_code, resp.text[:400],
+                )
+            resp.raise_for_status()
+            return resp.json()
+
+    async def list_all_jobs(self, max_pages: int = 20) -> dict:
+        """Fetch EVERY page of the posted-jobs feed and return a single merged dict.
+
+        Loops until Apna's `next` link is null (or max_pages as a safety cap).
+        Returns {summary: {...counts...}, jobs: [normalized cards]}.
+        """
+        first = await self.list_jobs_page(page=1)
+        results = list(first.get("results") or [])
+        # Walk remaining pages using the reported total count so we don't rely on
+        # the (http vs https) `next` URL being reachable server-side.
+        total = int(first.get("count") or 0)
+        page = 2
+        while len(results) < total and page <= max_pages:
+            try:
+                nxt = await self.list_jobs_page(page=page)
+            except Exception as exc:
+                logger.warning("Apna list_jobs page %d failed: %s", page, exc)
+                break
+            batch = nxt.get("results") or []
+            if not batch:
+                break
+            results.extend(batch)
+            page += 1
+
+        summary = {
+            "total": total or len(results),
+            "active": int(first.get("active_count") or 0),
+            "under_review": int(first.get("under_review_count") or 0),
+            "expired": int(first.get("expired_count") or 0),
+            "payment_pending": int(first.get("payment_pending_count") or 0),
+            "archived": int(first.get("archived_count") or 0),
+            "paid_jobs": int(first.get("paid_jobs_count") or 0),
+        }
+        return {"summary": summary, "jobs": [apna_job_to_card(j) for j in results]}
+
+    async def list_applications(self, job_id, page: int = 1, size: int = 20,
+                                tab: str = "allCandidates", sub_tab: str = "") -> dict:
+        """Fetch ONE page of a job's applicants ('applied' tab on Apna).
+
+        Returns {total, applicants:[normalized cards]}.
+        """
+        url = APNA_APPLICATIONS_URL.format(job_id=job_id)
+        body = {
+            "jobId": str(job_id), "size": max(1, min(int(size), 50)), "page": max(1, int(page)),
+            "sortKey": None, "sortOrder": "DESC",
+            "filters": {"tab": tab or "allCandidates", "subTab": sub_tab or ""},
+        }
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            resp = await client.post(url, json=body, headers=self._headers())
+            if resp.status_code >= 400:
+                logger.error("Apna list_applications failed: status=%d body=%s",
+                             resp.status_code, resp.text[:400])
+            resp.raise_for_status()
+            data = resp.json()
+        inner = data.get("data", data) if isinstance(data, dict) else {}
+        rows = inner.get("data", []) if isinstance(inner, dict) else []
+        total = inner.get("count") if isinstance(inner, dict) else None
+        return {
+            "total": int(total) if isinstance(total, int) else len(rows),
+            "applicants": [apna_applicant_to_card(a) for a in rows if isinstance(a, dict)],
+        }
+
+    async def list_all_applications(self, job_id, tab: str = "allCandidates",
+                                    size: int = 20, max_pages: int = 30) -> dict:
+        """Fetch EVERY page of a job's applicants so the UI can filter the full set."""
+        first = await self.list_applications(job_id, page=1, size=size, tab=tab)
+        applicants = list(first["applicants"])
+        total = first["total"]
+        page = 2
+        while len(applicants) < total and page <= max_pages:
+            try:
+                nxt = await self.list_applications(job_id, page=page, size=size, tab=tab)
+            except Exception as exc:
+                logger.warning("Apna applications page %d (job %s) failed: %s", page, job_id, exc)
+                break
+            if not nxt["applicants"]:
+                break
+            applicants.extend(nxt["applicants"])
+            page += 1
+        return {"total": total or len(applicants), "applicants": applicants}
+
+    async def reveal_number(self, application_id, remark: str = "desktop_call") -> dict:
+        """'View Number' — mark an applicant connected; Apna returns their phone.
+
+        These are people who APPLIED to the job, so the number is served under the
+        job plan (not a database-unlock credit). Returns
+        {phone, connection_status, number_shared, user_id, status}.
+        """
+        body = {
+            "application_id": str(application_id),
+            "connection_status": "connected",
+            "connection_remark": remark,
+            "connection_metadata": {},
+        }
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            resp = await client.put(APNA_CONNECTION_URL, json=body, headers=self._headers())
+            if resp.status_code >= 400:
+                logger.error("Apna reveal_number failed: status=%d body=%s",
+                             resp.status_code, resp.text[:300])
+            resp.raise_for_status()
+            data = resp.json() if resp.content else {}
+        return {
+            "phone": _s(data.get("phone") or data.get("phone_number")),
+            "connection_status": _s(data.get("connection_status")),
+            "number_shared": _s(data.get("number_shared")),
+            "user_id": _s(data.get("user_id")),
+            "status": _s(data.get("status")),
+        }
+
+
+def _jobs_url() -> str:
+    """The employer posted-jobs endpoint (configurable via APNA_JOBS_URL env)."""
+    try:
+        from app.config import get_settings
+        return getattr(get_settings(), "apna_jobs_url", None) or APNA_JOBS_URL
+    except Exception:
+        return APNA_JOBS_URL
+
+
+# ── Posted-jobs (employer "All Jobs") helpers ─────────────────────────────────
+
+# Apna job `status` code → human label. Verified from live data: 2 = Expired,
+# 4 = payment pending ("Select Plan"). Others are best-effort; unknown codes fall
+# back to an expiry-date check in _job_status_label().
+_JOB_STATUS_LABELS = {
+    1: "Active",
+    2: "Expired",
+    3: "Under Review",
+    4: "Select Plan",
+    5: "Under Review",
+    6: "Archived",
+}
+
+
+def _job_status_label(status, expiry: _Opt[str]) -> str:
+    """Map an Apna job status code to the badge text shown on the dashboard.
+
+    Falls back to comparing the expiry date against today when the code is
+    unrecognised, so a new Apna status can't leave the badge blank.
+    """
+    label = _JOB_STATUS_LABELS.get(status)
+    if label:
+        return label
+    if expiry:
+        try:
+            import datetime
+            exp = datetime.date.fromisoformat(str(expiry)[:10])
+            return "Expired" if exp < datetime.date.today() else "Active"
+        except Exception:
+            pass
+    return "Unknown"
+
+
+def apna_job_to_card(j: dict) -> dict:
+    """Normalise one raw Apna job into the flat shape the dashboard renders."""
+    if not isinstance(j, dict):
+        return {}
+    hr = j.get("hr") if isinstance(j.get("hr"), dict) else {}
+    created_by = j.get("created_by") if isinstance(j.get("created_by"), dict) else {}
+    jd = j.get("job_data") if isinstance(j.get("job_data"), dict) else {}
+    category = j.get("job_category") if isinstance(j.get("job_category"), dict) else {}
+    status = j.get("status")
+    expiry = _s(j.get("expiry"))
+    return {
+        "id": j.get("id"),
+        "title": _s(j.get("title")) or "Untitled job",
+        "status": status,
+        "status_label": _job_status_label(status, expiry),
+        "location": _s(j.get("address_representation_v2")),
+        "posted_on": _s(j.get("created_on")),
+        "reposted_date": _s(j.get("reposted_date")),
+        "expiry": expiry,
+        # Recruiter shown on the card is the job's HR contact, falling back to the
+        # account that created it.
+        "recruiter": _s(hr.get("full_name")) or _s(created_by.get("full_name")),
+        "recruiter_phone": _s(hr.get("phone_number")),
+        # "Applied to job" and "Database Matches" — the two headline counts.
+        "applied_count": int(j.get("total_application") or 0),
+        "review_pending": int(j.get("application_review_pending") or 0),
+        "matched_count": int(j.get("matched_count") or 0),
+        "category": _s(category.get("type")),
+        "salary": _s(j.get("salary_representation")),
+        "plan": _s((jd.get("plan") or {}).get("title")) if isinstance(jd.get("plan"), dict) else None,
+        "deeplink": _s(jd.get("job_detail_deeplink")) or _s(jd.get("new_deeplink")),
+    }
+
+
+def apna_applicant_to_card(a: dict) -> dict:
+    """Normalise one raw Apna applicant (job 'applied' tab) into a flat card."""
+    if not isinstance(a, dict):
+        return {}
+    cur = a.get("currentExperience") if isinstance(a.get("currentExperience"), dict) else {}
+    edu = a.get("education") if isinstance(a.get("education"), dict) else {}
+    loc = a.get("location") if isinstance(a.get("location"), dict) else {}
+    acts = a.get("employerActions") if isinstance(a.get("employerActions"), dict) else {}
+    ticker = a.get("ticker") if isinstance(a.get("ticker"), dict) else {}
+
+    # Photo: Apna gives a real CDN url OR an "initial_avatars/initialsXX" stub —
+    # only pass through real URLs so the UI can fall back to initials otherwise.
+    photo = _s(a.get("profilePhotoUrl"))
+    if photo and not photo.startswith("http"):
+        photo = None
+
+    edu_str = None
+    if edu:
+        edu_str = " · ".join(x for x in [_s(edu.get("courseTitle")) or _s(edu.get("level")),
+                                         _s(edu.get("educationInstitute"))] if x)
+
+    return {
+        "id": _s(a.get("userId")),
+        "application_id": _s(a.get("applicationId")),
+        "name": _strip(a.get("fullName")) or "Unknown",
+        "photo": photo,
+        "role": _strip(cur.get("jobTitle")),
+        "company": _strip(cur.get("organisationTitle")),
+        "experience": _s(a.get("totalExpInYears")),
+        "salary": _s(a.get("salary")) or (f"₹ {a['currentSalary']:,} / mos" if isinstance(a.get("currentSalary"), (int, float)) and a["currentSalary"] else None),
+        "location": _s(loc.get("displayName")) or _s(loc.get("cityName")),
+        "education": edu_str,
+        "notice_period": _s(a.get("noticePeriod")),
+        "age": a.get("age") if isinstance(a.get("age"), int) else None,
+        "gender": {"m": "Male", "f": "Female"}.get(_s(a.get("gender")), None),
+        "languages": [x for x in (a.get("knownLanguages") or []) if x],
+        "english": _s(a.get("englishProficiency")),
+        "email": _s(a.get("email")),
+        "resume_url": _s(a.get("resume")),
+        "applied_at": _s(a.get("leadCreatedAt")),
+        "last_active": _s(a.get("candidateLastActiveAt")),
+        "hiring_state": _s(a.get("hiringState")),
+        "shortlisted": bool(acts.get("shortlisted")),
+        "rejected": bool(acts.get("rejected")),
+        "connection_status": _s(a.get("connectionStatus")),
+        # Phone is present only once the applicant has been connected/number viewed.
+        "phone": _s(a.get("phone") or a.get("phoneNumber") or a.get("phone_number")),
+        "number_shared": _s(a.get("numberShared") or a.get("number_shared")),
+        "candidate_action": _s(a.get("candidateActions")),
+        "ticker": _s(ticker.get("text")),
+        # AI match analysis Apna computed for this applicant vs the job.
+        "match_bucket": _s(a.get("matchBucket")),
+        "match_score": a.get("compositeScore") if isinstance(a.get("compositeScore"), (int, float)) else None,
+        "matching_summary": [x for x in (a.get("matchingSummary") or []) if x],
+        "not_matching_summary": [x for x in (a.get("notMatchingSummary") or []) if x],
+    }
 
 
 # ── Live search helpers ───────────────────────────────────────────────────────

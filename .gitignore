@@ -96,3 +96,9 @@ app/static/resumes/
 # Ad-hoc candidate data exports (PII)
 surat_candidates.csv
 *_candidates.csv
+
+.vercel
+
+# Apna runtime snapshots (contain candidate PII — not for git)
+apna_jobs_cache.json
+apna_applicants_cache.json

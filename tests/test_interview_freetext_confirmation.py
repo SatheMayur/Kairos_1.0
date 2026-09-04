@@ -175,3 +175,116 @@ async def test_freetext_reschedule_request_escalates_without_autoconfirming(wa_e
 
     assert sent, "the candidate must get an acknowledgement, not silence"
     assert "confirm" not in sent[-1]["text"].lower() or "preferred" in sent[-1]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_link_not_working_offers_digit_reply_without_denying_it_was_sent(wa_env):
+    """Live incident: a candidate said the confirmation link wasn't working, and
+    the AI replied "we haven't shared any slot link" — false, and worse than
+    unhelpful. This must be handled deterministically: acknowledge the link
+    issue and offer the 1/2/3 WhatsApp reply instead, never denying a link
+    was sent."""
+    from app.api.webhook import _handle_inbound
+
+    SessionLocal, sent = wa_env
+    async with SessionLocal() as db:
+        cand_id, job_id, entry_id, interview_id = await _seed_candidate_with_open_interview(
+            db, phone="9812349003", status=InterviewStatus.PROPOSED,
+        )
+
+    await _handle_inbound(
+        from_jid="919812349003@c.us",
+        body_text="slot link is not working..",
+        session="default",
+        raw_jid="919812349003@c.us",
+        push_name="Ashish",
+    )
+
+    assert sent, "candidate must get a reply"
+    reply = sent[-1]["text"]
+    assert "haven't shared" not in reply.lower() and "we haven't sent" not in reply.lower()
+    assert "*1*" in reply and "*2*" in reply and "*3*" in reply
+
+    async with SessionLocal() as db:
+        interview = await db.get(Interview, interview_id)
+        # Must not be silently confirmed/altered just because the link came up.
+        assert interview.status == InterviewStatus.PROPOSED
+
+
+@pytest.mark.asyncio
+async def test_ai_promise_to_check_with_hr_forces_escalation_on_second_stall(wa_env, monkeypatch):
+    """Live incident: the AI told a candidate "I'll need to check with the HR
+    team... I'll get back to you" about a reschedule request, but never set
+    needs_human=True — so the conversation stayed AI_OWNED and the bot kept
+    repeating the identical stall for a week across six replies.
+
+    The first such stall is usually just normal screening completion, so it
+    should NOT immediately escalate (that would flood the queue with routine
+    cases) — but the SECOND one means nobody followed up the first time, and
+    that must force escalation regardless of what the model's own
+    needs_human flag says."""
+    from app.models.job import Job, JobStatus
+    import app.api.webhook as webhook
+    from app.api.webhook import _handle_inbound
+
+    async def fake_converse(**kwargs):
+        return {
+            "intent": "RESCHEDULE",
+            "action": "answer",
+            "reply": ("I've noted your request. I'll need to check with the HR team "
+                      "to confirm if this slot is available. I'll get back to you soon."),
+            "collected": kwargs.get("collected") or {},
+            "needs_human": False,
+        }
+
+    monkeypatch.setattr(webhook, "converse", fake_converse)
+
+    SessionLocal, sent = wa_env
+    async with SessionLocal() as db:
+        job = Job(title="AI & Process Automation Engineer", status=JobStatus.ACTIVE)
+        db.add(job)
+        await db.flush()
+        cand = Candidate(name="Harshal Test", phone="9812349010", whatsapp="9812349010",
+                         source=CandidateSource.MANUAL)
+        db.add(cand)
+        await db.flush()
+        db.add(ShortlistEntry(candidate_id=cand.id, job_id=job.id, score=0,
+                              status=ShortlistStatus.CONTACTED))
+        db.add(Conversation(candidate_id=cand.id, job_id=job.id, status="ACTIVE",
+                            collected={}, history=[]))
+        await db.commit()
+        cand_id = cand.id
+
+    # First stall: noted, but not escalated yet — this is the normal case.
+    await _handle_inbound(
+        from_jid="919812349010@c.us",
+        body_text="Please extend my slot timings to 20 july 11:00 AM please",
+        session="default",
+        raw_jid="919812349010@c.us",
+        push_name="Harshal",
+    )
+
+    assert sent and "check with the HR team" in sent[-1]["text"]
+    async with SessionLocal() as db:
+        conv = (await db.execute(
+            select(Conversation).where(Conversation.candidate_id == cand_id)
+        )).scalars().first()
+        assert conv.needs_human is False
+        assert conv.owner_mode == "AI_OWNED"
+        assert conv.collected.get("_stall_count") == 1
+
+    # Second stall on the same conversation: nobody followed up — escalate.
+    await _handle_inbound(
+        from_jid="919812349010@c.us",
+        body_text="Any update on this?",
+        session="default",
+        raw_jid="919812349010@c.us",
+        push_name="Harshal",
+    )
+
+    async with SessionLocal() as db:
+        conv = (await db.execute(
+            select(Conversation).where(Conversation.candidate_id == cand_id)
+        )).scalars().first()
+        assert conv.needs_human is True
+        assert conv.owner_mode == "SHARED_ASSIST"

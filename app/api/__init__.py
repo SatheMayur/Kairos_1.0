@@ -3,6 +3,7 @@ from app.api import jobs, candidates, shortlist, outreach, interviews
 from app.api import cron
 from app.api import import_csv
 from app.api import sourcing
+from app.api import apna_jobs
 from app.api import webhook
 from app.api import wa_bridge
 from app.api import logs
@@ -21,6 +22,7 @@ api_router.include_router(interviews.router)
 api_router.include_router(cron.router)
 api_router.include_router(import_csv.router)
 api_router.include_router(sourcing.router)
+api_router.include_router(apna_jobs.router)
 api_router.include_router(webhook.router)
 api_router.include_router(wa_bridge.router)
 api_router.include_router(logs.router)

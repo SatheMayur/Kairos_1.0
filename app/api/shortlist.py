@@ -50,11 +50,13 @@ async def list_entries(
         query = query.where(ShortlistEntry.status == status)
     result = await db.execute(query)
     entries = result.scalars().all()
+    job = await db.get(Job, job_id) if job_id else None
 
     # Tag each entry with whether the candidate can actually be reached (valid
     # email or mobile). The dashboard/jobs counts use the default (no filter), so
     # this stays additive; reachable_only lets the active lists hide no-contact rows.
     from app.services.data_quality import is_reachable
+    from app.services.scoring import score_candidate
 
     cand_ids = [e.candidate_id for e in entries]
     cands: dict[int, Candidate] = {}
@@ -66,9 +68,29 @@ async def list_entries(
         c = cands.get(e.candidate_id)
         # No candidate row (shouldn't normally happen) → treat as not reachable.
         e.reachable = is_reachable(c) if c is not None else False
+        e.computed_score = None
+        if job and c is not None and (e.score or 0.0) == 0.0:
+            breakdown = e.score_breakdown or {}
+            if breakdown.get("auto_import"):
+                scored = score_candidate(
+                    candidate_skills=c.skills or [],
+                    candidate_experience=c.experience_years,
+                    candidate_expected_salary=c.expected_salary,
+                    candidate_location=c.location,
+                    candidate_role=c.current_role,
+                    job_title=job.title,
+                    job_skills=job.skills or [],
+                    job_experience_min=job.experience_min,
+                    job_experience_max=job.experience_max,
+                    job_salary_min=job.salary_min,
+                    job_salary_max=job.salary_max,
+                    job_location=job.location,
+                )
+                e.computed_score = scored.total
 
     if reachable_only:
         entries = [e for e in entries if e.reachable]
+    entries.sort(key=lambda e: ((e.computed_score if e.computed_score is not None else e.score or 0.0)), reverse=True)
     return entries
 
 

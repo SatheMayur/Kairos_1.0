@@ -1,5 +1,8 @@
 """Central configuration — all env-var access lives here."""
 from functools import lru_cache
+from ipaddress import ip_address
+from urllib.parse import urlparse
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,13 +14,16 @@ class Settings(BaseSettings):
     secret_key: str = ""
     log_level: str = "INFO"
     owner_auth_enabled: bool = True
-    owner_username: str = "kirti"
+    owner_username: str = "Hr"
     owner_password: str = ""              # set OWNER_PASSWORD to protect /ui and owner API endpoints
     cors_origins: str = (
         "http://localhost:8000,http://127.0.0.1:8000,"
         "https://kgirdharlal-recruitment.vercel.app,"
         "https://*.up.railway.app"
     )
+    # When the frontend is hosted separately (for example on Vercel), point it at
+    # the backend API root here. Leave empty for same-origin rendering.
+    frontend_api_base_url: str = ""
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./recruitment.db"
@@ -55,7 +61,9 @@ class Settings(BaseSettings):
     interview_mode: str = "offline"        # offline | online
     company_legal_name: str = "K Girdharlal International Pvt Ltd"
     company_website: str = "https://www.kgirdharlal.com/"
-    hr_contact_name: str = "Ms. Kirti Chand (HR Head)"
+    # Neutral fallback used in candidate-facing messages. Override via env when
+    # a specific recruiter name is needed again.
+    hr_contact_name: str = "HR Team"
     office_address: str = (
         "Facets Gems Polishing Works Private Limited (K. Girdharlal International Pvt Ltd), "
         "X-03, X-04, X-05, Gujarat Hira Bourse, Pal-Hazira Road, Ichchhapor, Surat, Gujarat, 394510"
@@ -103,7 +111,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"           # current, fast, free-tier friendly
 
     # Digest notifications
-    digest_recipient_email: str = "kirti@kgirdharlal.com"
+    digest_recipient_email: str = "hr@kgirdharlal.com"
     digest_enabled: bool = True
 
     # Cron security
@@ -163,7 +171,43 @@ class Settings(BaseSettings):
                 pass
         return url
 
+    @property
+    def public_app_base_url(self) -> str:
+        """Return a candidate-facing public base URL, or empty string.
+
+        Local/LAN/private hosts are intentionally rejected so we do not embed a
+        dead WhatsApp link that only works on the office network.
+        """
+        def _is_private(host: str) -> bool:
+            host = (host or "").strip().lower()
+            if not host:
+                return True
+            host = host.split("@")[-1].split(":")[0].strip("[]")
+            if host in {"localhost", "0.0.0.0", "127.0.0.1"} or host.endswith(".local"):
+                return True
+            try:
+                ip = ip_address(host)
+                return bool(ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+            except ValueError:
+                return False
+
+        for candidate in (self.frontend_api_base_url, self.interview_confirmation_base_url):
+            base = (candidate or "").strip().rstrip("/")
+            if not base:
+                continue
+            parsed = urlparse(base if "://" in base else f"https://{base}")
+            if parsed.scheme not in ("http", "https") or _is_private(parsed.hostname or ""):
+                continue
+            return f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
+        return ""
+
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    # If an older runtime override still carries the personal name, normalize it
+    # here so outbound candidate messages stay neutral without requiring a DB or
+    # code-path change elsewhere.
+    if "kirti" in (settings.hr_contact_name or "").strip().lower():
+        settings.hr_contact_name = "HR Team"
+    return settings

@@ -51,6 +51,11 @@ def band_of(score: float | None) -> str:
     return "weak"
 
 
+def effective_score(entry: ShortlistEntry) -> float | None:
+    computed = getattr(entry, "computed_score", None)
+    return computed if computed is not None else entry.score
+
+
 def _pct(raw: float | None, weight: float) -> int:
     """A raw weighted dimension score (0..weight) → a 0–100 percentage."""
     if not weight:
@@ -114,7 +119,8 @@ def compute_stats(entries: list[ShortlistEntry], cands: dict[int, Candidate]) ->
     open_strong_reachable = 0  # strong, still in play, contactable → "best right now"
 
     for e in entries:
-        bands[band_of(e.score)] += 1
+        score = effective_score(e)
+        bands[band_of(score)] += 1
         pipeline[e.status.value] = pipeline.get(e.status.value, 0) + 1
         c = cands.get(e.candidate_id)
         ok = is_reachable(c) if c is not None else False
@@ -123,7 +129,7 @@ def compute_stats(entries: list[ShortlistEntry], cands: dict[int, Candidate]) ->
         elif e.status not in (ShortlistStatus.REJECTED, ShortlistStatus.NOT_INTERESTED,
                               ShortlistStatus.DROPPED, ShortlistStatus.HIRED):
             needs_contact_n += 1
-        if ok and e.status not in CLOSED_STATUSES and band_of(e.score) == "strong":
+        if ok and e.status not in CLOSED_STATUSES and band_of(score) == "strong":
             open_strong_reachable += 1
 
     return {

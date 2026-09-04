@@ -103,6 +103,7 @@ def _import_models() -> None:
     import app.models.naukri_credit_event  # noqa: F401
     import app.models.source_usage_transaction  # noqa: F401
     import app.models.conversation_event  # noqa: F401
+    import app.models.sender_identity     # noqa: F401
 
 
 # Schema is ensured lazily on first DB use. Vercel's serverless runtime does not
@@ -118,7 +119,7 @@ def _import_models() -> None:
 _schema_lock = asyncio.Lock()
 _schema_ready = False
 SCHEMA_MARKER_KEY = "schema_migration_version"
-SCHEMA_VERSION = "3"  # bump this whenever a new one-time step is added to ensure_schema()
+SCHEMA_VERSION = "4"  # v4: additive sender_identity_check / identity_review tables (create_all only, no data migration)
 
 
 async def _get_schema_marker() -> str | None:

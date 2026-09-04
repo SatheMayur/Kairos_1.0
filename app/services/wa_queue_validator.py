@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.job import Job, JobStatus
 from app.models.shortlist import ShortlistEntry, ShortlistStatus
+from app.services.unassigned import is_unassigned_job
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -63,7 +64,13 @@ async def validate_queue_item(
             logger.warning("WA queue validation FAILED: %s", reason)
             return False, reason
 
-        if job.status != JobStatus.ACTIVE:
+        # The "General Inquiry (Unassigned)" sentinel is deliberately kept
+        # PAUSED forever so no job AUTOMATION runs on it (see unassigned.py) —
+        # that is not the same thing as "this role closed, stop messaging
+        # about it," which is what this check exists to enforce. Without this
+        # exemption, a recruiter's own manual reply to a bucketed lead (who
+        # has no real job yet) was blocked identically to automated outreach.
+        if job.status != JobStatus.ACTIVE and not is_unassigned_job(job):
             reason = f"Job '{job.title}' (id={job_id}) is {job.status.value}"
             if job.deactivation_reason:
                 reason += f" (reason: {job.deactivation_reason})"

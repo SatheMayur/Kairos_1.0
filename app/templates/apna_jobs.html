@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% block title %}Apna Jobs{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <h1>Apna Jobs</h1>
+    <p>Every job we've posted on Apna — applicants and database matches, live from employer.apna.co</p>
+  </div>
+  <div class="topbar-right">
+    <span id="aj-updated" class="text-sm text-muted"></span>
+    <button class="btn btn-secondary" id="aj-connect" onclick="connectApna()" style="display:none">
+      Connect Apna
+    </button>
+    <button class="btn btn-secondary" id="aj-refresh" onclick="loadApnaJobs()">
+      <span id="aj-refresh-ic">&#8635;</span> Refresh
+    </button>
+  </div>
+</div>
+
+<div id="aj-alert"></div>
+
+<!-- Filter chips (counts come straight from Apna's authoritative summary) -->
+<div id="aj-filters" class="flex items-center gap-2" style="flex-wrap:wrap;margin-bottom:16px">
+  <button class="aj-chip active" data-filter="all"           onclick="setFilter(this)">All Jobs <b id="c-all">0</b></button>
+  <button class="aj-chip"        data-filter="Active"        onclick="setFilter(this)">Active <b id="c-active">0</b></button>
+  <button class="aj-chip"        data-filter="Under Review"  onclick="setFilter(this)">Under Review <b id="c-review">0</b></button>
+  <button class="aj-chip"        data-filter="Expired"       onclick="setFilter(this)">Expired <b id="c-expired">0</b></button>
+  <button class="aj-chip"        data-filter="Select Plan"   onclick="setFilter(this)">Select Plan <b id="c-plan">0</b></button>
+</div>
+
+<div id="aj-list"></div>
+
+<style>
+.aj-chip{
+  display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:99px;
+  background:var(--bg-surface);border:1px solid var(--border-default);
+  font-size:12.5px;font-weight:600;color:var(--text-secondary);cursor:pointer;transition:all .12s;
+}
+.aj-chip:hover{border-color:var(--border-strong);color:var(--text-primary)}
+.aj-chip.active{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent-strong)}
+.aj-chip b{font-weight:700}
+.aj-job{
+  display:flex;align-items:stretch;gap:0;background:var(--bg-surface);
+  border:1px solid var(--border-subtle);border-radius:var(--radius-lg);
+  margin-bottom:12px;overflow:hidden;transition:border-color .12s,box-shadow .12s;
+}
+.aj-job:hover{border-color:var(--border-default);box-shadow:var(--shadow-sm)}
+.aj-job-main{flex:1;min-width:0;padding:16px 18px}
+.aj-job-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.aj-job-title h3{font-size:15px;font-weight:700;color:var(--text-primary);letter-spacing:-.2px;margin:0}
+.aj-job-meta{margin-top:6px;font-size:12px;color:var(--text-muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.aj-job-meta .dot{width:3px;height:3px;border-radius:50%;background:var(--border-strong);flex-shrink:0}
+.aj-stats{
+  display:flex;align-items:center;gap:0;flex-shrink:0;
+  border-left:1px solid var(--border-subtle);
+}
+.aj-stat{padding:16px 22px;text-align:center;min-width:120px}
+.aj-stat + .aj-stat{border-left:1px solid var(--border-subtle)}
+.aj-stat .n{font-size:20px;font-weight:800;color:var(--text-primary);letter-spacing:-.5px;line-height:1}
+.aj-stat .n.muted{color:var(--text-dim)}
+.aj-stat .l{font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600;margin-top:5px}
+.aj-actions{display:flex;flex-direction:column;justify-content:center;gap:6px;padding:14px 16px;border-left:1px solid var(--border-subtle)}
+.aj-star{color:#e8b923;flex-shrink:0}
+@media(max-width:900px){
+  .aj-job{flex-direction:column}
+  .aj-stats{border-left:none;border-top:1px solid var(--border-subtle)}
+  .aj-actions{border-left:none;border-top:1px solid var(--border-subtle);flex-direction:row}
+}
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let _ajJobs = [];        // all normalized jobs from the API
+let _ajFilter = 'all';   // active status filter
+
+function badgeClass(label){
+  switch(label){
+    case 'Active':       return 'badge-green';
+    case 'Expired':      return 'badge-red';
+    case 'Under Review': return 'badge-yellow';
+    case 'Select Plan':  return 'badge-orange';
+    case 'Archived':     return 'badge-grey';
+    default:             return 'badge-grey';
+  }
+}
+
+function fmtDate(d){
+  if(!d) return '';
+  const dt = new Date(String(d)+'T00:00:00');
+  if(isNaN(dt.getTime())) return String(d);
+  return dt.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+}
+
+function setFilter(el){
+  document.querySelectorAll('.aj-chip').forEach(c=>c.classList.remove('active'));
+  el.classList.add('active');
+  _ajFilter = el.dataset.filter;
+  renderJobs();
+}
+
+function renderJobs(){
+  const wrap = document.getElementById('aj-list');
+  let jobs = _ajJobs;
+  if(_ajFilter !== 'all') jobs = jobs.filter(j => j.status_label === _ajFilter);
+
+  if(!jobs.length){
+    wrap.innerHTML = '<div class="empty-state"><div class="empty-state-icon">&#128188;</div>'
+      + '<p>No jobs in this view.</p></div>';
+    return;
+  }
+
+  wrap.innerHTML = jobs.map(function(j){
+    const meta = [];
+    if(j.location)  meta.push(esc(j.location));
+    if(j.posted_on) meta.push('Posted on : ' + esc(fmtDate(j.posted_on)));
+    if(j.recruiter) meta.push(esc(j.recruiter));
+    const metaHtml = meta.map(function(m,i){
+      return (i? '<span class="dot"></span>':'') + '<span>'+m+'</span>';
+    }).join('');
+
+    const appliedExtra = j.review_pending
+      ? '<div class="l">' + j.review_pending + ' to review</div>' : '';
+    const viewBtn = j.deeplink
+      ? '<a class="btn btn-secondary btn-sm" href="'+esc(j.deeplink)+'" target="_blank" rel="noopener">View on Apna</a>'
+      : '';
+
+    return ''
+      + '<div class="aj-job">'
+      +   '<div class="aj-job-main" style="cursor:pointer" onclick="location.href=\'/ui/apna-jobs/'+encodeURIComponent(j.id)+'\'" title="View applicants">'
+      +     '<div class="aj-job-title">'
+      +       '<svg class="aj-star" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77 5.82 21l1.18-6.88-5-4.87 7.1-1.01z"/></svg>'
+      +       '<h3>'+esc(j.title)+'</h3>'
+      +       '<span class="badge '+badgeClass(j.status_label)+'">'+esc(j.status_label)+'</span>'
+      +       (j.salary? '<span class="text-xs text-muted">'+esc(j.salary)+'</span>':'')
+      +     '</div>'
+      +     '<div class="aj-job-meta">'+metaHtml+'</div>'
+      +   '</div>'
+      +   '<div class="aj-stats">'
+      +     '<div class="aj-stat" style="cursor:pointer" onclick="location.href=\'/ui/apna-jobs/'+encodeURIComponent(j.id)+'\'" title="View applicants"><div class="n'+(j.applied_count? '':' muted')+'" style="color:var(--accent)">'+j.applied_count+'</div><div class="l">Applied to job</div>'+appliedExtra+'</div>'
+      +     '<div class="aj-stat"><div class="n'+(j.matched_count? '':' muted')+'">'+j.matched_count.toLocaleString('en-IN')+'</div><div class="l">Database Matches</div></div>'
+      +   '</div>'
+      +   (viewBtn? '<div class="aj-actions">'+viewBtn+'</div>':'')
+      + '</div>';
+  }).join('');
+}
+
+function setCounts(s){
+  s = s || {};
+  document.getElementById('c-all').textContent     = s.total || 0;
+  document.getElementById('c-active').textContent  = s.active || 0;
+  document.getElementById('c-review').textContent  = s.under_review || 0;
+  document.getElementById('c-expired').textContent = s.expired || 0;
+  document.getElementById('c-plan').textContent    = s.payment_pending || 0;
+}
+
+let _ajPolling = false;
+
+// One-time Apna login: opens a real Apna window on the server machine, then
+// polls until the token is saved — after which the 12-hourly job keeps it fresh.
+async function connectApna(){
+  const alertBox = document.getElementById('aj-alert');
+  try{
+    const r = await api('/api/v1/apna/connect', {method:'POST'});
+    if(!r.started){
+      showToast(r.message || 'A login/refresh is already running.', 'info');
+      pollSession();
+      return;
+    }
+    alertBox.innerHTML = '<div class="alert alert-info">'
+      + '<b>Apna login window opening on this computer…</b><br>'
+      + 'Log in with your Apna phone number + OTP. The window closes on its own once connected — '
+      + 'you don\'t need to do anything here.</div>';
+    showToast('Apna login window opening…', 'info');
+    pollSession();
+  }catch(e){
+    alertBox.innerHTML = '<div class="alert alert-error">'+esc(e.message||'Could not start Apna login')+'</div>';
+  }
+}
+
+// Poll session status until connected (or ~20 min), then load the jobs.
+async function pollSession(){
+  if(_ajPolling) return;
+  _ajPolling = true;
+  const deadline = Date.now() + 20*60*1000;
+  while(Date.now() < deadline){
+    await new Promise(r=>setTimeout(r, 5000));
+    let s;
+    try{ s = await api('/api/v1/apna/session-status'); }catch(e){ continue; }
+    if(s.connected){
+      _ajPolling = false;
+      showToast('Apna connected ✓ — loading jobs', 'success');
+      await loadApnaJobs();
+      return;
+    }
+  }
+  _ajPolling = false;
+}
+
+async function loadApnaJobs(){
+  const list = document.getElementById('aj-list');
+  const alertBox = document.getElementById('aj-alert');
+  const btn = document.getElementById('aj-refresh');
+  alertBox.innerHTML = '';
+  btn.disabled = true;
+  list.innerHTML = '<div class="card"><div class="card-body">'
+    + '<div class="skel skel-line w-5"></div><div class="skel skel-line w-full"></div>'
+    + '<div class="skel skel-line w-7"></div></div></div>';
+
+  try{
+    const d = await api('/api/v1/apna/posted-jobs');
+    if(!d.ok){
+      _ajJobs = []; setCounts({}); renderJobs();
+      const needsLogin = (d.reason === 'no_token' || d.reason === 'expired_token');
+      document.getElementById('aj-connect').style.display = needsLogin ? '' : 'none';
+      const connectBtn = needsLogin
+        ? ' <button class="btn btn-primary btn-sm" style="margin-left:8px" onclick="connectApna()">Connect Apna (one-time login)</button>' : '';
+      alertBox.innerHTML = '<div class="alert alert-warn"><div>'
+        + esc(d.message || 'Could not load Apna jobs.').replace(/\n/g,'<br>') + '</div>'
+        + '<div style="margin-top:8px">' + connectBtn
+        + ' <span class="text-xs text-muted" style="margin-left:6px">After you log in once, the token stays fresh automatically.</span></div></div>';
+      return;
+    }
+    _ajJobs = d.jobs || [];
+    setCounts(d.summary);
+    renderJobs();
+
+    if(d.stale){
+      // Serving the cached snapshot — token missing/expired. Show the jobs but
+      // make it clear they're last-synced, and offer the one-time Connect.
+      document.getElementById('aj-connect').style.display = '';
+      const when = d.synced_at ? tISTdate(d.synced_at) : 'earlier';
+      alertBox.innerHTML = '<div class="alert alert-warn">'
+        + '<b>Showing last synced Apna jobs</b> (from ' + esc(when) + '). '
+        + 'Log in once for live data — after that it refreshes automatically. '
+        + '<button class="btn btn-primary btn-sm" style="margin-left:8px" onclick="connectApna()">Connect Apna</button>'
+        + '</div>';
+      document.getElementById('aj-updated').textContent = 'Last synced ' + esc(when);
+    } else {
+      document.getElementById('aj-connect').style.display = 'none';
+      document.getElementById('aj-updated').textContent =
+        'Live · ' + new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+    }
+  }catch(e){
+    alertBox.innerHTML = '<div class="alert alert-error">'+esc(e.message||'Failed to load')+'</div>';
+    list.innerHTML = '';
+  }finally{
+    btn.disabled = false;
+  }
+}
+
+loadApnaJobs();
+</script>
+{% endblock %}

@@ -377,7 +377,9 @@ async function loadDashboard(){
     }else{
       fTitle.textContent='Pipeline';
     }
-    const hrEntries=flagship?shortlistAll.filter(s=>s.job_id===flagship.id):[];
+    const hrEntries=flagship
+      ? await api('/api/v1/shortlist?job_id='+flagship.id+'&limit=2000')
+      : [];
     if(!hrEntries.length){
       document.getElementById('hr-pipeline-body').innerHTML=`<div class="empty-state"><p>${flagship?'No candidates in this pipeline yet.':'No active jobs yet.'}</p><a href="/ui/shortlist" class="btn btn-secondary btn-sm" style="margin-top:12px">Go to Shortlist →</a></div>`;
     }else{
@@ -385,12 +387,15 @@ async function loadDashboard(){
       await Promise.all([...new Set(hrEntries.map(e=>e.candidate_id))].map(async id=>{
         try{hrCandMap[id]=await api('/api/v1/candidates/'+id)}catch(e){}
       }));
-      const sorted=hrEntries.sort((a,b)=>b.score-a.score).slice(0,12);
+      const sorted=hrEntries
+        .map(e=>Object.assign({}, e, { _displayScore: e.computed_score != null ? e.computed_score : e.score }))
+        .sort((a,b)=>(b._displayScore||0)-(a._displayScore||0))
+        .slice(0,12);
       document.getElementById('hr-pipeline-body').innerHTML=`<div class="table-wrap"><table>
         <thead><tr><th>Candidate</th><th>Score</th><th>Stage</th><th>Status</th><th class="tr-action">Actions</th></tr></thead>
         <tbody>${sorted.map(e=>{
           const c=hrCandMap[e.candidate_id];
-          const sc=e.score||0;
+          const sc=e._displayScore||0;
           const scColor=sc>=7?'var(--accent)':sc>=5?'var(--yellow)':'var(--red)';
           return`<tr>
             <td>

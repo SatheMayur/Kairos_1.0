@@ -29,6 +29,8 @@ from app.services.conversation_agent import (
     _extract_fields,
     converse,
     details_request_message,
+    next_screening_field,
+    ordered_missing_screening_fields,
     required_detail_fields,
 )
 from app.services.scheduling import generate_slots, propose_interview_slots
@@ -104,6 +106,32 @@ def _has_word(text: str, words: tuple) -> bool:
     return bool(re.search(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b", text))
 
 
+def _history_text(history: list | None) -> str:
+    parts: list[str] = []
+    for item in history or []:
+        text = str((item or {}).get("text") or "").strip()
+        if text:
+            parts.append(text)
+    return " ".join(parts).lower()
+
+
+def _has_resume_signal(body_text: str, history: list | None) -> bool:
+    resume_words = (
+        "resume", "cv", "pdf", "docx", "attachment", "attached",
+        "share my cv", "sending resume", "sent resume", "uploaded resume",
+    )
+    blob = f"{body_text or ''} {_history_text(history)}"
+    return _has_word(blob.lower(), resume_words)
+
+
+def _can_schedule(collected: dict | None, body_text: str, history: list | None) -> tuple[bool, list[str]]:
+    has_resume = _has_resume_signal(body_text, history)
+    missing = ordered_missing_screening_fields(collected, has_resume)
+    if missing:
+        return False, missing
+    return True, []
+
+
 def update_recruitment_status(entry, body_text: str, intent: str, collected: dict, interview_confirmed: bool = False):
     """
     Enforce proper recruitment statuses based on candidate interactions.
@@ -177,6 +205,17 @@ def _age_value(collected: dict | None) -> int | None:
 
 def _age_allowed(age: int | None) -> bool:
     return age is None or MIN_CANDIDATE_AGE <= age <= MAX_CANDIDATE_AGE
+
+
+def _norm_outbound(text: str | None) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip()).casefold()
+
+
+def _last_outbound_text(history: list | None) -> str:
+    for turn in reversed(history or []):
+        if (turn or {}).get("dir") == "out":
+            return str((turn or {}).get("text") or "")
+    return ""
 
 
 # ── WhatsApp health + test endpoints ─────────────────────────────────────────
@@ -262,7 +301,7 @@ def _append_turn(conv, in_text: str, out_text: str | None) -> None:
     thread.append({"dir": "in", "text": (in_text or "")[:600], "ts": now_iso})
     if out_text:
         thread.append({"dir": "out", "text": out_text[:600], "ts": now_iso})
-    conv.history = thread[-20:]
+    conv.history = thread[-500:]
     conv.updated_at = _dt.utcnow()
 
 
@@ -573,7 +612,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             _tgt = next((c for c in _all_convs if c.job_id == entry.job_id), _all_convs[0])
             _thread = list(_tgt.history or [])
             _thread.append({"dir": "in", "text": body_text[:600], "ts": _dt.utcnow().isoformat()})
-            _tgt.history = _thread[-20:]
+            _tgt.history = _thread[-500:]
             _tgt.updated_at = _dt.utcnow()
             await _record_conv_event(
                 db, _tgt.id, "AI_REPLY_SUPPRESSED", actor_type="SYSTEM",
@@ -804,6 +843,61 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             db.add(conv)
         await db.flush()   # conv.id goes on every queued reply row
 
+        # ── Sender-identity check (Track A, additive) ────────────────────────
+        # Confirmed live incident: a WhatsApp Business auto-reply from a
+        # sanitary-pad company ("Nirmaya Care", via whatauto.ai) was logged and
+        # processed as candidate Rahul Srivastava's own reply. This runs before
+        # ANY recruitment logic — stage updates, reply counting, AI generation —
+        # so a business account, automated bot, or wrong-number message can
+        # never be treated as a genuine candidate response. Every check is
+        # logged regardless of outcome; nothing here deletes or unlinks a
+        # candidate/conversation, and no existing field's meaning changes.
+        from app.models.sender_identity import IdentityReview, SenderIdentityCheck
+        from app.services.sender_identity import classify_sender
+
+        _sender_check = classify_sender(body_text=body_text)
+        db.add(SenderIdentityCheck(
+            candidate_id=candidate.id, conversation_id=conv.id,
+            incoming_message_id=str(message_id) if message_id else None,
+            normalized_phone=phone_10, sender_type=_sender_check["sender_type"],
+            identity_match_status=_sender_check["identity_match_status"],
+            confidence=_sender_check["confidence"], signals=_sender_check["signals"],
+            automation_allowed=_sender_check["automation_allowed"],
+            reason=_sender_check["reason"],
+        ))
+        if not _sender_check["automation_allowed"]:
+            _business_name = None
+            for _sig in _sender_check["signals"]:
+                if _sig.startswith("business_greeting:"):
+                    _business_name = _sig.split(":", 1)[1]
+                    break
+            _existing_review = (await db.execute(
+                select(IdentityReview).where(
+                    IdentityReview.conversation_id == conv.id,
+                    IdentityReview.review_status == "OPEN",
+                )
+            )).scalars().first()
+            if not _existing_review:
+                db.add(IdentityReview(
+                    candidate_id=candidate.id, conversation_id=conv.id,
+                    mismatch_reason=_sender_check["sender_type"],
+                    detected_business_name=_business_name,
+                    confidence=_sender_check["confidence"],
+                    evidence=_sender_check["signals"],
+                ))
+            # Preserve the message (visible in the chat), but do not run any
+            # recruitment logic, count a reply, or generate an AI response.
+            from datetime import datetime as _dt
+            thread = list(conv.history or [])
+            thread.append({"dir": "in", "text": body_text[:600], "ts": _dt.utcnow().isoformat()})
+            conv.history = thread[-500:]
+            conv.updated_at = _dt.utcnow()
+            await _trace(db, "IDENTITY_MISMATCH",
+                         f"candidate {candidate.id}: sender_type={_sender_check['sender_type']} "
+                         f"({_sender_check['reason']})")
+            await db.commit()
+            return
+
         # Ownership context for every automated reply this turn. The version
         # snapshot is taken BEFORE the model composes: if a recruiter takes
         # over while the LLM call is in flight, the version moves and the
@@ -912,11 +1006,12 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
 
         # ── Slot number check first (fastest path, no AI needed) ────────────
         if re.search(r"\b[123]\b", body_text.strip()) and not is_positive(body_text):
-            missing_for_schedule = required_detail_fields(collected_now)
-            if missing_for_schedule:
+            can_schedule, missing_for_schedule = _can_schedule(collected_now, body_text, conv.history)
+            if not can_schedule:
                 conv.collected = collected_now
                 conv.status = "ACTIVE"
-                await send_whatsapp(reply_to, details_request_message(), db=db,
+                prompt = details_request_message(next_screening_field(collected_now, _has_resume_signal(body_text, conv.history)))
+                await send_whatsapp(reply_to, prompt, db=db,
                                     conversation_id=conv.id)
                 await _trace(db, "DETAILS_REQUIRED", f"candidate {candidate.id} tried slot before details")
                 await db.commit()
@@ -1009,6 +1104,42 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         open_interview = interview_ctx_res.scalars().first()
 
         if open_interview is not None:
+            # "The confirmation link isn't working" — answer this deterministically,
+            # never via the LLM. A live incident showed the AI confidently telling a
+            # candidate "we haven't shared any slot link" when we absolutely had —
+            # actively undermining trust instead of just being unhelpful. The link
+            # itself may be broken (it was, until today) or just confusing; either
+            # way the candidate can always confirm right here by replying 1/2/3.
+            _link_issue_re = re.compile(
+                r"link.{0,25}(not\s*working|nahi\s*chal|nahi\s*khul|error|broken|"
+                r"expired|invalid|work\s*nahi|open\s*nahi)|"
+                r"(not\s*working|nahi\s*chal|error|expired|invalid).{0,25}link",
+                re.I,
+            )
+            if _link_issue_re.search(body_text or ""):
+                try:
+                    slots_raw = json.loads(open_interview.proposed_slots or "[]")
+                except Exception:
+                    slots_raw = []
+                if slots_raw:
+                    slot_lines = "\n".join(f"  {i+1}. {s}" for i, s in enumerate(slots_raw[:3]))
+                    reply = (
+                        "No worries — you don't need that link at all! Just reply with "
+                        "*1*, *2*, or *3* right here on WhatsApp to confirm your preferred "
+                        f"time:\n\n{slot_lines}"
+                    )
+                else:
+                    reply = ("Sorry about that! Let me sort out a fresh confirmation link "
+                             "for you and follow up shortly.")
+                conv.last_intent = "SCHEDULE_QUERY"
+                _append_turn(conv, body_text, reply)
+                await send_whatsapp(reply_to, reply, db=db, conversation_id=conv.id)
+                await _trace(db, "LINK_ISSUE_HANDLED",
+                             f"candidate {candidate.id} reported a broken/confusing link; "
+                             f"offered the WhatsApp digit-reply option instead")
+                await db.commit()
+                return
+
             decision = decide_interview_action(
                 interview=open_interview,
                 candidate_response_text=body_text,
@@ -1174,6 +1305,28 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         auto_response = classification.get("reply", "")
         needs_human = classification.get("needs_human", False)
         new_collected = classification.get("collected", conv.collected or {})
+        # Deterministic backstop: if the AI's own reply promises to "check with
+        # HR" or "get back to you", track it — but only force escalation on the
+        # SECOND such stall for this conversation, not the first. The first is
+        # usually just the normal end of screening ("HR will review and get
+        # back to you") — escalating every one of those would flood the queue
+        # with routine cases. A live incident showed the real failure reveals
+        # itself when the SAME kind of stall fires again: that means nobody
+        # actually followed up the first time, and the model's own
+        # needs_human flag alone isn't reliable enough to catch it.
+        if not needs_human and re.search(
+            r"check(?:ing)?\s+with\s+(?:the\s+)?(?:hr|hiring)|"
+            r"get\s+back\s+to\s+you|"
+            r"let\s+you\s+know\s+as\s+soon\s+as|"
+            r"i'?ll\s+need\s+to\s+check|"
+            r"still\s+waiting\s+for\s+(?:confirmation|an?\s+update)",
+            auto_response or "", re.I,
+        ):
+            prior_stalls = int((conv.collected or {}).get("_stall_count", 0))
+            if isinstance(new_collected, dict):
+                new_collected["_stall_count"] = prior_stalls + 1
+            if prior_stalls >= 1:
+                needs_human = True
 
         # Persist the agent's suggested next action (internal metadata, not a
         # visible chip) so HR sees it in the inbox/profile. No schema change.
@@ -1265,9 +1418,11 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             return
 
         missing_after = required_detail_fields(new_collected)
-        if action == "schedule" and missing_after:
+        if action == "schedule" and (missing_after or not _has_resume_signal(body_text, conv.history)):
             action = "ask_info"
-            auto_response = details_request_message()
+            auto_response = details_request_message(
+                next_screening_field(new_collected, _has_resume_signal(body_text, conv.history))
+            )
 
         # If we still only have a WhatsApp handle for this person, gently ask their
         # name once (during normal chat, not when sending slots / closing) and
@@ -1289,6 +1444,13 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         # The agent screens first (asks CTC / notice / location) and only chooses
         # "schedule" once it has enough — so we never jump straight to slots.
         _reply_sent = None   # queue id/msg id when the outbound truly went out
+        _last_out = _norm_outbound(_last_outbound_text(conv.history))
+        _outbound_marker = "(sent interview slot options)" if action == "schedule" else (auto_response or "")
+        if _outbound_marker and _norm_outbound(_outbound_marker) == _last_out:
+            await _trace(db, "REPLY_SUPPRESSED",
+                         f"candidate {candidate.id} duplicate outbound suppressed for action={action}")
+            await db.commit()
+            return
 
         if action == "close":
             entry.status = ShortlistStatus.NOT_INTERESTED
@@ -1425,7 +1587,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         thread.append({"dir": "in", "text": body_text[:600], "ts": now_iso})
         if outbound_summary:
             thread.append({"dir": "out", "text": outbound_summary[:600], "ts": now_iso})
-        conv.history = thread[-20:]   # keep the last 20 turns
+        conv.history = thread[-500:]   # keep a longer thread tail for chat history
         conv.collected = new_collected
         conv.last_intent = intent
         conv.needs_human = bool(needs_human)

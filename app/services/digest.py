@@ -305,7 +305,7 @@ async def generate_digest(db: AsyncSession, run_results: dict | None = None) -> 
     body = f"""
 <div style='font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;background:#09090b;color:#f4f4f5;max-width:640px;margin:0 auto;padding:32px 24px;border-radius:12px'>
   <div style='border-bottom:1px solid #27272a;padding-bottom:16px;margin-bottom:20px'>
-    <h1 style='font-size:18px;font-weight:700;margin:0;color:#f4f4f5'>Good morning, Kirti! ☀️</h1>
+    <h1 style='font-size:18px;font-weight:700;margin:0;color:#f4f4f5'>Good morning, HR Team! ☀️</h1>
     <p style='color:#71717a;font-size:12px;margin:4px 0 0'>HR Intelligence Daily — {date_str}</p>
   </div>
   {''.join(sections)}

@@ -16,6 +16,7 @@ The final outcome is one of:
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -160,16 +161,24 @@ def _skill_check(candidate: Candidate, job: Job) -> dict:
     matched, jd_low = [], [(j, j.strip().lower()) for j in jd_skills if usable(j)]
     if not jd_low:
         return _check(REVIEW, "Job skills are all generic terms — nothing to match on")
+    def phrase_match(a: str, b: str) -> bool:
+        if a == b:
+            return True
+        return (
+            re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", b) is not None
+            or re.search(r"(?<![a-z0-9])" + re.escape(b) + r"(?![a-z0-9])", a) is not None
+        )
+
     for cs in cand_skills:
         cl = cs.strip().lower()
         if not usable(cs):
             continue
         for j_orig, jl in jd_low:
-            if cl == jl or cl in jl or jl in cl:
+            if phrase_match(cl, jl):
                 matched.append(cs)
                 break
     missing = [j for j, jl in jd_low if not any(
-        m.strip().lower() == jl or m.strip().lower() in jl or jl in m.strip().lower()
+        phrase_match(m.strip().lower(), jl)
         for m in matched)]
     if matched:
         return _check(PASS, f"Skills matched ({len(matched)}): {', '.join(matched[:6])}",

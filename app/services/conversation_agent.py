@@ -101,22 +101,87 @@ def required_detail_fields(collected: dict | None) -> list[str]:
     return [label for key, label in required if not c.get(key)]
 
 
-def details_request_message() -> str:
+SCREENING_SEQUENCE = (
+    ("full_name", "Full Name"),
+    ("total_experience", "Total Experience"),
+    ("current_ctc", "Current Salary"),
+    ("expected_ctc", "Expected Salary"),
+    ("notice_period", "Notice Period / Joining Period"),
+    ("location", "Current City / Where do you live"),
+    ("location_comfort", "Comfortable with Ichchhapor, Surat job location"),
+    ("designation", "Designation"),
+    ("current_company", "Current Company Name"),
+    ("joining_month", "Joining Month"),
+    ("reason_for_change", "Reason for Job Change"),
+    ("age", "Age"),
+)
+
+
+def ordered_missing_screening_fields(collected: dict | None, has_resume: bool) -> list[str]:
+    c = collected or {}
+    missing = set(required_detail_fields(c))
+    ordered: list[str] = []
+    if not has_resume:
+        ordered.append("Updated resume")
+    for _, label in SCREENING_SEQUENCE:
+        if label in missing and label not in ordered:
+            ordered.append(label)
+    return ordered
+
+
+def next_screening_field(collected: dict | None, has_resume: bool) -> str:
+    missing = ordered_missing_screening_fields(collected, has_resume)
+    return missing[0] if missing else ""
+
+
+def details_request_message(next_field: str | None = None) -> str:
+    field = (next_field or "").strip()
+
+    if field == "Updated resume":
+        return (
+            "Thank you for your interest. Kindly share your updated resume first, "
+            "and then I'll ask for the remaining details one by one."
+        )
+
+    if field == "Full Name":
+        return "Thank you for your interest. Kindly share your full name."
+    if field == "Total Experience":
+        return "Thank you for your interest. Kindly share your total experience."
+    if field == "Current Salary":
+        return "Thank you for your interest. Kindly share your current salary."
+    if field == "Expected Salary":
+        return "Thank you for your interest. Kindly share your expected salary."
+    if field == "Notice Period / Joining Period":
+        return "Thank you for your interest. Kindly share your notice period or joining period."
+    if field == "Current City / Where do you live":
+        return "Thank you for your interest. Kindly share your current city or where you live."
+    if field == "Comfortable with Ichchhapor, Surat job location":
+        return "Thank you for your interest. Are you comfortable with our Ichchhapor, Surat location?"
+    if field == "Designation":
+        return "Thank you for your interest. Kindly share your current designation."
+    if field == "Current Company Name":
+        return "Thank you for your interest. Kindly share your current company name."
+    if field == "Joining Month":
+        return "Thank you for your interest. Kindly share your joining month."
+    if field == "Reason for Job Change":
+        return "Thank you for your interest. Kindly share your reason for job change."
+    if field == "Age":
+        return "Thank you for your interest. Kindly share your age."
+
     return (
-        "Thank you for your interest. Kindly share the following details and your updated resume:\n\n"
-        "Full Name:\n"
-        "Designation:\n"
-        "Total Experience:\n"
-        "Current Company Name:\n"
-        "Current Salary:\n"
-        "Expected Salary:\n"
-        "Notice Period / Joining Period:\n"
-        "Joining Month:\n"
-        "Reason for Job Change:\n"
-        "Current City / Where do you live:\n\n"
-        "Our job location is at Ichchhapor, Surat, which is approximately 15 minutes away from "
-        "Pal RTO, near AURO University.\n"
-        "Are you comfortable with the job location?"
+        "Thank you for your interest. Kindly share your updated resume first, "
+        "and then I'll ask for the remaining details one by one."
+    )
+
+
+def _has_resume_signal(text: str, history: list | None = None) -> bool:
+    blob = f"{text or ''} {_format_history(history, limit=6)}".lower()
+    return any(
+        word in blob
+        for word in (
+            "resume", "cv", "pdf", "docx", "attachment", "attached",
+            "share my cv", "sending resume", "sent resume", "uploaded resume",
+        )
     )
 
 
@@ -137,6 +202,7 @@ _OBJECTION_MARKERS = (
 
 def _recruiter_fallback(candidate, job, collected: dict, intent: str,
                         salary_info: str, new_text: str,
+                        history: list | None = None,
                         first: str | None = None) -> tuple[str, str, dict, bool]:
     """Rule-based recruiter behaviour (no API key): screen BEFORE scheduling.
 
@@ -254,7 +320,8 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
     asks = int(collected.get("_asks", 0))
     missing_fields = required_detail_fields(collected)
     have_core = not missing_fields
-    screening = details_request_message()
+    has_resume = _has_resume_signal(new_text, history)
+    screening = details_request_message(next_screening_field(collected, has_resume))
 
     if intent == "SALARY_QUERY":
         collected["_asked"] = True
@@ -282,12 +349,22 @@ def _recruiter_fallback(candidate, job, collected: dict, intent: str,
             "ask_info", collected, False,
         )
 
-    # Already screened once. Only schedule if the required document fields exist.
-    if have_core:
+    # Already screened once. Only schedule if the required document fields exist
+    # and the candidate has shared a resume.
+    if have_core and has_resume:
         return (
             f"Thank you, {first} — that's really helpful! 🙌 Based on this you look like a "
             f"strong fit for the *{title}* role, so let's set up a short interview.",
             "schedule", collected, False,
+        )
+
+    if have_core and not has_resume:
+        collected["_asked"] = True
+        collected["_asks"] = asks + 1
+        return (
+            "Thank you for sharing the details. Please send your updated resume first, and "
+            "then I'll arrange the interview slot.",
+            "ask_info", collected, False,
         )
 
     # They replied but didn't give details and it's not an objection. Ask once
@@ -366,7 +443,7 @@ async def converse(
         )
         intent = c.get("intent", "GENERAL")
         reply, action, coll, needs_human = _recruiter_fallback(
-            candidate, job, collected, intent, salary_info, new_text, first=first
+            candidate, job, collected, intent, salary_info, new_text, history=history, first=first
         )
         return {"intent": intent, "reply": reply, "action": action,
                 "collected": coll, "needs_human": needs_human}
@@ -530,9 +607,9 @@ useful, ask the one thing that helps (e.g. their area for transport).
 
 ── SCREENING (only when appropriate) ──
 Only AFTER the candidate shows interest, gently collect what's missing: full name, total experience, \
-current & expected salary, notice period, current city, comfort with Ichchhapor-Surat location. \
-Never front-load all of this; ask a little at a time. Offer interview slots only once you have the \
-core details.
+current & expected salary, notice period, current city, comfort with Ichchhapor-Surat location, and \
+their updated resume. Never front-load all of this; ask a little at a time. Offer interview slots only \
+once you have the core details and the resume.
 
 ── ESCALATE TO HR (needs_human=true) when ──
 salary/transport unavailable and they want a firm answer, negotiation, interview reschedule, special \
@@ -579,14 +656,14 @@ In "collected", only include keys you are confident about (merge with what we kn
         it = result.get("intent", "GENERAL")
         action = "close" if it in ("NOT_INTERESTED", "WITHDRAWAL") else "answer"
 
-    missing_after_ai = required_detail_fields(merged)
+    missing_after_ai = ordered_missing_screening_fields(merged, _has_resume_signal(new_text, history))
     if action == "schedule" and missing_after_ai:
-        missing = "\n".join(f"- {field}" for field in missing_after_ai[:8])
         action = "ask_info"
-        result["reply"] = (
-            f"Thank you, {first}. Before we confirm the next step, kindly share:\n\n"
-            f"{missing}\n\nOnce we have these details, we will review your profile accordingly."
-        )
+        result["reply"] = details_request_message(missing_after_ai[0])
+
+    if action == "schedule" and not _has_resume_signal(new_text, history):
+        action = "ask_info"
+        result["reply"] = details_request_message("Updated resume")
 
     # HR escalation: honour either the explicit flag or the legacy needs_human.
     needs_human = bool(result.get("needs_human", False) or result.get("should_escalate_to_hr", False))

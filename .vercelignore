@@ -1,0 +1,17 @@
+.git/
+.venv/
+.tools/
+.playwright_naukri_profile/
+.apna_login_profile/
+.scout_profile/
+.scout_cdp_profile/
+.pytest_cache/
+.pytest-run2/
+.pytest-tmp/
+.pytest_tmp/
+recordings/
+*.log
+*.db
+__pycache__/
+waha-bridge/node_modules/
+node_modules/

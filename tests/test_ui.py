@@ -54,6 +54,18 @@ async def test_ui_interviews_renders(client):
 
 
 @pytest.mark.asyncio
+async def test_users_sidebar_link_is_admin_only(client, recruiter_client):
+    admin = await client.get("/ui/")
+    recruiter = await recruiter_client.get("/ui/")
+
+    assert admin.status_code == 200
+    assert 'href="/ui/users"' in admin.text
+
+    assert recruiter.status_code == 200
+    assert 'href="/ui/users"' not in recruiter.text
+
+
+@pytest.mark.asyncio
 async def test_root_redirects_to_ui(client):
     r = await client.get("/", follow_redirects=False)
     assert r.status_code in (301, 302, 307, 308)

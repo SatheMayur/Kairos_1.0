@@ -3,8 +3,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
+from app.config import get_settings
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+settings = get_settings()
 
 router = APIRouter(prefix="/ui", tags=["ui"])
 
@@ -27,6 +29,7 @@ def _render(request: Request, template: str, active: str) -> HTMLResponse:
         "active": active,
         "user_display_name": user.username if user else None,
         "user_role": user.role if user else None,
+        "api_base_url": settings.frontend_api_base_url.strip(),
     })
 
 
@@ -96,6 +99,7 @@ async def candidate_profile(candidate_id: int, request: Request):
             "candidate_id": candidate_id,
             "user_display_name": user.username if user else None,
             "user_role": user.role if user else None,
+            "api_base_url": settings.frontend_api_base_url.strip(),
         }
     )
 
@@ -124,6 +128,21 @@ async def users_page(request: Request):
 @router.get("/apna", response_class=HTMLResponse)
 async def apna_search(request: Request):
     return _render(request, "apna_search.html", "apna")
+
+@router.get("/apna-jobs", response_class=HTMLResponse)
+async def apna_jobs(request: Request):
+    return _render(request, "apna_jobs.html", "apna-jobs")
+
+@router.get("/apna-jobs/{job_id}", response_class=HTMLResponse)
+async def apna_job_detail(job_id: str, request: Request):
+    user = getattr(request.state, "user", None)
+    return templates.TemplateResponse(request, "apna_job_detail.html", {
+        "active": "apna-jobs",
+        "apna_job_id": job_id,
+        "user_display_name": user.username if user else None,
+        "user_role": user.role if user else None,
+        "api_base_url": settings.frontend_api_base_url.strip(),
+    })
 
 @router.get("/naukri", response_class=HTMLResponse)
 async def naukri_search(request: Request):

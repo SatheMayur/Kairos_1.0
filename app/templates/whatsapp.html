@@ -7,7 +7,7 @@
 <div class="topbar">
   <div class="topbar-left">
     <h1>WhatsApp Messages</h1>
-    <p class="text-muted text-sm">Connection · Conversations · Messaging</p>
+    <p class="text-muted text-sm wa-topbar-subtitle">Connection · Conversations · Messaging</p>
   </div>
   <div class="topbar-right">
     <span class="wa-conn-pill" id="wa-conn-pill" title="Live connection status of the linked WhatsApp number">
@@ -19,14 +19,14 @@
 </div>
 
 <!-- ── CONNECTION BANNERS ────────────────────────────────────────────────── -->
-<div id="wa-banner-connected" class="alert alert-success" style="display:none;align-items:center;gap:10px;padding-top:8px;padding-bottom:8px">
+<div id="wa-banner-connected" class="alert alert-success wa-compact-banner" style="display:none;align-items:center;gap:10px;padding-top:8px;padding-bottom:8px">
   <span style="font-size:15px;flex-shrink:0">✅</span>
   <div style="flex:1;font-weight:600;font-size:12.5px;color:var(--accent)">WhatsApp is connected — messages send automatically.</div>
   <button class="btn btn-secondary btn-sm" onclick="relinkWhatsApp()" title="Disconnect this number and link a different one">🔄 Switch Number</button>
   <div class="live-badge"><div class="pulse"></div> Live</div>
 </div>
 
-<div id="wa-banner-relink" class="alert alert-info" style="display:none;align-items:center;gap:12px">
+<div id="wa-banner-relink" class="alert alert-info wa-compact-banner" style="display:none;align-items:center;gap:12px">
   <div class="spinner" style="flex-shrink:0"></div>
   <div style="flex:1">
     <div style="font-weight:600;font-size:13px;color:var(--blue)">Switching WhatsApp number…</div>
@@ -34,7 +34,7 @@
   </div>
 </div>
 
-<div id="wa-banner-qr" class="alert alert-warn" style="display:none;align-items:center;gap:12px">
+<div id="wa-banner-qr" class="alert alert-warn wa-compact-banner" style="display:none;align-items:center;gap:12px">
   <span style="font-size:20px;flex-shrink:0">📱</span>
   <div style="flex:1">
     <div style="font-weight:600;font-size:13px;color:var(--yellow)">WhatsApp needs to be connected — scan the QR code below</div>
@@ -43,7 +43,7 @@
   <span style="font-size:11px;color:var(--yellow);white-space:nowrap">Waiting for scan</span>
 </div>
 
-<div id="wa-banner-offline" class="alert alert-error" style="display:none;align-items:center;gap:12px">
+<div id="wa-banner-offline" class="alert alert-error wa-compact-banner" style="display:none;align-items:center;gap:12px">
   <span style="font-size:20px;flex-shrink:0">🔴</span>
   <div style="flex:1">
     <div style="font-weight:600;font-size:13px;color:var(--red)">WhatsApp is offline — automatic messages are paused</div>
@@ -82,7 +82,7 @@
       </div>
 
       <div id="wa-steps-phone" style="flex:1;min-width:260px;display:none">
-        <div style="display:flex;gap:0;margin-bottom:16px;border:1px solid var(--border-default);border-radius:var(--radius-sm);overflow:hidden;width:fit-content">
+        <div class="wa-connect-tabs" style="display:flex;gap:0;margin-bottom:16px;border:1px solid var(--border-default);border-radius:var(--radius-sm);overflow:hidden;width:fit-content">
           <button id="wa-tab-qr" onclick="waShowTab('qr')"
                   style="padding:6px 16px;font-size:12px;font-weight:600;border:none;cursor:pointer;background:var(--accent);color:#fff">
             Scan QR Code
@@ -93,10 +93,24 @@
           </button>
         </div>
 
+        <div id="wa-qr-compact" style="display:none;align-items:flex-start;gap:14px">
+          <div style="background:#fff;padding:10px;border-radius:8px;box-shadow:0 3px 12px rgba(0,0,0,.28);flex-shrink:0">
+            <img id="wa-qr-img-compact" src="/api/v1/wa/qr-image" alt="WhatsApp QR code"
+                 style="width:176px;height:176px;display:block;border-radius:4px"
+                 onload="this.style.opacity='1'"
+                 onerror="this.style.opacity='.35'">
+          </div>
+          <div style="padding-top:4px;max-width:360px">
+            <div style="font-weight:700;font-size:13px;color:var(--text-primary);margin-bottom:4px">Scan this QR from WhatsApp</div>
+            <div class="text-sm" style="color:var(--text-secondary)">Open WhatsApp on your phone, go to Linked Devices, then scan this code.</div>
+            <div class="text-xs text-muted" style="margin-top:8px">This code refreshes automatically.</div>
+          </div>
+        </div>
+
         <div id="wa-tab-qr-content">
           <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:700;margin-bottom:16px">Follow these steps on your phone:</div>
-          <div style="display:flex;gap:24px;flex-wrap:wrap">
-            <div style="display:flex;flex-direction:column;gap:14px;flex:1;min-width:200px">
+          <div class="wa-phone-qr-row" style="display:flex;gap:24px;flex-wrap:wrap">
+            <div class="wa-phone-qr-steps" style="display:flex;flex-direction:column;gap:14px;flex:1;min-width:200px">
               <div style="display:flex;align-items:flex-start;gap:14px">
                 <div class="wa-step-num wa-step-yellow">1</div>
                 <div class="text-sm" style="color:var(--text-secondary)">Open <strong style="color:var(--text-primary)">WhatsApp</strong> on your phone</div>
@@ -114,10 +128,11 @@
                 <div class="text-sm" style="color:var(--text-secondary)">Point your phone camera at the QR code on the right</div>
               </div>
             </div>
-            <div style="display:flex;flex-direction:column;align-items:center;gap:8px;flex-shrink:0">
+            <div class="wa-phone-qr-preview" style="display:flex;flex-direction:column;align-items:center;gap:8px;flex-shrink:0">
               <div style="background:#fff;padding:12px;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.5)">
                 <img id="wa-qr-img" src="/api/v1/wa/qr-image" alt="WhatsApp QR code"
                      style="width:180px;height:180px;display:block;border-radius:4px"
+                     onload="this.style.opacity='1'"
                      onerror="this.style.opacity='.3'">
               </div>
               <div class="text-xs text-muted" style="text-align:center">This code refreshes every 60 seconds</div>
@@ -192,7 +207,7 @@
 </div>
 
 <!-- ── KPI CARDS ─────────────────────────────────────────────────────────── -->
-<div class="text-xs text-muted" style="margin:0 2px 6px;font-weight:600;letter-spacing:.3px">All messages · single linked WhatsApp number</div>
+<div class="text-xs text-muted wa-thread-caption" style="margin:0 2px 6px;font-weight:600;letter-spacing:.3px">All messages · single linked WhatsApp number</div>
 <div class="kpi-grid">
   <div class="kpi green">
     <div class="kpi-label">Messages Sent</div>
@@ -454,6 +469,51 @@
 .wa-conn-pill.err  {border-color:#fecaca;background:#fef2f2;color:#991b1b}
 .wa-conn-pill.err .wa-conn-dot {background:#ef4444}
 @keyframes waPulse {0%,100%{opacity:1}50%{opacity:.45}}
+body.wa-page{overflow:hidden}
+body.wa-page .main{display:flex;flex-direction:column;overflow:hidden;height:100vh;min-height:0}
+body.wa-page .topbar{margin-bottom:14px;padding-bottom:12px}
+body.wa-page .wa-topbar-subtitle,
+body.wa-page .wa-thread-caption,
+body.wa-page .kpi-grid,
+body.wa-page .wa-tools-row{display:none !important}
+body.wa-page #wa-connect-guide{display:none !important}
+body.wa-page #wa-connect-guide.wa-connection-open{display:block !important}
+body.wa-page #wa-connect-guide.wa-connection-open .card-body{padding:14px 18px !important}
+body.wa-page #wa-connect-guide.wa-qr-mode{margin-bottom:10px !important;overflow:visible !important}
+body.wa-page #wa-connect-guide.wa-qr-mode .card-body{min-height:226px !important;overflow:visible !important}
+body.wa-page #wa-connect-guide.wa-qr-mode .wa-connect-tabs{display:none !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-qr-compact{display:flex !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-qr-content{display:none !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-qr-content .wa-phone-qr-steps{display:none !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-qr-content .wa-phone-qr-row{display:block !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-qr-content .wa-phone-qr-preview{margin:0;align-items:flex-start}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-phone{display:none !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-qr-img{width:176px !important;height:176px !important}
+body.wa-page #wa-connect-guide.wa-qr-mode #wa-tab-qr-content .text-xs{margin-bottom:8px !important}
+body.wa-page .wa-info-panel{display:none !important}
+body.wa-page .wa-info-toggle{display:none !important}
+body.wa-page .wa-inbox{grid-template-columns:340px minmax(0,1fr) !important}
+body.wa-page .wa-chat-panel{border-right:none}
+body.wa-page.wa-qr-active{overflow:auto}
+body.wa-page.wa-qr-active .main{height:auto;min-height:100vh;overflow:visible}
+body.wa-page.wa-qr-active .topbar{margin-bottom:8px;padding-bottom:8px}
+body.wa-page.wa-qr-active .wa-inbox{
+  display:grid !important;
+  height:calc(100vh - 410px);
+  min-height:360px;
+}
+body.wa-page.wa-qr-active #wa-connect-guide.wa-connection-open{
+  max-width:none;margin:10px 0 12px !important;overflow:visible !important;
+}
+body.wa-page.wa-qr-active #wa-connect-guide.wa-connection-open .card-body{
+  min-height:auto !important;padding:16px 22px 18px !important;overflow:visible !important;
+}
+body.wa-page.wa-qr-active #wa-connect-guide.wa-qr-mode #wa-qr-compact{
+  align-items:center;justify-content:flex-start;gap:18px;
+}
+body.wa-page.wa-qr-active #wa-connect-guide.wa-qr-mode #wa-qr-img-compact{
+  width:220px !important;height:220px !important;
+}
 
 /* ══════════════════════════════════════════════════════════════════════════
    3-PANEL INBOX — WhatsApp Web style: list · chat · candidate detail
@@ -471,8 +531,8 @@
   /* Fill the viewport so the chat is the primary focus, not a half-height
      strip. The offset only accounts for the compact topbar + KPI row above;
      the secondary tools row sits below the fold on purpose. */
-  height:calc(100vh - 230px);
-  min-height:600px;
+  height:calc(100vh - 108px);
+  min-height:0;
 }
 
 /* ── Left: Conversation list ─────────────────────────────────────────────── */
@@ -759,9 +819,43 @@ let waDedupedConversations = [];
 let waStatus = '';
 let waPollTimer = null;
 let waSelectedId = null;
+let waChatScrollState = {
+  conversationId: null,
+  isAtBottom: true,
+  unreadCount: 0,
+  positions: {},
+};
+
+function waChatArea() {
+  return document.getElementById('wa-chat-area');
+}
+
+function waIsNearBottom(area, threshold = 120) {
+  if (!area) return true;
+  return (area.scrollHeight - area.scrollTop - area.clientHeight) <= threshold;
+}
+
+function waSyncChatScrollState() {
+  const area = waChatArea();
+  if (!area) return;
+  const id = waSelectedId != null ? String(waSelectedId) : '';
+  if (id) waChatScrollState.positions[id] = area.scrollTop;
+  waChatScrollState.isAtBottom = waIsNearBottom(area);
+  if (waChatScrollState.isAtBottom && id) {
+    waChatScrollState.conversationId = id;
+    waChatScrollState.unreadCount = 0;
+  }
+}
+
+function waOnChatScroll() {
+  waSyncChatScrollState();
+}
 
 // ─── Startup ────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  document.body.classList.add('wa-page');
+  const area = waChatArea();
+  if (area) area.addEventListener('scroll', waOnChatScroll, { passive: true });
   waLoadAll();
   waPollTimer = setInterval(waPollConnection, 5000);
   setInterval(waSoftRefresh, 15000);   // keep delivery ticks current
@@ -827,32 +921,45 @@ function waUpdateBanner(status) {
     else                             { pill.classList.add('err');  pillText.textContent = 'Disconnected'; }
   }
   document.getElementById('wa-banner-connected').style.display = status === 'CONNECTED'  ? 'flex' : 'none';
-  document.getElementById('wa-banner-qr').style.display        = showQR                  ? 'flex' : 'none';
+  document.getElementById('wa-banner-qr').style.display        = 'none';
   document.getElementById('wa-banner-relink').style.display    = relinking ? 'flex' : 'none';
-  document.getElementById('wa-banner-offline').style.display   =
-    (status !== 'CONNECTED' && !showQR && !relinking) ? 'flex' : 'none';
+  document.getElementById('wa-banner-offline').style.display   = 'none';
 
   const guide = document.getElementById('wa-connect-guide');
 
-  if (relinking) { guide.style.display = 'none'; return; }
+  if (relinking) {
+    document.body.classList.remove('wa-qr-active');
+    guide.classList.remove('wa-connection-open');
+    guide.classList.remove('wa-qr-mode');
+    guide.style.display = 'none';
+    return;
+  }
   const stepsPC    = document.getElementById('wa-steps-computer');
   const stepsPhone = document.getElementById('wa-steps-phone');
 
   if (status === 'CONNECTED') {
+    document.body.classList.remove('wa-qr-active');
+    guide.classList.remove('wa-connection-open');
+    guide.classList.remove('wa-qr-mode');
     guide.style.display = 'none';
     if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
     waResetPair();
   } else {
-    guide.style.display = 'block';
-    stepsPC.style.display    = status === 'DISCONNECTED' ? 'block' : 'none';
-    stepsPhone.style.display = showQR                    ? 'block' : 'none';
-    if (status === 'QR_READY') {
+    const showGuide = showQR || status === 'PAIR_CODE_READY';
+    document.body.classList.toggle('wa-qr-active', showQR && status !== 'PAIR_CODE_READY');
+    guide.classList.toggle('wa-connection-open', showGuide);
+    guide.classList.toggle('wa-qr-mode', showQR && status !== 'PAIR_CODE_READY');
+    guide.style.display = showGuide ? 'block' : 'none';
+    if (stepsPC) stepsPC.style.display = 'none';
+    if (stepsPhone) stepsPhone.style.display = showGuide ? 'block' : 'none';
+    if (showQR) {
       const img = document.getElementById('wa-qr-img');
       if (img) img.src = '/api/v1/wa/qr-image?t=' + Date.now();
+      const compactImg = document.getElementById('wa-qr-img-compact');
+      if (compactImg) compactImg.src = '/api/v1/wa/qr-image?t=' + Date.now();
+      window.scrollTo(0, 0);
     }
-    if (status === 'PAIR_CODE_READY') {
-      waShowTab('phone');
-    }
+    if (status === 'PAIR_CODE_READY') waShowTab('phone');
   }
 }
 
@@ -913,24 +1020,42 @@ function getConversationGroupKey(c) {
   return waId + '_cand_' + c.candidate_id;
 }
 
-// Helper: Safely get the latest activity timestamp (in ms) from all possible fields
+function waParseTimeMs(value) {
+  if (!value) return 0;
+  let s = String(value).trim();
+  if (!/([zZ]|[+\-]\d\d:?\d\d)$/.test(s)) s += 'Z';
+  const t = new Date(s).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+function waLatestHistoryTime(c) {
+  if (!c || !Array.isArray(c.history) || !c.history.length) return 0;
+  return Math.max(...c.history.map(h => waParseTimeMs(h && h.ts)).filter(Boolean), 0);
+}
+
+function waIsoFromMs(ms) {
+  return ms ? new Date(ms).toISOString() : '';
+}
+
+function waConversationDisplayTime(c) {
+  if (!c) return '';
+  const historyTime = waLatestHistoryTime(c);
+  if (historyTime) return waIsoFromMs(historyTime);
+
+  // Row labels must reflect real chat/outreach messages. updated_at is excluded:
+  // it also changes for status/ownership bookkeeping and made old chats show "now".
+  const fields = ['latest_message_time', 'last_message_at', 'replied_at', 'sent_at', 'last_activity_at', 'created_at'];
+  const times = fields.map(k => waParseTimeMs(c[k])).filter(Boolean);
+  return waIsoFromMs(times.length ? Math.max(...times) : 0);
+}
+
+// Helper: sort by latest real message activity; only fall back to updated_at
+// when the API gives us no message timestamps at all.
 function getConversationLastActivity(c) {
   if (!c) return 0;
-  let timestamps = [];
-  if (c.last_activity_at) timestamps.push(new Date(c.last_activity_at).getTime());
-  if (c.updated_at) timestamps.push(new Date(c.updated_at).getTime());
-  if (c.latest_message_time) timestamps.push(new Date(c.latest_message_time).getTime());
-  if (c.last_message_at) timestamps.push(new Date(c.last_message_at).getTime());
-  if (c.sent_at) timestamps.push(new Date(c.sent_at).getTime());
-  if (c.replied_at) timestamps.push(new Date(c.replied_at).getTime());
-  if (c.created_at) timestamps.push(new Date(c.created_at).getTime());
-  if (c.history && Array.isArray(c.history)) {
-    c.history.forEach(h => {
-      if (h.ts) timestamps.push(new Date(h.ts).getTime());
-    });
-  }
-  const valid = timestamps.filter(t => !isNaN(t));
-  return valid.length ? Math.max(...valid) : 0;
+  const displayTime = waParseTimeMs(waConversationDisplayTime(c));
+  if (displayTime) return displayTime;
+  return waParseTimeMs(c.updated_at);
 }
 
 // Helper: Deduplicate conversations globally by grouping by phone/account
@@ -1105,7 +1230,7 @@ function waRenderList(rows) {
   listBody.innerHTML = rows.map(c => {
     const dispName = waDisplayName(c);
     const initials = waInitials(dispName);
-    const sentAt = c.sent_at ? waTimeAgo(c.sent_at) : '';
+    const sentAt = waTimeAgo(waConversationDisplayTime(c));
     const preview = c.last_message ? c.last_message.substring(0, 60) : c.message ? c.message.substring(0, 60) : '';
     const needsYou = (c.pipeline_status || '').toUpperCase() === 'NEEDS_HUMAN';
     const hasReply = c.status === 'REPLIED';
@@ -1165,14 +1290,15 @@ function waTimeAgo(iso) {
 // candidate can never be sent to — or even appear under — a different one.
 const waDrafts = {};
 
-function waSelectConversation(id) {
+function waSelectConversation(id, preserveComposer = false) {
   const prevId = waSelectedId;
+  const sameConversation = String(prevId) === String(id);
   waSelectedId = id;
   const c = waDedupedConversations.find(x => String(x.id) === String(id)) || waConversations.find(x => String(x.id) === String(id));
   if (!c) return;
 
   // Switching candidates: stash the old draft, restore this conversation's own.
-  if (String(prevId) !== String(id)) {
+  if (!sameConversation || !preserveComposer) {
     const draftEl = document.getElementById('wa-reply-message');
     if (prevId != null) waDrafts[prevId] = draftEl.value;
     draftEl.value = waDrafts[id] || '';
@@ -1226,7 +1352,7 @@ function waSelectConversation(id) {
   document.getElementById('wa-info-summary').textContent = summaryParts.length ? summaryParts.join(' — ') : 'Not Available';
 
   // Build chat messages
-  waBuildChat(c);
+  waBuildChat(c, { preserveScroll: sameConversation && preserveComposer });
 
   // Pre-fill reply phone + enable composer
   const msgEl = document.getElementById('wa-reply-message');
@@ -1289,8 +1415,16 @@ function waTick(st, err) {
   }
 }
 
-function waBuildChat(c) {
+function waBuildChat(c, opts = {}) {
   const area = document.getElementById('wa-chat-area');
+  const preserveScroll = !!opts.preserveScroll;
+  const prevScrollHeight = area ? area.scrollHeight : 0;
+  const prevScrollTop = area ? area.scrollTop : 0;
+  const wasNearBottom = waIsNearBottom(area);
+  const conversationId = waSelectedId != null ? String(waSelectedId) : '';
+  const savedScrollTop = conversationId && waChatScrollState.positions[conversationId] != null
+    ? waChatScrollState.positions[conversationId]
+    : null;
   const msgs = [];
 
   if (Array.isArray(c.history) && c.history.length) {
@@ -1337,6 +1471,9 @@ function waBuildChat(c) {
 
   if (!msgs.length) {
     area.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)" class="text-sm">No messages to display</div>';
+    waChatScrollState.conversationId = String(waSelectedId || '');
+    waChatScrollState.isAtBottom = true;
+    waChatScrollState.unreadCount = 0;
     return;
   }
 
@@ -1377,8 +1514,17 @@ function waBuildChat(c) {
     </div>`;
   });
   area.innerHTML = html;
-
-  area.scrollTop = area.scrollHeight;
+  requestAnimationFrame(() => {
+    if (!area) return;
+    if (preserveScroll && savedScrollTop != null) {
+      area.scrollTop = savedScrollTop;
+    } else if (!preserveScroll || wasNearBottom) {
+      area.scrollTop = area.scrollHeight;
+    } else {
+      area.scrollTop = prevScrollTop + (area.scrollHeight - prevScrollHeight);
+    }
+    waSyncChatScrollState();
+  });
 }
 
 // Expand / collapse a long message bubble (Show more / Show less). Pure UI —
@@ -1660,7 +1806,7 @@ async function waSoftRefresh() {
     await waLoadConversations();
     if (waSelectedId != null) {
       const c = waDedupedConversations.find(x => String(x.id) === String(waSelectedId)) || waConversations.find(x => String(x.id) === String(waSelectedId));
-      if (c) waSelectConversation(waSelectedId);
+      if (c) waSelectConversation(waSelectedId, true);
     }
   } catch {}
 }

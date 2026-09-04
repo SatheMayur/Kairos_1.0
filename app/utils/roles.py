@@ -33,6 +33,21 @@ _ROLE_FAMILIES: list[set[str]] = [
     {"cad designer", "cad engineer", "design engineer", "mechanical design engineer"},
     {"hr executive", "hr recruiter", "human resource executive", "talent acquisition executive"},
     {"accountant", "account executive", "account officer"},
+    {
+        "guest relationship executive", "guest relations executive",
+        "guest relation executive", "guest relationship officer",
+        "guest relations officer", "g r o guest relationship officer",
+        "guest service associate", "guest service associate gsa",
+        "guest service executive", "front office executive",
+        "receptionist front office executive", "hospitality executive",
+    },
+    {
+        "waiter", "waiter full time", "waiter male", "waiter female",
+        "waitress", "waiter waitress", "waiter waitres",
+        "server", "server full time", "steward", "senior steward",
+        "restaurant waiter", "waiter restaurant", "food server",
+        "room service waiter", "front waiter", "waiter steward",
+    },
 ]
 
 # Titles that mark a confirmed fresher/trainee rather than a designation.

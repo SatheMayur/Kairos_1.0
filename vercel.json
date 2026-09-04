@@ -1,16 +1,18 @@
 {
   "version": 2,
-  "functions": {
-    "api/index.py": {
-      "maxDuration": 60
+  "services": {
+    "web": {
+      "root": ".",
+      "entrypoint": "api/index.py",
+      "framework": "fastapi"
     }
   },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ],
   "crons": [
     { "path": "/api/v1/cron/daily",    "schedule": "30 4 * * *" },
     { "path": "/api/v1/cron/watchdog", "schedule": "0 1 * * *" }
-  ],
-  "routes": [
-    { "src": "/(.*)", "dest": "/api/index" }
   ],
   "env": {
     "APP_ENV": "production",
@@ -18,13 +20,14 @@
     "USE_MOCK_ADAPTERS": "false",
     "AUTO_OUTREACH_ENABLED": "true",
     "USE_SHEETS_EMAIL_QUEUE": "true",
+    "FRONTEND_API_BASE_URL": "https://speaks-still-surely-dating.trycloudflare.com",
     "SHEETS_EMAIL_QUEUE_ID": "1u9hSfBLiAZW06x8zVNa_AAYrI-biMKQX2c7rXwiOl5c",
     "SHEETS_MASTER_ID": "1ni68KrCfUmV-5iooy2wI201mfPgKnHOcVzQA2i4XSDI",
-    "EMAIL_FROM_NAME": "Kirti | K. Girdharlal International",
-    "EMAIL_FROM_ADDRESS": "kirti@kgirdharlal.com",
+    "EMAIL_FROM_NAME": "HR Team",
+    "EMAIL_FROM_ADDRESS": "hr@kgirdharlal.com",
     "INTERVIEW_CONFIRMATION_BASE_URL": "https://kgirdharlal-recruitment.vercel.app",
     "CLAUDE_MODEL": "claude-sonnet-4-6",
     "DIGEST_ENABLED": "true",
-    "DIGEST_RECIPIENT_EMAIL": "kirti@kgirdharlal.com"
+    "DIGEST_RECIPIENT_EMAIL": "hr@kgirdharlal.com"
   }
 }

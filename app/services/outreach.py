@@ -5,6 +5,7 @@ self-contained; adding a new provider means adding a new _send_* function.
 """
 import asyncio
 import random
+import re
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import select
@@ -19,6 +20,35 @@ from app.utils.retry import with_retry
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+
+def _clean_job_description(text: str | None) -> str:
+    """Remove placeholder JD headings before embedding text in WhatsApp."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    lines = [ln.rstrip() for ln in raw.splitlines()]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and re.fullmatch(r"(job description|jd|description)\s*:?", lines[0].strip(), re.I):
+        lines.pop(0)
+        while lines and not lines[0].strip():
+            lines.pop(0)
+    return "\n".join(lines).strip()
+
+
+def _contact_name() -> str:
+    """Return a neutral recruiter label even if a stale override is loaded."""
+    name = (settings.hr_contact_name or "").strip()
+    if not name or "kirti" in name.lower():
+        return "HR Team"
+    return name
+
+
+def _confirmation_base_url() -> str:
+    return settings.public_app_base_url
 
 # ── Message templates ──────────────────────────────────────────────────────────
 
@@ -39,7 +69,7 @@ def _render_initial_contact(candidate: Candidate, job: Job, channel: Optional[Ou
     }.get(source_val.upper(), "job portal")
 
     if channel == OutreachChannel.WHATSAPP:
-        jd = (job.raw_jd or job.description or "").strip()
+        jd = _clean_job_description(job.raw_jd or job.description or "")
         if not jd:
             jd = (
                 f"Opening: {job.title}\n"
@@ -50,7 +80,7 @@ def _render_initial_contact(candidate: Candidate, job: Job, channel: Optional[Ou
 
 Greetings!
 
-{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+{_contact_name()} here from K. Girdharlal International Pvt. Ltd.
 
 We are currently hiring for the position of {job.title}.
 
@@ -58,12 +88,10 @@ If you are looking for a better opportunity, kindly share your updated resume.
 
 Thank you.
 Please find the job description below:
-
-Job Description:
 {jd}"""
         return "", body
 
-    jd = (job.raw_jd or job.description or "").strip()
+    jd = _clean_job_description(job.raw_jd or job.description or "")
     if not jd:
         jd = (
             f"Opening: {job.title}\n"
@@ -72,11 +100,16 @@ Job Description:
         )
 
     if is_sourced:
+        link_base = _confirmation_base_url()
+        link_note = (
+            f"\n\nConfirm/interview link: {link_base}/api/v1/interviews/confirm/{confirmation_token}"
+            if False else ""
+        )
         body = f"""Hi {candidate.name},
 
 Greetings!
 
-{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+{_contact_name()} here from K. Girdharlal International Pvt. Ltd.
 
 I came across your profile on {source_label} and was impressed by your background. We are currently hiring for the position of {job.title}.
 
@@ -84,8 +117,6 @@ If you are open to discussing this opportunity, please let us know your availabi
 
 Thank you.
 Please find the job description below:
-
-Job Description:
 {jd}
 """
     else:
@@ -93,7 +124,7 @@ Job Description:
 
 Greetings!
 
-{settings.hr_contact_name} here from K. Girdharlal International Pvt. Ltd.
+{_contact_name()} here from K. Girdharlal International Pvt. Ltd.
 
 We are currently hiring for the position of {job.title}.
 
@@ -101,8 +132,6 @@ If you are looking for a better opportunity, kindly share your updated resume.
 
 Thank you.
 Please find the job description below:
-
-Job Description:
 {jd}
 """
     return subject, body
@@ -110,8 +139,12 @@ Job Description:
 
 def _render_slot_proposal(candidate: Candidate, job: Job, slots: list[str], token: str) -> tuple[str, str]:
     slot_lines = "\n".join(f"  • {s}" for s in slots)
-    confirm_url = f"{settings.interview_confirmation_base_url_resolved}/confirm/{token}"
+    public_base = settings.public_app_base_url
     subject = f"Interview Slots — {job.title}"
+    if public_base:
+        confirm_line = f"Confirm your preferred slot here:\n{public_base}/api/v1/interviews/confirm/{token}\n\n"
+    else:
+        confirm_line = "Reply with *1*, *2*, or *3* to confirm your preferred slot.\n\n"
     body = f"""Hi {candidate.name},
 
 Great news! We'd love to invite you for a face-to-face interview for the {job.title} role.
@@ -119,10 +152,7 @@ Great news! We'd love to invite you for a face-to-face interview for the {job.ti
 Please pick a slot that works for you:
 {slot_lines}
 
-Confirm your preferred slot here:
-{confirm_url}
-
-Once you confirm, your interview details will be:
+{confirm_line}Once you confirm, your interview details will be:
 
 {schedule_block(designation=job.title)}
 """
@@ -392,6 +422,20 @@ async def send_outreach(
         log.status = OutreachStatus.SENT
         log.sent_at = datetime.utcnow()
         log.provider_message_id = msg_id
+        if outreach_type == OutreachType.INITIAL_CONTACT and effective_channel in (
+            OutreachChannel.WHATSAPP, OutreachChannel.EMAIL, OutreachChannel.SMS
+        ):
+            try:
+                from app.services.resume_capture import capture_candidate_resume_for_bank
+
+                log._resume_capture = await capture_candidate_resume_for_bank(
+                    db, candidate, reason="INITIAL_CONTACT"
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Resume capture after outreach failed for candidate %d: %s",
+                    candidate.id, exc,
+                )
         logger.info(
             "Outreach sent: log_id=%d channel=%s candidate=%d",
             log.id, effective_channel, candidate.id,

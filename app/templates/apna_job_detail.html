@@ -1,0 +1,372 @@
+{% extends "base.html" %}
+{% block title %}Apna Applicants{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div class="topbar-left">
+    <a href="/ui/apna-jobs" class="text-sm text-muted" style="display:inline-flex;align-items:center;gap:4px;margin-bottom:6px">&larr; All Apna Jobs</a>
+    <h1 id="ad-title">Applicants</h1>
+    <p id="ad-sub">People who applied to this Apna job</p>
+  </div>
+  <div class="topbar-right">
+    <span id="ad-updated" class="text-sm text-muted"></span>
+    <button class="btn btn-primary" id="ad-getall" onclick="revealAll()" style="display:none">Get all numbers</button>
+    <button class="btn btn-secondary" onclick="loadApplicants()"><span>&#8635;</span> Refresh</button>
+  </div>
+</div>
+
+<div id="ad-alert"></div>
+
+<div class="card" id="ad-filterbar" style="display:none;margin-bottom:14px">
+  <div class="filter-bar">
+    <div class="filter-group" style="flex:1;min-width:180px">
+      <span class="filter-label">Search</span>
+      <input type="text" id="f-search" placeholder="Name, role, company, education…" oninput="applyFilters()" style="width:100%">
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Location</span>
+      <select class="filter-select" id="f-location" onchange="applyFilters()"><option value="">All locations</option></select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Match</span>
+      <select class="filter-select" id="f-match" onchange="applyFilters()">
+        <option value="">Any match</option>
+        <option value="full_match">Full match</option>
+        <option value="partial_match">Partial match</option>
+        <option value="no_match">No match</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Experience</span>
+      <select class="filter-select" id="f-exp" onchange="applyFilters()">
+        <option value="">Any experience</option>
+        <option value="fresher">Fresher</option>
+        <option value="0-2">0 – 2 yrs</option>
+        <option value="2-5">2 – 5 yrs</option>
+        <option value="5-99">5+ yrs</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Status</span>
+      <select class="filter-select" id="f-status" onchange="applyFilters()">
+        <option value="">All</option>
+        <option value="shortlisted">Shortlisted</option>
+        <option value="rejected">Rejected</option>
+        <option value="new">Not actioned</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label">Sort</span>
+      <select class="filter-select" id="f-sort" onchange="applyFilters()">
+        <option value="match">Best match</option>
+        <option value="recent">Most recent</option>
+        <option value="exp_desc">Most experience</option>
+        <option value="exp_asc">Least experience</option>
+        <option value="name">Name (A–Z)</option>
+      </select>
+    </div>
+    <div class="filter-group" style="justify-content:flex-end">
+      <span class="filter-label">&nbsp;</span>
+      <button class="btn btn-ghost btn-sm" onclick="clearFilters()">Clear</button>
+    </div>
+  </div>
+  <div style="padding:8px 16px;font-size:11.5px;color:var(--text-muted)" id="f-count"></div>
+</div>
+
+<div id="ad-list"></div>
+
+<style>
+.ap-card{
+  display:flex;gap:14px;background:var(--bg-surface);border:1px solid var(--border-subtle);
+  border-radius:var(--radius-lg);padding:16px;margin-bottom:12px;transition:border-color .12s,box-shadow .12s;
+}
+.ap-card:hover{border-color:var(--border-default);box-shadow:var(--shadow-sm)}
+.ap-avatar{
+  width:46px;height:46px;border-radius:50%;flex-shrink:0;object-fit:cover;
+  background:var(--accent-bg);color:var(--accent-strong);display:flex;align-items:center;justify-content:center;
+  font-weight:700;font-size:16px;border:1px solid var(--accent-border);
+}
+.ap-body{flex:1;min-width:0}
+.ap-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ap-head h3{font-size:14.5px;font-weight:700;color:var(--text-primary);margin:0}
+.ap-role{font-size:12.5px;color:var(--text-secondary);margin-top:2px}
+.ap-meta{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--text-muted)}
+.ap-meta b{color:var(--text-secondary);font-weight:600}
+.ap-tags{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
+.ap-actions{display:flex;flex-direction:column;gap:6px;align-items:flex-end;flex-shrink:0}
+.ap-why{margin-top:10px;border-top:1px dashed var(--border-subtle);padding-top:8px;font-size:12px;display:none}
+.ap-why.open{display:block}
+.ap-why ul{margin:4px 0 4px 16px;padding:0}
+.ap-why li{margin:2px 0;line-height:1.5}
+.ap-why .good{color:var(--accent-strong)}
+.ap-why .bad{color:var(--red)}
+.ap-toggle{font-size:11.5px;color:var(--accent-strong);cursor:pointer;font-weight:600;margin-top:6px;display:inline-block}
+@media(max-width:680px){ .ap-card{flex-wrap:wrap} .ap-actions{flex-direction:row;width:100%} }
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const JOB_ID = "{{ apna_job_id }}";
+let _allApplicants = [];   // full set from the API (used for client-side filtering)
+
+// Parse Apna's "5yrs 7mos" / "2yrs" / "Fresher" into a number of years.
+function expYears(s){
+  if(!s) return 0;
+  const t = String(s).toLowerCase();
+  if(t.indexOf('fresher') >= 0) return 0;
+  let y = 0, m = 0;
+  const my = t.match(/(\d+)\s*yr/); if(my) y = parseInt(my[1]);
+  const mm = t.match(/(\d+)\s*mo/); if(mm) m = parseInt(mm[1]);
+  return y + m/12;
+}
+
+function populateLocations(list){
+  const sel = document.getElementById('f-location');
+  const locs = Array.from(new Set(list.map(a=>a.location).filter(Boolean))).sort();
+  sel.innerHTML = '<option value="">All locations</option>'
+    + locs.map(l=>'<option value="'+esc(l)+'">'+esc(l)+'</option>').join('');
+}
+
+function clearFilters(){
+  ['f-search','f-location','f-match','f-exp','f-status'].forEach(id=>{
+    const el=document.getElementById(id); if(el) el.value='';
+  });
+  document.getElementById('f-sort').value='match';
+  applyFilters();
+}
+
+const _matchRank = {full_match:0, partial_match:1, no_match:2};
+
+function applyFilters(){
+  const q   = (document.getElementById('f-search').value||'').toLowerCase().trim();
+  const loc = document.getElementById('f-location').value;
+  const mb  = document.getElementById('f-match').value;
+  const exp = document.getElementById('f-exp').value;
+  const st  = document.getElementById('f-status').value;
+  const sort= document.getElementById('f-sort').value;
+
+  let list = _allApplicants.filter(function(a){
+    if(loc && a.location !== loc) return false;
+    if(mb && a.match_bucket !== mb) return false;
+    if(st === 'shortlisted' && !a.shortlisted) return false;
+    if(st === 'rejected' && !a.rejected) return false;
+    if(st === 'new' && (a.shortlisted || a.rejected)) return false;
+    if(exp){
+      const y = expYears(a.experience);
+      if(exp==='fresher' && y > 0.05) return false;
+      if(exp!=='fresher'){
+        const [lo,hi] = exp.split('-').map(Number);
+        if(y < lo || y >= hi) return false;
+      }
+    }
+    if(q){
+      const hay = [a.name,a.role,a.company,a.location,a.education,(a.languages||[]).join(' ')].join(' ').toLowerCase();
+      if(hay.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+
+  list.sort(function(a,b){
+    if(sort==='name')     return (a.name||'').localeCompare(b.name||'');
+    if(sort==='recent')   return toDateUTC(b.applied_at) - toDateUTC(a.applied_at);
+    if(sort==='exp_desc') return expYears(b.experience) - expYears(a.experience);
+    if(sort==='exp_asc')  return expYears(a.experience) - expYears(b.experience);
+    // best match: bucket then score desc
+    const r = (_matchRank[a.match_bucket]??3) - (_matchRank[b.match_bucket]??3);
+    return r || ((b.match_score||0) - (a.match_score||0));
+  });
+
+  const c = document.getElementById('f-count');
+  c.textContent = 'Showing ' + list.length + ' of ' + _allApplicants.length + ' applicants';
+  renderApplicants(list);
+}
+
+function matchBadge(b){
+  const map = {
+    full_match:    ['badge-green','Full match'],
+    partial_match: ['badge-yellow','Partial match'],
+    no_match:      ['badge-grey','No match'],
+  };
+  const m = map[b]; if(!m) return '';
+  return '<span class="badge '+m[0]+'">'+m[1]+'</span>';
+}
+
+function stateBadge(a){
+  if(a.shortlisted) return '<span class="badge badge-green">Shortlisted</span>';
+  if(a.rejected)    return '<span class="badge badge-red">Rejected</span>';
+  const s = (a.hiring_state||'').replace(/_/g,' ');
+  return s ? '<span class="badge badge-grey">'+esc(s)+'</span>' : '';
+}
+
+function initials(name){
+  return (name||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase();
+}
+
+function applied(iso){
+  if(!iso) return '';
+  const d = tISTdate(iso);
+  return d==='—' ? '' : d;
+}
+
+// Phone area for one applicant: shows the number (+ Call / WhatsApp) once known,
+// otherwise a "Get Number" button. Container id lets us update it in place.
+function phoneBlock(a){
+  const id = 'num-' + esc(a.application_id);
+  if(a.phone){
+    const p = esc(a.phone);
+    const wa = p.replace(/\D/g,'');
+    return '<div id="'+id+'" style="text-align:right">'
+      + '<div style="font-weight:700;color:var(--text-primary);font-size:13px">'+p+'</div>'
+      + '<div style="display:flex;gap:6px;margin-top:4px;justify-content:flex-end">'
+      + '<a class="btn btn-secondary btn-sm" href="tel:'+p+'">Call</a>'
+      + '<a class="btn btn-secondary btn-sm" href="https://wa.me/91'+wa+'" target="_blank" rel="noopener">WhatsApp</a>'
+      + '</div></div>';
+  }
+  if(!canWrite()) return '';
+  return '<div id="'+id+'"><button class="btn btn-primary btn-sm" onclick="revealNumber(\''+esc(a.application_id)+'\',this)">Get Number</button></div>';
+}
+
+// Reveal one applicant's number. Updates the card + the in-memory record.
+async function revealNumber(appId, btn){
+  if(btn){ btn.disabled = true; btn.textContent = 'Getting…'; }
+  try{
+    const d = await api('/api/v1/apna/jobs/'+encodeURIComponent(JOB_ID)+'/applicants/'+encodeURIComponent(appId)+'/reveal', {method:'POST'});
+    if(!d.ok || !d.phone){
+      if(btn){ btn.disabled=false; btn.textContent='Get Number'; }
+      showToast(d.message || 'No number available for this applicant.', 'error');
+      return null;
+    }
+    // update in-memory record so filters/re-render keep the number
+    const rec = _allApplicants.find(x => String(x.application_id) === String(appId));
+    if(rec){ rec.phone = d.phone; rec.connection_status = 'connected'; }
+    const box = document.getElementById('num-' + appId);
+    if(box && rec) box.outerHTML = phoneBlock(rec);
+    return d.phone;
+  }catch(e){
+    if(btn){ btn.disabled=false; btn.textContent='Get Number'; }
+    showToast(e.message || 'Could not get number', 'error');
+    return null;
+  }
+}
+
+// Bulk: reveal every not-yet-connected applicant, one by one (confirmed first).
+async function revealAll(){
+  const pending = _allApplicants.filter(a => !a.phone);
+  if(!pending.length){ showToast('All numbers already fetched.', 'info'); return; }
+  if(!confirm('Get phone numbers for '+pending.length+' applicant(s)?\n\nThese are people who applied to this job. Continue?')) return;
+  const btn = document.getElementById('ad-getall');
+  if(btn){ btn.disabled = true; }
+  let ok = 0;
+  for(let i=0;i<pending.length;i++){
+    if(btn) btn.textContent = 'Getting '+(i+1)+'/'+pending.length+'…';
+    const p = await revealNumber(pending[i].application_id, null);
+    if(p) ok++;
+    await new Promise(r=>setTimeout(r, 400));  // gentle pacing
+  }
+  if(btn){ btn.disabled=false; btn.textContent='Get all numbers'; }
+  showToast('Fetched '+ok+' of '+pending.length+' numbers', ok? 'success':'error');
+  applyFilters();
+}
+
+function renderApplicants(list){
+  const wrap = document.getElementById('ad-list');
+  if(!list.length){
+    wrap.innerHTML = '<div class="empty-state"><div class="empty-state-icon">&#128100;</div><p>No applicants to show.</p></div>';
+    return;
+  }
+  wrap.innerHTML = list.map(function(a,i){
+    const meta = [];
+    if(a.experience)    meta.push('<span><b>Exp:</b> '+esc(a.experience)+'</span>');
+    if(a.salary)        meta.push('<span><b>Salary:</b> '+esc(a.salary)+'</span>');
+    if(a.location)      meta.push('<span><b>Location:</b> '+esc(a.location)+'</span>');
+    if(a.education)     meta.push('<span><b>Education:</b> '+esc(a.education)+'</span>');
+    if(a.notice_period) meta.push('<span><b>Notice:</b> '+esc(a.notice_period)+'</span>');
+    if(a.age)           meta.push('<span><b>Age:</b> '+a.age+'</span>');
+    if(a.english)       meta.push('<span><b>English:</b> '+esc(a.english)+'</span>');
+
+    const langs = (a.languages||[]).map(l=>'<span class="badge badge-grey">'+esc(l)+'</span>').join('');
+    const avatar = a.photo
+      ? '<img class="ap-avatar" src="'+esc(a.photo)+'" alt="" onerror="this.replaceWith(Object.assign(document.createElement(\'div\'),{className:\'ap-avatar\',textContent:\''+esc(initials(a.name))+'\'}))">'
+      : '<div class="ap-avatar">'+esc(initials(a.name))+'</div>';
+
+    const resume = a.resume_url
+      ? '<a class="btn btn-secondary btn-sm" href="'+esc(a.resume_url)+'" target="_blank" rel="noopener">Resume</a>' : '';
+
+    const numHtml = phoneBlock(a);
+
+    const why = (a.matching_summary.length || a.not_matching_summary.length)
+      ? '<span class="ap-toggle" onclick="document.getElementById(\'why-'+i+'\').classList.toggle(\'open\')">Why this match &#9662;</span>'
+        + '<div class="ap-why" id="why-'+i+'">'
+        + (a.matching_summary.length ? '<ul>'+a.matching_summary.map(s=>'<li class="good">&#10003; '+esc(s)+'</li>').join('')+'</ul>' : '')
+        + (a.not_matching_summary.length ? '<ul>'+a.not_matching_summary.map(s=>'<li class="bad">&#10007; '+esc(s)+'</li>').join('')+'</ul>' : '')
+        + '</div>'
+      : '';
+
+    const ticker = a.ticker ? '<div class="text-xs" style="margin-top:6px;color:var(--accent-strong)">'+esc(a.ticker)+'</div>' : '';
+
+    return ''
+      + '<div class="ap-card">'
+      +   avatar
+      +   '<div class="ap-body">'
+      +     '<div class="ap-head"><h3>'+esc(a.name)+'</h3>'+matchBadge(a.match_bucket)+stateBadge(a)+'</div>'
+      +     (a.role? '<div class="ap-role">'+esc(a.role)+(a.company? ' · '+esc(a.company):'')+'</div>':'')
+      +     '<div class="ap-meta">'+meta.join('')+'</div>'
+      +     (langs? '<div class="ap-tags">'+langs+'</div>':'')
+      +     ticker
+      +     why
+      +   '</div>'
+      +   '<div class="ap-actions">'
+      +     (a.applied_at? '<span class="text-xs text-muted">Applied '+esc(applied(a.applied_at))+'</span>':'')
+      +     numHtml
+      +     resume
+      +   '</div>'
+      + '</div>';
+  }).join('');
+}
+
+async function loadApplicants(){
+  const list = document.getElementById('ad-list');
+  const alertBox = document.getElementById('ad-alert');
+  alertBox.innerHTML = '';
+  list.innerHTML = '<div class="card"><div class="card-body">'
+    + '<div class="skel skel-line w-5"></div><div class="skel skel-line w-full"></div></div></div>';
+  try{
+    const d = await api('/api/v1/apna/jobs/'+encodeURIComponent(JOB_ID)+'/applicants');
+    if(d.job_title){
+      document.getElementById('ad-title').textContent = d.job_title;
+      document.title = d.job_title + ' — Applicants';
+    }
+    document.getElementById('ad-sub').textContent =
+      (d.total||0) + ' applicant' + ((d.total===1)?'':'s') + ' · applied to this job on Apna';
+
+    if(!d.ok){
+      list.innerHTML = '';
+      document.getElementById('ad-filterbar').style.display = 'none';
+      alertBox.innerHTML = '<div class="alert alert-warn">'+esc(d.message||'Could not load applicants.')
+        + ' <a href="/ui/apna-jobs" style="font-weight:600;text-decoration:underline">Back to jobs</a></div>';
+      return;
+    }
+    _allApplicants = d.applicants || [];
+    document.getElementById('ad-filterbar').style.display = _allApplicants.length ? '' : 'none';
+    const anyPending = _allApplicants.some(a => !a.phone);
+    document.getElementById('ad-getall').style.display =
+      (_allApplicants.length && anyPending && canWrite()) ? '' : 'none';
+    populateLocations(_allApplicants);
+    applyFilters();
+    if(d.stale){
+      const when = d.synced_at ? tISTdate(d.synced_at) : 'earlier';
+      alertBox.innerHTML = '<div class="alert alert-warn"><b>Showing last synced applicants</b> (from '
+        + esc(when) + '). Connect Apna on the Jobs page for live data.</div>';
+      document.getElementById('ad-updated').textContent = 'Last synced ' + esc(when);
+    } else {
+      document.getElementById('ad-updated').textContent = 'Live';
+    }
+  }catch(e){
+    list.innerHTML = '';
+    alertBox.innerHTML = '<div class="alert alert-error">'+esc(e.message||'Failed to load')+'</div>';
+  }
+}
+
+loadApplicants();
+</script>
+{% endblock %}

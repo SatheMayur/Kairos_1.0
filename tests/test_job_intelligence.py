@@ -161,6 +161,51 @@ async def test_job_stats_and_candidates_endpoints(client, db_session):
 
 
 @pytest.mark.asyncio
+async def test_job_candidates_surfaces_computed_score_for_auto_import(client, db_session):
+    job = Job(
+        title="Guest Relationship Executive",
+        company="KGL",
+        location="Surat",
+        skills=["guest handling", "customer service"],
+        experience_min=0,
+        experience_max=2,
+        salary_max=21000,
+        fresher_allowed=True,
+    )
+    db_session.add(job)
+    await db_session.flush()
+
+    candidate = Candidate(
+        name="Auto Import",
+        phone="9876543210",
+        source=CandidateSource.APNA,
+        current_role="Guest Service Associate",
+        skills=["Guest handling", "Customer service"],
+        experience_years=1.0,
+        expected_salary=18000,
+        location="Surat",
+    )
+    db_session.add(candidate)
+    await db_session.flush()
+    db_session.add(ShortlistEntry(
+        job_id=job.id,
+        candidate_id=candidate.id,
+        score=0,
+        status=ShortlistStatus.PENDING,
+        score_breakdown={"auto_import": True, "rules": {"outcome": "SHORTLIST"}},
+    ))
+    await db_session.flush()
+
+    r = await client.get(f"/api/v1/jobs/{job.id}/candidates")
+    assert r.status_code == 200
+    rows = r.json()["candidates"]
+    by_name = {c["name"]: c for c in rows}
+    assert by_name["Auto Import"]["score"] > 0
+    assert by_name["Auto Import"]["stored_score"] == 0
+    assert by_name["Auto Import"]["computed_score"] > 0
+
+
+@pytest.mark.asyncio
 async def test_job_candidates_filters(client, db_session):
     job = Job(title="HR Executive", company="KGL")
     db_session.add(job)

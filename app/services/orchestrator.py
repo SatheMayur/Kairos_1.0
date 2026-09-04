@@ -164,7 +164,7 @@ def _fallback_plan(s: dict) -> dict:
     if s["pending_review"]:
         bits.append(f"{s['pending_review']} waiting for review")
     summary = ", ".join(bits) if bits else "things are quiet"
-    note = f"Good morning, Kirti! Today: {summary}. I've ordered what matters most below."
+    note = f"Good morning, HR Team! Today: {summary}. I've ordered what matters most below."
     if not p:
         p.append({
             "title": "You're all caught up",
@@ -178,7 +178,7 @@ async def _recent_ai_plan(db: AsyncSession, *, within_hours: int = 36) -> dict |
     """The most recent AI-written plan from the last `within_hours`, if any.
 
     Used when a manual refresh hits a momentary Gemini outage: rather than drop
-    Kirti to the templated rule-based plan, reuse the AI plan the morning routine
+    the templated rule-based plan, reuse the AI plan the morning routine
     already wrote. It's still today's thinking, just not re-generated this second."""
     cutoff = datetime.utcnow() - timedelta(hours=within_hours)
     row = (await db.execute(

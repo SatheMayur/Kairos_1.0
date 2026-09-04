@@ -360,9 +360,9 @@ def _login_page(*, error: str = "", next_url: str = "/ui/") -> HTMLResponse:
         <div class="tb-sub">AI Recruitment Operations</div>
       </div>
     </div>
-    <a class="help" href="mailto:Kirti@kgirdharlal.com">
+    <a class="help" href="mailto:hr@kgirdharlal.com">
       <span class="hp-ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 18 0"/><path d="M3 12v4a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z" fill="currentColor" stroke="none"/><path d="M21 12v4a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2z" fill="currentColor" stroke="none"/></svg></span>
-      <span><b>Need Help?</b><small>Kirti@kgirdharlal.com</small></span>
+      <span><b>Need Help?</b><small>hr@kgirdharlal.com</small></span>
     </a>
   </header>
   <div class="shell">

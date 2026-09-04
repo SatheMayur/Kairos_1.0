@@ -177,8 +177,8 @@ async def test_followup_blocked_for_legacy_relationship(db_session):
     assert entry.score_breakdown["outreach_blocked"]["context"] == "followup_cadence"
 
 
-async def test_import_no_longer_auto_shortlists_ineligible(db_session):
-    """Live-import path: rules decide the landing status now."""
+async def test_import_skips_ineligible_live_candidate(db_session):
+    """Live-import path: confirmed failures do not enter the job pipeline."""
     from app.services.sourcing import _import_without_score
     job = _job()
     keyur_like = _cand(name="Import Over Budget", expected_salary=32000.0)
@@ -189,8 +189,7 @@ async def test_import_no_longer_auto_shortlists_ineligible(db_session):
 
     e1 = await _import_without_score(keyur_like, job, db_session)
     e2 = await _import_without_score(eligible, job, db_session)
-    assert e1.status == ShortlistStatus.PENDING          # HR review, not auto-shortlist
-    assert e1.score_breakdown["rules"]["outcome"] == "NOT_ELIGIBLE"
+    assert e1 is None
     assert e2.status == ShortlistStatus.SHORTLISTED
     assert e2.score_breakdown["rules"]["outcome"] == "SHORTLIST"
 

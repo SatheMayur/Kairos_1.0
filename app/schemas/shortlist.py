@@ -1,13 +1,13 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.models.shortlist import ShortlistStatus
 
 
 class ShortlistEntryCreate(BaseModel):
-    job_id: int
-    candidate_id: int
-    score: float = 0.0
+    job_id: int = Field(gt=0)
+    candidate_id: int = Field(gt=0)
+    score: float = Field(0.0, ge=0.0, le=100.0)
     score_breakdown: Optional[dict] = None
     status: ShortlistStatus = ShortlistStatus.PENDING
     # Direct API creation is an HR action, so the link defaults to manual.
@@ -27,6 +27,7 @@ class ShortlistEntryRead(BaseModel):
     job_id: int
     candidate_id: int
     score: float
+    computed_score: Optional[float] = None
     score_breakdown: Optional[dict]
     recruiter_notes: Optional[str]
     status: ShortlistStatus

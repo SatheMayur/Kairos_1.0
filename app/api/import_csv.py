@@ -714,6 +714,11 @@ async def apna_search(payload: ApnaSearchRequest, db: AsyncSession = Depends(get
                             detail=f"Apna couldn't complete the search (error {exc.response.status_code}). "
                                    f"Please try again in a moment.")
     except Exception as exc:
+        # Surface the REAL cause in the server log — the user-facing message stays
+        # the same, but this line means a future failure shows what actually broke
+        # (timeout, TLS, JSON decode, …) instead of us guessing "check your internet".
+        logger.exception("Apna search failed (keywords=%s location=%s): %s",
+                         payload.keywords, payload.location, exc)
         raise HTTPException(status_code=502,
                             detail="Couldn't reach Apna just now. Please check your internet and try again.")
 

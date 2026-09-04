@@ -1,5 +1,19 @@
 // Shared utilities for all UI pages
 
+const API_BASE_URL = (window.API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+function resolveApiUrl(url) {
+  if (typeof url !== 'string') return url;
+  if (!API_BASE_URL) return url;
+  if (!url.startsWith('/api/')) return url;
+  return new URL(url, API_BASE_URL).toString();
+}
+
+const _nativeFetch = window.fetch.bind(window);
+window.fetch = function(resource, options) {
+  return _nativeFetch(resolveApiUrl(resource), options);
+};
+
 function esc(str) {
   return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }

@@ -17,6 +17,7 @@ from app.services.sourcing import (
     source_candidates_mixed_portals,
     source_recent_top_candidates,
     preview_grouped_candidates,
+    ingest_raw_candidates,
 )
 from app.utils.logging import get_logger
 from app.utils.run_lock import locked_job
@@ -102,6 +103,7 @@ async def _auto_import_candidates_for_job(
     """Import local candidates using only location and job-title matching."""
     from app.models.candidate import Candidate
     from app.models.shortlist import ADVANCED_STATUSES, ShortlistEntry, ShortlistStatus
+    from app.services.data_quality import is_reachable
 
     conditions = []
 
@@ -135,9 +137,11 @@ async def _auto_import_candidates_for_job(
     imported: list[dict] = []
     for candidate in candidates:
         # Deterministic rules decide the landing status — a location/title match
-        # alone never auto-shortlists anymore. Non-passing candidates land
-        # PENDING with stored reasons for HR review.
+        # alone never auto-shortlists anymore. Clear failures and unreachable
+        # candidates are skipped; reachable review cases land PENDING.
         rules = evaluate_candidate_for_job(candidate, job)
+        if not is_reachable(candidate) or rules.outcome in {"NOT_ELIGIBLE", "JOB_CONFIG_INCOMPLETE"}:
+            continue
         breakdown = {
             "auto_import": True,
             "match_type": "location_title",
@@ -203,10 +207,11 @@ async def _bg_auto_source_job(job_id: int) -> None:
             job = await db.get(Job, job_id)
             if not job:
                 return
-            # Apna-only + strict location — this is the "source from Apna" flow,
-            # not a multi-portal fan-out (2026-07-09 fix).
+            # Apna-only. Start with the job city, then allow the shared retry
+            # strategy to widen location; the import rule still rejects clear
+            # outstation mismatches before they enter the pipeline.
             entries, diagnostic = await source_candidates_for_job_live_import_with_retry(
-                job, db, max_attempts=4, portals={"APNA"}, broaden_location=False,
+                job, db, max_attempts=4, portals={"APNA"}, broaden_location=True,
             )
             await db.commit()
             logger.info(
@@ -606,13 +611,9 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
 
 @router.post("/{job_id}/source", summary="Trigger candidate sourcing for a job")
 async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
-    """Search Apna live portals, import candidates, then immediately approach each
-    reachable one. Retries up to 4 times with broadening strategies so you always
-    get results. After sourcing, automatically contacts found candidates via WhatsApp
-    (or email fallback) without any extra clicks."""
+    """Search Apna, unlock/save a small candidate batch, and leave outreach to HR."""
     from app.services.app_settings import get_setting
     from app.adapters.apna import token_is_expired, expired_token_message
-    from app.services.auto_outreach import contact_job_entries, decide_primary_channel
 
     job = await _get_or_404(job_id, db)
 
@@ -639,74 +640,102 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
             "message": expired_token_message(token),
         }
 
-    # ── Step 1: Source from Apna ONLY, strict location ─────────────────────────
+    # ── Step 1: Source from Apna ONLY ─────────────────────────────────────────
     # The "⚡ Apna" button is Apna-only by contract — it must NOT fan out to
-    # Naukri/LinkedIn/etc. (2026-07-09: the registry fan-out was leaking Naukri
-    # candidates into this Apna search) and must not widen past the job's city.
+    # Naukri/LinkedIn/etc. Location starts with the job city, then broadens only
+    # after zero results; the import rules still block clear outstation matches.
+    apna_batch_limit = 10
     entries, src_diag = await source_candidates_for_job_live_import_with_retry(
-        job, db, limit=20, max_attempts=4, portals={"APNA"}, broaden_location=False,
+        job,
+        db,
+        limit=apna_batch_limit,
+        max_attempts=1,
+        portals={"APNA"},
+        broaden_location=False,
+        allow_no_contact_pipeline=True,
+        allow_rule_review_pipeline=True,
+        unlock_limit=apna_batch_limit,
     )
     logger.info(
         "Source result for job %d: %d candidates | %s",
         job_id, len(entries), src_diag.get("detail", ""),
     )
+    skipped_reasons = src_diag.get("skipped_by_reason") or {}
+    if (
+        not entries
+        and int(src_diag.get("apna_total_found") or 0) > 0
+        and int(skipped_reasons.get("CONTACT_NOT_AVAILABLE") or 0) > 0
+    ):
+        try:
+            preview = await preview_grouped_candidates(job, db, portals={"APNA"}, per_portal=apna_batch_limit)
+            apna_preview = (preview.get("groups") or {}).get("APNA") or []
+            preview_raw = [_raw_candidate_from_grouped_preview(c) for c in apna_preview]
+            if preview_raw:
+                entries = await ingest_raw_candidates(preview_raw, job=job, db=db)
+                src_diag["review_imported_from_preview"] = len(entries)
+                logger.info(
+                    "Apna locked-contact fallback saved %d candidate(s) for job %d",
+                    len(entries), job_id,
+                )
+        except Exception as exc:
+            src_diag["review_import_error"] = str(exc)[:250]
+            logger.warning("Apna locked-contact fallback failed for job %d: %s", job_id, exc)
 
     # ── Step 2: Approach every reachable candidate we just found ───────────────
-    approach_result: dict = {}
-    if entries:
-        try:
-            channel, wa_live = await decide_primary_channel(db)
-            approach_result = await contact_job_entries(
-                db, job, entries,
-                channel=channel,
-                require_active_job=False,  # recruiter triggered manually
-                require_phone=True,        # never message without a phone number
-            )
-            logger.info(
-                "Approach result for job %d: sent=%d contacted=%d skipped_unreachable=%d skipped_no_phone=%d channel=%s",
-                job_id,
-                approach_result.get("sent", 0),
-                approach_result.get("contacted", 0),
-                approach_result.get("skipped_unreachable", 0),
-                approach_result.get("skipped_no_phone", 0),
-                approach_result.get("channel", "?"),
-            )
-        except Exception as exc:
-            logger.error("Approach step failed for job %d after sourcing: %s", job_id, exc)
-            approach_result = {"error": str(exc)[:300]}
+    # Source/unlock/save only. This button must not auto-send WhatsApp messages.
+    approach_result: dict = {"sent": 0, "contacted": 0, "channel": "none"}
 
     await db.commit()
 
     # ── Build user-facing message ───────────────────────────────────────────────
-    approached    = approach_result.get("contacted", 0)
-    unreachable   = approach_result.get("skipped_unreachable", 0)
-    no_phone      = approach_result.get("skipped_no_phone", 0)
-    channel_used  = approach_result.get("channel", "?")
-    skipped_total = unreachable + no_phone
+    approached = 0
+    unreachable = 0
+    no_phone = 0
+    channel_used = "none"
+    resumes_saved = 0
+    blocked = {}
 
-    if entries and approached > 0:
+    if entries:
+        from app.models.candidate import Candidate
+        candidate_ids = [entry.candidate_id for entry in entries if entry.candidate_id]
+        phone_available = 0
+        if candidate_ids:
+            candidates = (
+                await db.execute(select(Candidate).where(Candidate.id.in_(candidate_ids)))
+            ).scalars().all()
+            phone_available = sum(1 for candidate in candidates if candidate.phone or candidate.whatsapp)
         message = (
-            f"Found {len(entries)} candidates from Apna and approached {approached} via {channel_used}."
-            + (f" {skipped_total} skipped (no phone)." if skipped_total else "")
+            f"Added {len(entries)} Apna candidate(s) to this job pipeline. "
+            f"Phone numbers available: {phone_available}/{len(entries)}."
         )
-    elif entries and approached == 0:
+    elif False:
         message = (
             f"Found {len(entries)} candidates but none could be approached — "
             f"{no_phone} had no phone after unlock, {unreachable} had no contact info. "
             "Check Apna unlock credits or wait for contacts to be available."
         )
     else:
-        message = (
-            f"No candidates found after {src_diag['attempts']} attempts. "
-            f"{src_diag.get('detail', '')} "
-            "Try broadening the job skills or check the Apna Import page."
-        )
+        apna_found = int(src_diag.get("apna_total_found") or 0)
+        if apna_found:
+            detail = (src_diag.get("detail") or "").strip()
+            message = (
+                f"Apna returned profiles, but none could be saved into this job batch."
+                + (f" {detail}" if detail else "")
+            )
+        else:
+            message = (
+                f"No candidates found after {src_diag['attempts']} attempts. "
+                f"{src_diag.get('detail', '')}"
+            )
 
     return {
         "sourced": len(entries),
         "approached": approached,
         "skipped_unreachable": unreachable,
+        "skipped_no_phone": no_phone,
+        "blocked": blocked,
         "channel": channel_used,
+        "resumes_saved": resumes_saved,
         "job_id": job_id,
         "message": message,
         "source_diagnostic": src_diag,
@@ -715,6 +744,34 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
 
 
 _VALID_PORTALS = {"APNA", "NAUKRI"}
+
+
+def _raw_candidate_from_grouped_preview(data: dict):
+    from app.adapters.base import RawCandidate
+    from app.models.candidate import CandidateSource
+
+    source_name = str(data.get("source") or "MANUAL").upper()
+    try:
+        source = CandidateSource(source_name)
+    except ValueError:
+        source = CandidateSource.MANUAL
+
+    return RawCandidate(
+        name=str(data.get("name") or "").strip(),
+        source=source,
+        email=data.get("email") or None,
+        phone=data.get("phone") or None,
+        whatsapp=data.get("phone") or None,
+        skills=data.get("skills") or [],
+        experience_years=data.get("experience_years"),
+        expected_salary=data.get("expected_salary"),
+        location=data.get("location") or None,
+        current_employer=data.get("current_employer") or None,
+        current_role=data.get("current_role") or None,
+        raw_profile=data.get("match_reason") or None,
+        resume_url=data.get("profile_url") or None,
+        source_ref=data.get("source_ref") or data.get("profile_url") or None,
+    )
 
 
 @router.post("/{job_id}/source-grouped", summary="Strict per-portal grouped candidate preview (read-only)")
@@ -748,6 +805,68 @@ async def source_grouped(
     }
 
 
+@router.post("/{job_id}/source-grouped/import", summary="Add one grouped-preview candidate to this job pipeline")
+async def import_grouped_candidate(
+    job_id: int,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """Manual import for the Find Candidates preview.
+
+    This intentionally saves only the selected candidate and does not send
+    outreach. Locked/no-contact portal profiles can still be kept in the
+    pipeline for HR review and later enrichment.
+    """
+    from app.adapters.base import RawCandidate
+    from app.models.candidate import CandidateSource
+
+    job = await _get_or_404(job_id, db)
+    data = payload.get("candidate") or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Candidate name is required.")
+
+    source_name = str(data.get("source") or "MANUAL").upper()
+    try:
+        source = CandidateSource(source_name)
+    except ValueError:
+        source = CandidateSource.MANUAL
+
+    raw = RawCandidate(
+        name=name,
+        source=source,
+        email=data.get("email") or None,
+        phone=data.get("phone") or None,
+        whatsapp=data.get("phone") or None,
+        skills=data.get("skills") or [],
+        experience_years=data.get("experience_years"),
+        expected_salary=data.get("expected_salary"),
+        location=data.get("location") or None,
+        current_employer=data.get("current_employer") or None,
+        current_role=data.get("current_role") or None,
+        raw_profile=data.get("match_reason") or None,
+        resume_url=data.get("profile_url") or None,
+        source_ref=data.get("source_ref") or data.get("profile_url") or None,
+    )
+
+    entries = await ingest_raw_candidates([raw], job=job, db=db)
+    await db.commit()
+    if not entries:
+        raise HTTPException(status_code=500, detail="Candidate could not be added to pipeline.")
+
+    entry = entries[0]
+    return {
+        "job_id": job.id,
+        "entry_id": entry.id,
+        "candidate_id": entry.candidate_id,
+        "status": entry.status.value,
+        "score": entry.score,
+        "candidate": {"name": name, "source": source.value},
+        "message": f"Added {name} to pipeline.",
+    }
+
+
 @router.post("/{job_id}/source-mixed", summary="Source recent (7/15-day) top-5 best-fit candidates and auto-approach them")
 async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
     """RECENT-TOP flow: from BOTH Apna and Naukri, pull candidates active in the last
@@ -772,6 +891,9 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
     appr        = diag.get("approach_diagnostic", {}) or {}
     channel     = appr.get("channel", "?")
     no_phone    = appr.get("skipped_no_phone", 0)
+    blocked     = appr.get("blocked") or {}
+    blocked_total = sum(int(n or 0) for n in blocked.values())
+    resumes_saved = appr.get("resumes_saved", 0)
 
     if naukri_err == "relay_not_running":
         note = " ⚠️ Naukri relay band hai — relay_service.bat chalu karo (login pe auto-start hota hai)."
@@ -803,11 +925,13 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         message = (
             f"Last 7 & 15 days top best-fit: Naukri {naukri_top}/{naukri_n}, Apna {apna_top}/{apna_n}. "
             f"Approached {approached} via {channel} ({contacts} Naukri contacts unlocked)."
+            + (f" {resumes_saved} resume(s) saved to Resume Bank." if resumes_saved else "")
             + (f" {no_phone} skipped (no phone)." if no_phone else "")
             + note
         )
     elif entries:
-        reason = (f"{no_phone} had no phone after unlock" if no_phone
+        reason = (f"{blocked_total} held for HR review ({', '.join(blocked.keys())})" if blocked_total
+                  else f"{no_phone} had no phone after unlock" if no_phone
                   else "all already contacted previously (no duplicate messages)")
         message = (
             f"Last 7 & 15 days top best-fit saved: Naukri {naukri_top}/{naukri_n}, Apna {apna_top}/{apna_n}. "
@@ -832,6 +956,7 @@ async def trigger_mixed_sourcing(job_id: int, db: AsyncSession = Depends(get_db)
         "apna_top": apna_top,
         "naukri_top": naukri_top,
         "naukri_contacts_fetched": contacts,
+        "resumes_saved": resumes_saved,
         "naukri_error": naukri_err,
         "active_in_days": diag.get("active_in_days", [7, 15]),
         "source_diagnostic": diag,
@@ -1053,17 +1178,39 @@ async def _job_entries_and_candidates(job_id: int, db: AsyncSession):
     """Load every shortlist entry for a job plus the matching candidate rows."""
     from app.models.shortlist import ShortlistEntry
     from app.models.candidate import Candidate
+    from app.services.scoring import score_candidate
 
     er = await db.execute(
         select(ShortlistEntry).where(ShortlistEntry.job_id == job_id)
         .order_by(ShortlistEntry.score.desc())
     )
     entries = er.scalars().all()
+    job = await db.get(Job, job_id)
     cand_ids = list({e.candidate_id for e in entries})
     cands: dict[int, Candidate] = {}
     if cand_ids:
         cr = await db.execute(select(Candidate).where(Candidate.id.in_(cand_ids)))
         cands = {c.id: c for c in cr.scalars().all()}
+
+    if job is not None:
+        for e in entries:
+            c = cands.get(e.candidate_id)
+            e.computed_score = None
+            if c is not None and (e.score or 0.0) == 0.0 and (e.score_breakdown or {}).get("auto_import"):
+                e.computed_score = score_candidate(
+                    candidate_skills=c.skills or [],
+                    candidate_experience=c.experience_years,
+                    candidate_expected_salary=c.expected_salary,
+                    candidate_location=c.location,
+                    candidate_role=c.current_role,
+                    job_title=job.title,
+                    job_skills=job.skills or [],
+                    job_experience_min=job.experience_min,
+                    job_experience_max=job.experience_max,
+                    job_salary_min=job.salary_min,
+                    job_salary_max=job.salary_max,
+                    job_location=job.location,
+                ).total
     return entries, cands
 
 
@@ -1144,7 +1291,7 @@ async def job_stats(job_id: int, db: AsyncSession = Depends(get_db), _user: Sess
     """For ONE job: how many strong/medium/weak matches, the pipeline breakdown,
     how many are reachable, and plain-English insights + recommended next steps."""
     from app.services.job_intelligence import (
-        compute_stats, build_insights, build_recommendations, band_of,
+        compute_stats, build_insights, build_recommendations, band_of, effective_score,
     )
     from app.services.data_quality import is_reachable
     from app.models.shortlist import ShortlistStatus
@@ -1163,7 +1310,7 @@ async def job_stats(job_id: int, db: AsyncSession = Depends(get_db), _user: Sess
     for e in entries:
         c = cands.get(e.candidate_id)
         ok = is_reachable(c) if c is not None else False
-        if e.status == ShortlistStatus.PENDING and ok and band_of(e.score) == "strong":
+        if e.status == ShortlistStatus.PENDING and ok and band_of(effective_score(e)) == "strong":
             counts["pending_strong_reachable"] += 1
         elif e.status == ShortlistStatus.SHORTLISTED and ok:
             counts["shortlisted_reachable"] += 1
@@ -1209,7 +1356,7 @@ async def job_candidates(
     from app.services.data_quality import is_reachable
     from app.services.location_match import classify_candidate_for_job
     from app.services.job_intelligence import (
-        band_of, match_dimensions, recommended_action, STATUS_LABEL, CLOSED_STATUSES,
+        band_of, effective_score, match_dimensions, recommended_action, STATUS_LABEL, CLOSED_STATUSES,
     )
 
     job = await _get_or_404(job_id, db)
@@ -1241,7 +1388,8 @@ async def job_candidates(
         c = cands.get(e.candidate_id)
         if c is None:
             continue
-        b = band_of(e.score)
+        display_score = effective_score(e)
+        b = band_of(display_score)
         ok = is_reachable(c)
         st = e.status
         loc_status = classify_candidate_for_job(c, job)
@@ -1274,7 +1422,9 @@ async def job_candidates(
             "entry_id": e.id,
             "candidate_id": c.id,
             "name": c.name,
-            "score": round(e.score) if e.score is not None else None,
+            "score": round(display_score) if display_score is not None else None,
+            "stored_score": e.score,
+            "computed_score": e.computed_score if getattr(e, "computed_score", None) is not None else None,
             "band": b,
             "status": st.value,
             "status_label": STATUS_LABEL.get(st, st.value),
@@ -1298,7 +1448,7 @@ async def job_candidates(
             "ai_concerns": bd.get("ai_concerns", []),
             "ai_reasoning": bd.get("ai_reasoning", ""),
             "last_activity": la,
-            "recommended_action": recommended_action(st, e.score, ok),
+            "recommended_action": recommended_action(st, display_score if display_score is not None else e.score, ok),
             "updated_at": e.updated_at.isoformat() if e.updated_at else None,
         })
 

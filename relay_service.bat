@@ -11,8 +11,9 @@ title Kairos Naukri Relay  (keep this window open)
 
 set "LOG=%~dp0relay_supervisor.log"
 
-REM --- Prefer the system Python that has Playwright installed ---
-set "PY=C:\Users\Kirti.chand\AppData\Local\Programs\Python\Python312\python.exe"
+REM --- Prefer the project virtualenv, then fall back to system Python ---
+set "PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%PY%" set "PY=C:\Users\Kirti.chand\AppData\Local\Programs\Python\Python312\python.exe"
 if not exist "%PY%" set "PY=python"
 
 echo [%date% %time%] Supervisor starting (PY=%PY%) >> "%LOG%"

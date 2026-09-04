@@ -17,6 +17,23 @@ from app.services.llm import llm_provider, llm_json
 logger = logging.getLogger(__name__)
 
 
+def _clean_job_description(text: str | None) -> str:
+    """Remove placeholder JD headings before the model sees the text."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    lines = [ln.rstrip() for ln in raw.splitlines()]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and re.fullmatch(r"(job description|jd|description)\s*:?", lines[0].strip(), re.I):
+        lines.pop(0)
+        while lines and not lines[0].strip():
+            lines.pop(0)
+    return "\n".join(lines).strip()
+
+
 async def ai_score_candidate(
     candidate: Candidate,
     job: Job,
@@ -103,7 +120,7 @@ async def ai_generate_outreach(
 
     channel_note = "email (professional tone)" if channel == "EMAIL" else "WhatsApp (conversational, friendly, under 120 words)"
 
-    jd = (job.raw_jd or job.description or "").strip()
+    jd = _clean_job_description(job.raw_jd or job.description or "")
     if not jd:
         jd = (
             f"Opening: {job.title}\n"
@@ -115,7 +132,7 @@ async def ai_generate_outreach(
         source_context = f"The candidate has NOT applied yet. This is a first-contact outbound approach because we found their profile on {source_label}."
         rules_str = f"""Rules:
 - You MUST include the Job Description in the message. Example structure:
-  Greetings, Kirti Chand here from K. Girdharlal International Pvt. Ltd.
+  Greetings, HR Team here from K. Girdharlal International Pvt. Ltd.
   We are hiring for {job.title}.
 
   Job Description:
@@ -124,7 +141,7 @@ async def ai_generate_outreach(
   If you are looking for a better opportunity, kindly share your updated resume.
 - Mention that we found their profile on {source_label} because of their background as a {candidate.current_role or 'professional'}.
 - Do NOT ask for screening details (CTC, notice period, location) yet in the first WhatsApp message. Keep it short and ask if they are open to new opportunities.
-- Sign off as: Kirti Chand | HR Manager | K. Girdharlal International
+- Sign off as: HR Team | K. Girdharlal International
 - For email: include a professional subject line."""
     else:
         source_context = "The candidate HAS applied for this job opening (inbound lead)."
@@ -134,7 +151,7 @@ async def ai_generate_outreach(
   Job Description:
   {jd}
 - Ask 3-4 screening questions (current CTC, expected CTC, notice period, location comfort).
-- Sign off as: Kirti Chand | HR Manager | K. Girdharlal International | Ph: 9033410606
+- Sign off as: HR Team | K. Girdharlal International | Ph: 9033410606
 - For email: include a professional subject line."""
 
     prompt = f"""Write a personalized {channel_note} outreach to this candidate for a job opening.
@@ -184,7 +201,7 @@ async def ai_classify_reply(
               MORE_INFO | WITHDRAWAL | GENERAL
       confidence: 0.0-1.0
       auto_response: ready-to-send WhatsApp reply (plain language, under 120 words)
-      needs_human: True if Kirti should review manually
+      needs_human: True if HR Team should review manually
     Falls back to keyword-based classification if no AI provider is set.
     """
     # Fast keyword fallback (no provider needed)
@@ -306,14 +323,14 @@ async def ai_plan_day(situation: dict) -> dict:
 
     prompt = f"""You are the recruitment manager for K. Girdharlal International, a diamond \
 manufacturing company in Surat. Every morning you review the state of hiring and tell the \
-owner, Kirti, what matters most today.
+HR Team what matters most today.
 
-Kirti is NOT technical. Write in plain, warm, simple English. No jargon, no system terms.
+HR Team is NOT technical. Write in plain, warm, simple English. No jargon, no system terms.
 
 Here is today's situation (numbers from the recruitment system):
 {json.dumps(situation, indent=2)}
 
-Decide what Kirti should focus on today. Think like a sharp hiring manager: interviews and \
+Decide what HR Team should focus on today. Think like a sharp hiring manager: interviews and \
 candidates who already said yes matter more than a big pile of unreviewed applicants; people \
 the company can't contact or possible fake/duplicate resumes are worth flagging.
 
@@ -352,7 +369,7 @@ def _build_auto_response(
                 f"Hi {first}, that's great to hear! 😊\n\n"
                 f"I'll send you interview slot options shortly for the *{job_title}* role. "
                 f"Please keep an eye out for my next message.\n\n"
-                f"— Kirti | K. Girdharlal International"
+                f"— HR Team | K. Girdharlal International"
             ),
             "needs_human": False,
         },

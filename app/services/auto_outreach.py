@@ -186,6 +186,8 @@ async def contact_job_entries(
     log_by_cand = {lg.candidate_id: lg for lg in logs}
 
     contacted = 0
+    resumes_saved = 0
+    resume_capture_attempted = 0
     for entry, c in eligible:
         lg = log_by_cand.get(c.id)
         if (lg and lg.status.value == "SENT" and lg.channel in _REAL_CHANNELS
@@ -198,6 +200,22 @@ async def contact_job_entries(
             entry._change_reason = f"Initial outreach sent successfully via {lg.channel.value}"
             entry.status = ShortlistStatus.CONTACTED
             contacted += 1
+            try:
+                capture = getattr(lg, "_resume_capture", None)
+                if capture is None:
+                    from app.services.resume_capture import capture_candidate_resume_for_bank
+
+                    capture = await capture_candidate_resume_for_bank(
+                        db, c, reason="INITIAL_CONTACT"
+                    )
+                resume_capture_attempted += 1
+                if capture.get("ok") and not capture.get("already_had"):
+                    resumes_saved += 1
+            except Exception as exc:
+                logger.warning(
+                    "Resume capture after outreach failed for candidate %d: %s",
+                    c.id, exc,
+                )
 
     sent = sum(1 for lg in logs if lg.status.value == "SENT")
     platform = sum(1 for lg in logs if lg.channel.value == "PLATFORM_MESSAGE")
@@ -207,6 +225,8 @@ async def contact_job_entries(
             "skipped_location_mismatch": skipped_location,
             "blocked": blocked,
             "platform": platform, "remaining": max(0, remaining),
+            "resume_capture_attempted": resume_capture_attempted,
+            "resumes_saved": resumes_saved,
             "channel": channel.value}
 
 

@@ -157,7 +157,7 @@ async def test_score_candidate_for_job(client):
 
 @pytest.mark.asyncio
 async def test_trigger_sourcing(client, db_session, monkeypatch):
-    """POST /jobs/{id}/source imports live Apna candidates (all network mocked)."""
+    """POST /jobs/{id}/source imports live Apna candidates without auto-outreach."""
     from app.services.app_settings import set_setting
 
     # The endpoint fast-fails without a saved Apna token.
@@ -180,20 +180,15 @@ async def test_trigger_sourcing(client, db_session, monkeypatch):
 
     monkeypatch.setattr("app.adapters.apna.ApnaAdapter.search_raw", fake_search_raw)
 
-    # Keep the test hermetic: no portal registry, and no auto-approach step
-    # (that would call the AI + send real-looking outreach).
+    # Keep the test hermetic: no portal registry.
     from app.adapters import registry as reg
     monkeypatch.setattr(reg, "_registry", {})
-
-    async def fake_contact(*args, **kwargs):
-        return {"sent": 0, "contacted": 0}
-
-    monkeypatch.setattr("app.services.auto_outreach.contact_job_entries", fake_contact)
 
     job_r = await client.post("/api/v1/jobs", json={
         "title": "Python Dev",
         "skills": ["Python"],
         "location": "Bangalore",
+        "salary_max": 50000.0,
     })
     job_id = job_r.json()["id"]
     r = await client.post(f"/api/v1/jobs/{job_id}/source")
@@ -201,6 +196,10 @@ async def test_trigger_sourcing(client, db_session, monkeypatch):
     data = r.json()
     assert "sourced" in data
     assert data["sourced"] > 0
+    assert data["approached"] == 0
+    assert data["channel"] == "none"
+    assert "Phone numbers available:" in data["message"]
+    assert "WhatsApp" not in data["message"]
 
 
 @pytest.mark.asyncio
@@ -208,6 +207,82 @@ async def test_list_shortlist_with_filter(client):
     r = await client.get("/api/v1/shortlist?min_score=50")
     assert r.status_code == 200
     assert isinstance(r.json(), list)
+
+
+@pytest.mark.asyncio
+async def test_create_shortlist_rejects_invalid_score(client):
+    r = await client.post("/api/v1/shortlist", json={
+        "job_id": 1,
+        "candidate_id": 1,
+        "score": 101,
+        "status": "PENDING",
+    })
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_list_shortlist_computed_score_for_auto_import(client, db_session):
+    from app.models.candidate import Candidate, CandidateSource
+    from app.models.job import Job, JobStatus
+    from app.models.shortlist import ShortlistEntry, ShortlistStatus
+
+    job = Job(
+        title="Guest Relationship Executive",
+        company="Bookends Hospitality",
+        location="Surat",
+        status=JobStatus.ACTIVE,
+        experience_min=0.0,
+        experience_max=2.0,
+        salary_max=21000.0,
+        fresher_allowed=True,
+        skills=["guest handling", "customer service"],
+    )
+    db_session.add(job)
+    await db_session.flush()
+
+    candidate = Candidate(
+        name="GRE Candidate",
+        source=CandidateSource.APNA,
+        current_role="Guest Service Associate",
+        skills=["Guest handling", "Customer service"],
+        experience_years=1.0,
+        expected_salary=18000.0,
+        location="Surat",
+    )
+    db_session.add(candidate)
+    await db_session.flush()
+    db_session.add(ShortlistEntry(
+        job_id=job.id,
+        candidate_id=candidate.id,
+        score=0.0,
+        score_breakdown={"auto_import": True, "rules": {"outcome": "SHORTLIST"}},
+        status=ShortlistStatus.PENDING,
+        relationship_type="SOURCED",
+    ))
+    await db_session.flush()
+
+    r = await client.get(f"/api/v1/shortlist?job_id={job.id}&limit=20")
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 1
+    assert rows[0]["score"] == 0.0
+    assert rows[0]["computed_score"] is not None
+    assert rows[0]["computed_score"] > 0
+
+    r = await client.get(f"/api/v1/jobs/{job.id}/candidates?limit=20")
+    assert r.status_code == 200
+    candidate_rows = r.json()["candidates"]
+    assert len(candidate_rows) == 1
+    assert candidate_rows[0]["score"] >= 80
+    assert candidate_rows[0]["band"] == "strong"
+
+    r = await client.get(f"/api/v1/candidates/{candidate.id}/profile")
+    assert r.status_code == 200
+    profile_rows = r.json()["shortlist"]
+    assert len(profile_rows) == 1
+    assert profile_rows[0]["score"] >= 80
+    assert profile_rows[0]["stored_score"] == 0.0
+    assert profile_rows[0]["computed_score"] >= 80
 
 
 @pytest.mark.asyncio

@@ -133,6 +133,80 @@ def test_skill_gate_ignores_generic_words():
     assert r2.checks["skills"]["matched_skills"] == ["AutoCAD Electrical"]
 
 
+def test_skill_gate_does_not_match_inside_words():
+    r = evaluate_candidate_for_job(
+        _cand(skills=["Excel"]),
+        _job(title="Server", skills=["Excellent customer service"], fresher_allowed=True),
+    )
+    assert r.checks["skills"]["status"] == "FAIL"
+
+
+def test_waiter_family_matches_hospitality_roles_not_server_engineer():
+    job = _job(
+        title="Waiter (Full-Time)",
+        skills=["customer service"],
+        experience_min=0.0,
+        experience_max=2.0,
+        salary_max=20000.0,
+        fresher_allowed=True,
+    )
+    r = evaluate_candidate_for_job(
+        _cand(
+            current_role="Restaurant Waiter",
+            skills=["Customer service"],
+            expected_salary=17000.0,
+            experience_years=0.5,
+        ),
+        job,
+    )
+    assert r.outcome == "SHORTLIST"
+
+    bad = evaluate_candidate_for_job(
+        _cand(
+            current_role="Server Engineer",
+            skills=["Customer service"],
+            expected_salary=17000.0,
+            experience_years=0.5,
+        ),
+        job,
+    )
+    assert bad.outcome == "NOT_ELIGIBLE"
+    assert bad.checks["designation"]["status"] == "FAIL"
+
+
+def test_guest_relationship_family_matches_hospitality_guest_roles():
+    job = _job(
+        title="Guest Relationship Executive",
+        skills=["guest handling", "customer service"],
+        experience_min=0.0,
+        experience_max=2.0,
+        salary_max=21000.0,
+        fresher_allowed=True,
+    )
+    r = evaluate_candidate_for_job(
+        _cand(
+            current_role="Guest Service Associate",
+            skills=["Guest handling", "Customer service"],
+            expected_salary=19000.0,
+            experience_years=1.5,
+        ),
+        job,
+    )
+    assert r.outcome == "SHORTLIST"
+
+    bad = evaluate_candidate_for_job(
+        _cand(
+            current_role="Telecaller",
+            skills=["Guest handling", "Customer service"],
+            expected_salary=15000.0,
+            experience_years=0.6,
+        ),
+        job,
+    )
+    assert bad.outcome == "NOT_ELIGIBLE"
+    assert bad.checks["designation"]["status"] == "FAIL"
+
+
 def test_job_config_incomplete_blocks_auto_shortlist():
     r = evaluate_candidate_for_job(_cand(), _job(salary_max=None))
     assert r.outcome == "JOB_CONFIG_INCOMPLETE"
