@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     # localStorage __token__) and is pasted into the UI per search. The endpoint
     # host is configurable in case Apna moves it (production.apna.co / employer.apna.co).
     apna_search_url: str = "https://production.apna.co/cerebro/api/v1/white-collar-search/ic"
+    # Hard ceiling on paid Apna contact unlocks per day (UTC), across all jobs and runs.
+    apna_daily_unlock_budget: int = 30
 
     # Apify — web scraping for LinkedIn / Naukri sourcing
     apify_api_token: str = ""              # from apify.com account settings

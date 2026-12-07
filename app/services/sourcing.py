@@ -1382,7 +1382,21 @@ async def _source_from_apna_with_keywords(
         locked_pairs = locked_pairs[:max(0, min(int(unlock_limit or 10), 10))]
         locked_ids = [aid for aid, _ in locked_pairs]
 
-        unlocked_map: dict[str, dict] = {}
+        # Credit protection: reuse contacts we already hold, stay inside today's
+        # budget, and audit every decision (mirrors the Naukri credit rules).
+        from app.config import get_settings as _get_settings
+        from app.services.apna_credit import log_apna_unlock, plan_unlocks
+        wanted_ids = locked_ids
+        locked_ids, known_contacts = await plan_unlocks(
+            db, wanted_ids, daily_budget=_get_settings().apna_daily_unlock_budget)
+        for aid in wanted_ids:
+            if aid in known_contacts:
+                await log_apna_unlock(db, aid, "SKIPPED_KNOWN", job_id=job.id)
+            elif aid not in locked_ids:
+                await log_apna_unlock(db, aid, "SKIPPED_BUDGET", job_id=job.id)
+        unlock_call_failed = False
+
+        unlocked_map: dict[str, dict] = dict(known_contacts)
         if locked_ids:
             logger.info(
                 "Apna batch-unlock for job %d: requesting %d candidate IDs in one call. IDs=%s",
@@ -1432,7 +1446,7 @@ async def _source_from_apna_with_keywords(
                                 unlocked_map[aid] = c2
                                 logger.info(
                                     "Force-unlock job %d id=%s got phone=%s email=%s",
-                                    job.id, aid, c2.get("phone"), c2.get("email"),
+                                    job.id, aid, bool(c2.get("phone")), bool(c2.get("email")),
                                 )
                             else:
                                 logger.info(
@@ -1461,6 +1475,15 @@ async def _source_from_apna_with_keywords(
                     "Apna unlock call FAILED for job %d: %s (status=%s body=%s)",
                     job.id, exc, status_code, body,
                 )
+                unlock_call_failed = True
+
+            for aid in locked_ids:
+                got = unlocked_map.get(aid) or {}
+                if got.get("phone") or got.get("email"):
+                    outcome = "UNLOCKED"
+                else:
+                    outcome = "FAILED" if unlock_call_failed else "NO_CONTACT"
+                await log_apna_unlock(db, aid, outcome, job_id=job.id)
 
         # Build RawCandidate list, injecting unlocked contact info where available.
         results = []
