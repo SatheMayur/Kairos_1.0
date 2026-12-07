@@ -30,8 +30,12 @@ def _extract_fields(text: str) -> dict:
     t = text.lower()
 
     # Age: "age 28", "28 years old", "I am 28".
+    # A number followed by a unit is a distance, time, salary or experience,
+    # never an age ("I am 50 km away" used to trigger an automated age rejection).
     m = re.search(
         r"\b(?:my\s+age\s+is\s*|age\s*(?:is|:|\-)?\s*|i\s*am\s*)(1[6-9]|[2-5]\d|60)\b"
+        r"(?!\s*(?:kms?\b|kilomet|mins?\b|minutes?\b|hrs?\b|hours?\b|k\b|lpa\b|lakhs?\b"
+        r"|days?\b|weeks?\b|months?\b|%|(?:years?|yrs?)\s*(?:of\s+)?(?:exp|work)))"
         r"|\b(1[6-9]|[2-5]\d|60)\s*(?:years?\s*old|yrs?\s*old)\b",
         t,
     )
@@ -39,10 +43,15 @@ def _extract_fields(text: str) -> dict:
         out["age"] = int(next(g for g in m.groups() if g))
 
     if any(w in t for w in ("ichchhapor", "surat", "location", "pal rto", "auro")):
-        if any(w in t for w in ("comfortable", "ok", "okay", "yes", "fine", "ready", "agree")):
-            out["location_comfort"] = "Yes"
-        elif any(w in t for w in ("not comfortable", "cannot", "can't", "far", "not possible")):
+        # Negatives first: "not comfortable" contains "comfortable".
+        if re.search(
+            r"\bnot\s+(?:comfortable|ok|okay|fine|ready|possible|agree)\b|\buncomfortable\b"
+            r"|\bcannot\b|\bcan'?t\b|\bfar\b|\bdon'?t\b",
+            t,
+        ):
             out["location_comfort"] = "No"
+        elif any(w in t for w in ("comfortable", "ok", "okay", "yes", "fine", "ready", "agree")):
+            out["location_comfort"] = "Yes"
 
     # Notice period: "30 days", "2 months", "immediate"
     if "immediate" in t or "immediately" in t:
@@ -175,7 +184,13 @@ def details_request_message(next_field: str | None = None) -> str:
 
 
 def _has_resume_signal(text: str, history: list | None = None) -> bool:
-    blob = f"{text or ''} {_format_history(history, limit=6)}".lower()
+    # Only what the candidate wrote counts — our own "please send your resume"
+    # used to satisfy this check.
+    theirs = " ".join(
+        str((h or {}).get("text") or "") for h in (history or [])[-6:]
+        if (h or {}).get("dir") != "out"
+    )
+    blob = f"{text or ''} {theirs}".lower()
     return any(
         word in blob
         for word in (

@@ -120,8 +120,35 @@ def _has_resume_signal(body_text: str, history: list | None) -> bool:
         "resume", "cv", "pdf", "docx", "attachment", "attached",
         "share my cv", "sending resume", "sent resume", "uploaded resume",
     )
-    blob = f"{body_text or ''} {_history_text(history)}"
+    # Only what the candidate wrote counts — our own "please send your resume"
+    # used to satisfy this check.
+    theirs = [h for h in (history or []) if (h or {}).get("dir") != "out"]
+    blob = f"{body_text or ''} {_history_text(theirs)}"
     return _has_word(blob.lower(), resume_words)
+
+
+_SLOT_FILLER = {
+    "slot", "option", "number", "no", "time", "please", "pls", "plz", "ok", "okay",
+    "fine", "is", "works", "for", "me", "i", "will", "ll", "choose", "select", "take",
+    "prefer", "want", "the", "one", "sir", "madam", "mam", "thanks", "thank", "you",
+    "haan", "ha", "ji", "yes", "confirm", "book", "st", "nd", "rd",
+}
+
+
+def _slot_choice(body_text: str | None) -> int | None:
+    """Zero-based slot index when the message is clearly a slot pick, else None.
+
+    The reply must be the digit 1-3 with at most a few filler words ("option 2",
+    "2nd one"). A digit inside any other sentence ("I have 2 years experience")
+    is not a slot pick — it used to confirm an interview.
+    """
+    tokens = re.findall(r"[a-z]+|\d+", (body_text or "").lower())
+    digits = [t for t in tokens if t.isdigit()]
+    if len(digits) != 1 or digits[0] not in ("1", "2", "3"):
+        return None
+    if any(t not in _SLOT_FILLER for t in tokens if not t.isdigit()):
+        return None
+    return int(digits[0]) - 1
 
 
 def _can_schedule(collected: dict | None, body_text: str, history: list | None) -> tuple[bool, list[str]]:
@@ -1005,7 +1032,8 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         company = job.company or "K. Girdharlal International"
 
         # ── Slot number check first (fastest path, no AI needed) ────────────
-        if re.search(r"\b[123]\b", body_text.strip()) and not is_positive(body_text):
+        slot_choice = _slot_choice(body_text)
+        if slot_choice is not None and not is_positive(body_text):
             can_schedule, missing_for_schedule = _can_schedule(collected_now, body_text, conv.history)
             if not can_schedule:
                 conv.collected = collected_now
@@ -1017,8 +1045,6 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                 await db.commit()
                 return
 
-            slot_match = re.search(r"\b([123])\b", body_text)
-            slot_choice = int(slot_match.group(1)) - 1 if slot_match else 0
             interview_res = await db.execute(
                 select(Interview).where(
                     and_(
