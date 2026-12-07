@@ -31,6 +31,66 @@ class SessionUser:
     expires: int
 
 
+# ── Login throttling and live account state ──────────────────────────────────
+# In-process state: enough for the single-server deployment. A multi-worker
+# deployment would need this in the database or a shared cache.
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_SECONDS = 15 * 60
+USER_STATE_CACHE_SECONDS = 30
+
+_login_failures: dict[str, list[float]] = {}
+_user_state_cache: dict[int, tuple[float, Optional[tuple[bool, str]]]] = {}
+
+
+def reset_auth_state() -> None:
+    """Forget login failures and cached account state (tests, admin changes)."""
+    _login_failures.clear()
+    _user_state_cache.clear()
+
+
+def invalidate_user_state(user_id: int) -> None:
+    """Call after changing a user's role or active flag so it applies at once."""
+    _user_state_cache.pop(int(user_id), None)
+
+
+def _login_key(username: str) -> str:
+    return (username or "").strip().casefold()
+
+
+def _login_locked(username: str, now: float | None = None) -> bool:
+    now = now or time.time()
+    recent = [t for t in _login_failures.get(_login_key(username), []) if now - t < LOGIN_LOCK_SECONDS]
+    _login_failures[_login_key(username)] = recent
+    return len(recent) >= LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(username: str) -> None:
+    _login_failures.setdefault(_login_key(username), []).append(time.time())
+
+
+async def _live_user_state(user_id: int) -> Optional[tuple[bool, str]]:
+    """(is_active, role) from the users table, or None when there is no such row.
+
+    The cookie only proves who logged in; whether that account is still active,
+    and with which role, must come from the database on (almost) every request.
+    """
+    cached = _user_state_cache.get(user_id)
+    if cached and time.time() - cached[0] < USER_STATE_CACHE_SECONDS:
+        return cached[1]
+    from app.database import AsyncSessionLocal
+    from app.models.user import User
+    try:
+        async with AsyncSessionLocal() as db:
+            row = (await db.execute(
+                select(User.is_active, User.role).where(User.id == user_id)
+            )).first()
+    except Exception:
+        return None  # users table not reachable: fall back to the signed cookie
+    state = (bool(row[0]), str(getattr(row[1], "value", row[1]))) if row else None
+    _user_state_cache[user_id] = (time.time(), state)
+    return state
+
+
 SESSION_COOKIE = "kg_owner_session"
 SESSION_TTL_SECONDS = 12 * 60 * 60
 REMEMBER_TTL_SECONDS = 30 * 24 * 60 * 60  # "Remember me" keeps the session for 30 days
@@ -473,6 +533,12 @@ async def login_submit(
     username = (username or "").strip()
     authenticated_user: Optional[User] = None
 
+    if _login_locked(username):
+        locked = _login_page(error="Too many failed attempts. Please try again in 15 minutes.",
+                             next_url=next_url)
+        locked.status_code = 429
+        return locked
+
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(User).where(User.username == username, User.is_active == True))
         db_user = result.scalars().first()
@@ -504,8 +570,11 @@ async def login_submit(
                 authenticated_user = new_admin
 
     if not authenticated_user:
+        _record_login_failure(username)
         return _login_page(error="Invalid username or password.", next_url=next_url)
 
+    _login_failures.pop(_login_key(username), None)
+    invalidate_user_state(authenticated_user.id)
     target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/ui/"
     ttl = REMEMBER_TTL_SECONDS if remember else SESSION_TTL_SECONDS
     response = RedirectResponse(target, status_code=303)
@@ -539,10 +608,18 @@ class OwnerAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request.state.user = None
 
-        if request.method == "OPTIONS" or not owner_auth_is_configured():
+        if request.method == "OPTIONS":
             return await call_next(request)
 
         path = request.url.path
+        if not owner_auth_is_configured():
+            # Development may run without a password. Production must never
+            # serve candidate data to everyone because a setting is missing.
+            if get_settings().app_env.lower() == "production" and not _is_public_path(path):
+                return JSONResponse(status_code=503, content={
+                    "detail": "Login is not configured. Set OWNER_PASSWORD and restart."})
+            return await call_next(request)
+
         if _is_public_path(path):
             return await call_next(request)
 
@@ -552,6 +629,16 @@ class OwnerAuthMiddleware(BaseHTTPMiddleware):
         session_user = _valid_session(request.cookies.get(SESSION_COOKIE, ""))
         if session_user is None:
             return _unauthorized(request)
+
+        # A deactivated account loses access now, not when its cookie expires,
+        # and the role always comes from the database, not from an old cookie.
+        if session_user.user_id:
+            state = await _live_user_state(session_user.user_id)
+            if state is not None:
+                is_active, role = state
+                if not is_active:
+                    return _unauthorized(request)
+                session_user = dataclasses.replace(session_user, role=role)
 
         request.state.user = session_user
         return await call_next(request)

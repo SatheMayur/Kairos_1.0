@@ -1721,6 +1721,23 @@ async def _import_without_score(
     return entry
 
 
+def _ai_score_to_100(raw) -> float | None:
+    """The model's 0-10 score as 0-100, clamped; None when it is not a usable number.
+
+    The model's output is untrusted: "high", null or 15 must fall back to the
+    rule score rather than crash the run or push the blend past 100.
+    """
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if value != value:  # NaN
+        return None
+    return max(0.0, min(10.0, value)) * 10
+
+
 async def _score_and_shortlist(
     candidate: Candidate, job: Job, db: AsyncSession,
     relationship_type: str = "SOURCED",
@@ -1759,9 +1776,9 @@ async def _score_and_shortlist(
     from app.services.ai_scoring import ai_score_candidate
     ai_result = await ai_score_candidate(candidate, job)
     ai_insights = {}
-    if ai_result and "score" in ai_result:
+    ai_score_100 = _ai_score_to_100(ai_result.get("score")) if isinstance(ai_result, dict) else None
+    if ai_score_100 is not None:
         # Blend: 60% AI score (0-10 → 0-100) + 40% rule-based
-        ai_score_100 = ai_result["score"] * 10
         blended = round(scored.total * 0.4 + ai_score_100 * 0.6, 2)
         scored.total = blended
         scored.decision = "AUTO_SHORTLIST" if blended >= 65 else ("MANUAL_REVIEW" if blended >= 40 else "REJECT")

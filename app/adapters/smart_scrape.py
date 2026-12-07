@@ -78,9 +78,24 @@ async def fetch_and_extract(url: str, source: CandidateSource = CandidateSource.
     settings = get_settings()
 
     # Step 1: fetch HTML
+    # Redirects are followed by hand so every hop is checked: a public URL must
+    # not be able to bounce the server onto an internal address.
+    from urllib.parse import urljoin
+    from app.utils.net import is_public_http_url
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers=_HEADERS) as client:
-            resp = await client.get(url)
+        if not is_public_http_url(url):
+            raise ValueError("URL is not a public web address")
+        async with httpx.AsyncClient(timeout=20, follow_redirects=False, headers=_HEADERS) as client:
+            target = url
+            for _ in range(5):
+                resp = await client.get(target)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                target = urljoin(target, resp.headers.get("location", ""))
+                if not is_public_http_url(target):
+                    raise ValueError("redirect to a non-public address")
+            else:
+                raise ValueError("too many redirects")
             resp.raise_for_status()
             html = resp.text
     except Exception as exc:

@@ -1,5 +1,14 @@
 """Shared pytest fixtures."""
 import asyncio
+import os
+
+# Tests must never reach a real database. A DATABASE_URL in the machine
+# environment (or in .env) would otherwise be used by every code path that opens
+# its own session instead of the in-memory fixture. Set before importing the app.
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./.pytest_scratch.db"
+os.environ.pop("DATABASE_URL_UNPOOLED", None)
+os.environ.pop("VERCEL", None)
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport

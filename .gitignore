@@ -102,3 +102,5 @@ surat_candidates.csv
 # Apna runtime snapshots (contain candidate PII — not for git)
 apna_jobs_cache.json
 apna_applicants_cache.json
+
+.pytest_scratch.db*

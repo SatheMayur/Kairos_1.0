@@ -76,6 +76,8 @@ async def update_user(
     if body.is_active is not None:
         user.is_active = body.is_active
     await db.flush()
+    from app.security import invalidate_user_state
+    invalidate_user_state(user.id)
     await db.refresh(user)
     return user
 
