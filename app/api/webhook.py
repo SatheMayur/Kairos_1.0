@@ -481,6 +481,34 @@ Return ONLY JSON: {{"is_jobseeker": true|false, "name": "<the name they stated i
 async def _handle_inbound(from_jid: str, body_text: str, session: str,
                           raw_jid: str | None = None, push_name: str | None = None,
                           message_id: str | None = None):
+    """Process one inbound message; on failure, release it so a retry can succeed.
+
+    The idempotency row is committed before processing, so without this a crash
+    part-way through marked the message "already handled" forever and the
+    candidate's reply was silently lost.
+    """
+    try:
+        await _handle_inbound_once(from_jid, body_text, session, raw_jid=raw_jid,
+                                   push_name=push_name, message_id=message_id)
+    except Exception:
+        if message_id:
+            try:
+                from sqlalchemy import delete
+                from app.models.wa_inbound import WaInbound
+                async with AsyncSessionLocal() as db:
+                    await db.rollback()
+                    await db.execute(delete(WaInbound).where(
+                        WaInbound.message_id == str(message_id)[:160]))
+                    await db.commit()
+            except Exception as cleanup_exc:
+                logger.error("Could not release inbound message %s for retry: %s",
+                             message_id, cleanup_exc)
+        raise
+
+
+async def _handle_inbound_once(from_jid: str, body_text: str, session: str,
+                               raw_jid: str | None = None, push_name: str | None = None,
+                               message_id: str | None = None):
     """Core logic — runs in background after 200 is returned to WAHA.
 
     Uses Claude AI to classify the reply intent, then auto-responds accordingly.
@@ -623,6 +651,7 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
         # statuses. The inbound turn is still recorded so the recruiter sees
         # it in the chat; a ledger event says why the AI stayed silent.
         from app.services.conversation_policy import (
+            CLOSED as _CONV_CLOSED, auto_reply_on, effective_mode,
             human_involved, record_event as _record_conv_event,
         )
         _all_convs = (await db.execute(
@@ -633,6 +662,12 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
             _held, _why = human_involved(_c)
             if _held:
                 _block_reason = _why
+                break
+            # Auto-reply switched off on a live thread silences EVERY automatic
+            # message (canned replies and rejections too, not only AI-written
+            # ones). A closed thread always has it off, so that does not count.
+            if not auto_reply_on(_c) and effective_mode(_c) != _CONV_CLOSED:
+                _block_reason = "auto_reply_disabled"
                 break
         if _block_reason is not None:
             from datetime import datetime as _dt

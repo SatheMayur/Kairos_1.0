@@ -276,7 +276,9 @@ async def inbound_message(
                               push_name=push_name, message_id=message_id)
     except Exception as exc:
         logger.error("Inbound handler failed for %s: %s", from_jid, exc)
-        return {"status": "error"}
+        # A failure must not look like success: 503 tells the sender to retry,
+        # and the handler has already released the message so a retry is processed.
+        raise HTTPException(status_code=503, detail="Inbound message not processed; retry")
     return {"status": "processed"}
 
 
