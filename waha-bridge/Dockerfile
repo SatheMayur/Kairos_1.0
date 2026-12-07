@@ -9,7 +9,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev
 
-COPY bridge.js ./
+COPY bridge.js inbound_queue.js ./
 
 # The WhatsApp login is stored here. Mount a PERSISTENT volume at /app/session
 # so a restart does NOT require re-scanning the QR code.
