@@ -10,8 +10,10 @@ Read-only. Uses the same server-side Apna token + org id as live candidate searc
 import datetime
 import json
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user, require_role
@@ -250,6 +252,82 @@ async def reveal_applicant_number(
     return {"ok": bool(phone), "application_id": application_id, "phone": phone,
             "connection_status": res.get("connection_status"),
             "message": None if phone else "Apna did not return a number for this applicant."}
+
+
+def _applicant_to_raw(a: dict):
+    """Convert a cached Apna applicant card into a RawCandidate for the pipeline."""
+    from app.adapters.base import RawCandidate
+    from app.adapters.apna import _apna_experience
+    from app.adapters.naukri import _parse_salary, _parse_notice
+    from app.models.candidate import CandidateSource
+
+    phone = a.get("phone")
+    return RawCandidate(
+        name=a.get("name") or "Unknown",
+        source=CandidateSource.APNA,
+        phone=phone,
+        whatsapp=phone,
+        email=a.get("email"),
+        skills=[],  # Apna applicant feed has no skills list; role/exp drive scoring
+        experience_years=_apna_experience(a.get("experience") or ""),
+        current_salary=_parse_salary(a.get("salary") or ""),
+        expected_salary=_parse_salary(a.get("salary") or ""),
+        location=a.get("location"),
+        notice_period_days=_parse_notice(a.get("notice_period") or ""),
+        education=a.get("education"),
+        current_role=a.get("role"),
+        current_employer=a.get("company"),
+        resume_url=a.get("resume_url"),
+        source_ref=f"apna_applicant:{a.get('id')}" if a.get("id") else None,
+    )
+
+
+class ApnaImportRequest(BaseModel):
+    target_job_id: int
+    application_ids: Optional[list[str]] = None   # None → all revealed applicants
+    auto_outreach: bool = False
+
+
+@router.post("/jobs/{apna_job_id}/import", summary="Import revealed applicants into a pipeline job")
+async def import_applicants(
+    apna_job_id: str,
+    payload: ApnaImportRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: SessionUser = Depends(require_role(
+        "ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER")),
+):
+    """Add applicants whose numbers we've revealed to a Kairos job's pipeline.
+
+    Only revealed (has-phone) applicants can be imported — the pipeline needs a
+    reachable contact. Reuses the standard import path (score → shortlist →
+    optional outreach). Reads the applicants snapshot cached on this job."""
+    cache = _read_applicants_cache(apna_job_id)
+    if not cache or not cache.get("applicants"):
+        return {"ok": False, "reason": "no_applicants",
+                "message": "No applicants loaded for this job yet — open it once, then import."}
+
+    wanted = set(str(x) for x in payload.application_ids) if payload.application_ids else None
+    picked, no_number = [], 0
+    for a in cache["applicants"]:
+        if wanted is not None and str(a.get("application_id")) not in wanted:
+            continue
+        if not a.get("phone"):
+            no_number += 1
+            continue
+        picked.append(a)
+
+    if not picked:
+        return {"ok": False, "reason": "no_revealed",
+                "message": "No revealed numbers to import. Click Get Number first, then import.",
+                "skipped_no_number": no_number}
+
+    raws = [_applicant_to_raw(a) for a in picked]
+    from app.api.import_csv import _run_import_pipeline
+    result = await _run_import_pipeline(
+        raws, payload.target_job_id, payload.auto_outreach, db, allow_when_disabled=True)
+
+    return {"ok": True, "requested": len(picked), "skipped_no_number": no_number,
+            "result": result.model_dump() if hasattr(result, "model_dump") else result}
 
 
 @router.get("/session-status", summary="Is the Apna login connected / fresh?")

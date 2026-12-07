@@ -1071,16 +1071,15 @@ async def source_recent_top_candidates(
     approached = 0
     approach_result: dict = {}
     if approach and entries:
-        from app.services.auto_outreach import (
-            contact_job_entries, decide_primary_channel, _ALL_OPEN_STATUSES,
-        )
+        from app.models.outreach import OutreachChannel
+        from app.services.auto_outreach import contact_job_entries, _ALL_OPEN_STATUSES
         from app.config import get_settings as _gs
         try:
-            channel, _ = await decide_primary_channel(db)
             approach_result = await contact_job_entries(
-                db, job, entries, channel=channel,
+                db, job, entries, channel=OutreachChannel.WHATSAPP,
                 statuses=_ALL_OPEN_STATUSES,
-                require_active_job=False, require_phone=True,
+                require_active_job=True, require_phone=True,
+                enforce_eligibility=False,
                 limit=_gs().max_outreach_per_run,
             )
             approached = approach_result.get("contacted", 0)

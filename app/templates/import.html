@@ -146,10 +146,12 @@
           <div id="apna-status" style="font-size:12px;font-weight:600;color:var(--text-muted)">Checking Apna connection...</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" id="apna-connect-btn" onclick="apnaConnect()">Connect Apna</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="apna-refresh-btn" onclick="apnaRefresh()">Refresh login</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="window.open('https://employer.apna.co','_blank','noopener')">Open Apna</button>
         </div>
       </div>
-      <div style="color:var(--text-secondary);line-height:1.6;margin-top:8px">Login on Apna once. The local Apna connector will sync the login automatically, then you can search candidates below.</div>
+      <div style="color:var(--text-secondary);line-height:1.6;margin-top:8px">Click Connect Apna, log in once with OTP in the browser window, and Kairos will save the login automatically.</div>
       <details style="margin-top:10px">
         <summary style="cursor:pointer;color:var(--text-muted);font-size:12px">Advanced connection options</summary>
         <div style="color:var(--text-secondary);line-height:1.7;margin-top:10px">
@@ -485,8 +487,8 @@ async function apnaLoadStatus() {
   try {
     const r = await fetch('/api/v1/import/apna-token');
     const d = await r.json();
-    if (!d.has_token) { el.style.color = 'var(--text-muted)'; el.textContent = 'Apna is not connected yet.'; return; }
-    if (d.expired)    { el.style.color = 'var(--red)'; el.textContent = 'Apna login expired. Open setup to reconnect.'; return; }
+    if (!d.has_token) { el.style.color = 'var(--text-muted)'; el.textContent = 'Apna is not connected yet. Click Connect Apna to log in.'; return; }
+    if (d.expired)    { el.style.color = 'var(--red)'; el.textContent = 'Apna login expired. Click Connect Apna to reconnect.'; return; }
     const exp = d.expires_at ? new Date(d.expires_at).toLocaleDateString('en-IN', {day:'2-digit',month:'short'}) : '';
     el.style.color = 'var(--accent)';
     el.textContent = 'Apna connected' + (exp ? ' - login valid until ' + exp : '') + '. You can search now.';
@@ -498,6 +500,83 @@ async function apnaLoadStatus() {
       document.getElementById('apna-token').value = '';
     }
   } catch (e) { el.textContent = ''; }
+}
+
+let _apnaConnectPolling = false;
+
+async function apnaPollUntilConnected() {
+  if (_apnaConnectPolling) return;
+  _apnaConnectPolling = true;
+  const deadline = Date.now() + 20 * 60 * 1000;
+  const el = document.getElementById('apna-status');
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 5000));
+    try {
+      const r = await fetch('/api/v1/apna/session-status');
+      const s = await r.json();
+      if (s.connected) {
+        _apnaConnectPolling = false;
+        showToast('Apna connected. You can search now.', 'success');
+        await apnaLoadStatus();
+        return true;
+      }
+      if (el && s.busy) {
+        el.style.color = 'var(--text-muted)';
+        el.textContent = 'Waiting for Apna login window...';
+      }
+    } catch (e) {}
+  }
+  _apnaConnectPolling = false;
+  if (el) {
+    el.style.color = 'var(--red)';
+    el.textContent = 'Apna login was not completed. Click Connect Apna and finish the OTP login.';
+  }
+  return false;
+}
+
+async function apnaConnect() {
+  const btn = document.getElementById('apna-connect-btn');
+  const el = document.getElementById('apna-status');
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening...'; }
+  if (el) { el.style.color = 'var(--text-muted)'; el.textContent = 'Opening Apna login window...'; }
+  try {
+    const d = await api('/api/v1/apna/connect', { method: 'POST' });
+    if (!d.started) {
+      showToast(d.message || 'Apna login is already running.', 'info');
+    } else {
+      showToast('Apna login window opened. Complete OTP there.', 'info', 7000);
+    }
+    apnaPollUntilConnected();
+  } catch (e) {
+    showToast(e.message || 'Could not open Apna login', 'error');
+    if (el) { el.style.color = 'var(--red)'; el.textContent = e.message || 'Could not open Apna login.'; }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Connect Apna'; }
+  }
+}
+
+async function apnaRefresh(silent = false) {
+  const btn = document.getElementById('apna-refresh-btn');
+  const el = document.getElementById('apna-status');
+  if (btn) { btn.disabled = true; btn.textContent = 'Refreshing...'; }
+  if (el && !silent) { el.style.color = 'var(--text-muted)'; el.textContent = 'Refreshing Apna login...'; }
+  try {
+    const d = await api('/api/v1/apna/refresh', { method: 'POST' });
+    await apnaLoadStatus();
+    if (d.ok) {
+      if (!silent) showToast('Apna login refreshed.', 'success');
+      return true;
+    }
+    if (!silent) {
+      showToast(d.message || 'Apna login needs OTP again. Click Connect Apna.', 'info', 7000);
+    }
+    return false;
+  } catch (e) {
+    if (!silent) showToast(e.message || 'Could not refresh Apna login', 'error');
+    return false;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Refresh login'; }
+  }
 }
 
 async function apnaHandleReturnToken() {
@@ -562,6 +641,7 @@ function apnaGetToken() {
 let _apnaLastPage = 1;
 
 async function apnaSearch(page = 1) {
+  await apnaLoadStatus();
   // Token from the box if present; otherwise the server falls back to the one
   // saved via the 📌 Connect Apna bookmarklet, so an empty box is fine.
   const token = apnaGetToken();
@@ -581,6 +661,21 @@ async function apnaSearch(page = 1) {
     _apnaLastPage = page;
     apnaRenderResults(r, page, size);
   } catch(e) {
+    if (String(e.message || '').toLowerCase().includes('expired')) {
+      const refreshed = await apnaRefresh(true);
+      if (refreshed) {
+        try {
+          const retry = await api('/api/v1/import/apna-search', { method: 'POST',
+            body: { keywords, location, experience_min: expMin, experience_max: expMax, page, size } });
+          _apnaLastPage = page;
+          apnaRenderResults(retry, page, size);
+          btn.disabled = false; btn.textContent = '🔍 Search Apna';
+          return;
+        } catch (retryError) {
+          e = retryError;
+        }
+      }
+    }
     document.getElementById('apna-results').innerHTML = `<div class="alert alert-error" style="white-space:pre-line;line-height:1.6">${esc(e.message)}</div>`;
     apnaLoadStatus();
   }

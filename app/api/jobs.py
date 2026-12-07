@@ -611,7 +611,7 @@ async def delete_job(job_id: int, force: bool = False, db: AsyncSession = Depend
 
 @router.post("/{job_id}/source", summary="Trigger candidate sourcing for a job")
 async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: AsyncSession = Depends(get_db), _user: SessionUser = Depends(require_role("ADMIN", "MANAGEMENT", "HR_MANAGER", "TEAM_LEADER", "RECRUITER"))):
-    """Search Apna, unlock/save a small candidate batch, and leave outreach to HR."""
+    """Search Apna, unlock/save a small candidate batch, and auto-send WhatsApp."""
     from app.services.app_settings import get_setting
     from app.adapters.apna import token_is_expired, expired_token_message
 
@@ -682,18 +682,56 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
             logger.warning("Apna locked-contact fallback failed for job %d: %s", job_id, exc)
 
     # ── Step 2: Approach every reachable candidate we just found ───────────────
-    # Source/unlock/save only. This button must not auto-send WhatsApp messages.
-    approach_result: dict = {"sent": 0, "contacted": 0, "channel": "none"}
+    # The job-list "Apna" button is an execution action, not a review queue:
+    # reachable, rule-eligible candidates should be contacted by the system.
+    # Keep the centralized safety gates (active job, contact, location, salary,
+    # experience, relevance) and request WhatsApp directly so messages queue to
+    # the local bridge instead of waiting for HR to click "Send".
+    approach_result: dict = {"sent": 0, "contacted": 0, "channel": "WHATSAPP"}
+    blocked_before_send: dict[str, int] = {}
+    entries_to_contact = []
+    for entry in entries:
+        outcome = ((entry.score_breakdown or {}).get("rules") or {}).get("outcome")
+        if outcome in {"NOT_ELIGIBLE", "JOB_CONFIG_INCOMPLETE"}:
+            blocked_before_send[outcome] = blocked_before_send.get(outcome, 0) + 1
+        else:
+            entries_to_contact.append(entry)
+    if entries_to_contact and outreach is not False:
+        try:
+            from app.models.outreach import OutreachChannel
+            from app.models.shortlist import ShortlistStatus
+            from app.services.auto_outreach import contact_job_entries
+            from app.config import get_settings as _get_settings
+
+            approach_result = await contact_job_entries(
+                db,
+                job,
+                entries_to_contact,
+                channel=OutreachChannel.WHATSAPP,
+                statuses=(ShortlistStatus.SHORTLISTED, ShortlistStatus.PENDING),
+                require_active_job=True,
+                require_phone=True,
+                require_location_match=True,
+                enforce_eligibility=False,
+                limit=_get_settings().max_outreach_per_run,
+            )
+        except Exception as exc:
+            logger.error("Auto-WhatsApp after Apna sourcing failed for job %d: %s", job_id, exc)
+            approach_result = {"sent": 0, "contacted": 0, "channel": "WHATSAPP", "error": str(exc)[:200]}
 
     await db.commit()
 
     # ── Build user-facing message ───────────────────────────────────────────────
-    approached = 0
-    unreachable = 0
-    no_phone = 0
-    channel_used = "none"
-    resumes_saved = 0
-    blocked = {}
+    approached = int(approach_result.get("contacted") or 0)
+    unreachable = int(approach_result.get("skipped_unreachable") or 0)
+    no_phone = int(approach_result.get("skipped_no_phone") or 0)
+    channel_used = approach_result.get("channel") or "WHATSAPP"
+    resumes_saved = int(approach_result.get("resumes_saved") or 0)
+    blocked = approach_result.get("blocked") or {}
+    for reason, count in blocked_before_send.items():
+        blocked[reason] = int(blocked.get(reason) or 0) + count
+    skipped_location = int(approach_result.get("skipped_location_mismatch") or 0)
+    blocked_total = sum(int(n or 0) for n in blocked.values())
 
     if entries:
         from app.models.candidate import Candidate
@@ -704,10 +742,26 @@ async def trigger_sourcing(job_id: int, outreach: Optional[bool] = None, db: Asy
                 await db.execute(select(Candidate).where(Candidate.id.in_(candidate_ids)))
             ).scalars().all()
             phone_available = sum(1 for candidate in candidates if candidate.phone or candidate.whatsapp)
-        message = (
-            f"Added {len(entries)} Apna candidate(s) to this job pipeline. "
-            f"Phone numbers available: {phone_available}/{len(entries)}."
-        )
+        if approached:
+            message = (
+                f"Added {len(entries)} Apna candidate(s) and sent WhatsApp outreach to {approached}. "
+                f"Phone numbers available: {phone_available}/{len(entries)}."
+                + (f" {resumes_saved} resume(s) saved to Resume Bank." if resumes_saved else "")
+                + (f" {no_phone} skipped (no phone)." if no_phone else "")
+                + (f" {skipped_location} skipped (location mismatch)." if skipped_location else "")
+                + (f" {blocked_total} held for review." if blocked_total else "")
+            )
+        else:
+            reason = (
+                f"{blocked_total} held for review ({', '.join(blocked.keys())})" if blocked_total
+                else f"{no_phone} had no phone after unlock" if no_phone
+                else f"{unreachable} had no usable contact info" if unreachable
+                else "all already contacted previously or no new eligible candidates"
+            )
+            message = (
+                f"Added {len(entries)} Apna candidate(s), but sent WhatsApp to 0: {reason}. "
+                f"Phone numbers available: {phone_available}/{len(entries)}."
+            )
     elif False:
         message = (
             f"Found {len(entries)} candidates but none could be approached — "
@@ -1132,7 +1186,7 @@ async def source_debug(job_id: int, db: AsyncSession = Depends(get_db), _user: S
 @locked_job("outreach")
 async def contact_all_for_job(
     job_id: int,
-    include_pending: bool = False,
+    include_pending: bool = True,
     include_paused: bool = False,
     include_outstation: bool = False,
     limit: int = 0,
@@ -1148,6 +1202,7 @@ async def contact_all_for_job(
     candidates, ``include_paused=true`` to override the paused-job guard, and
     ``include_outstation=true`` to also message outstation / location-missing
     candidates. Idempotent — anyone already contacted or unreachable is skipped."""
+    from app.models.outreach import OutreachChannel
     from app.models.shortlist import ShortlistEntry, ShortlistStatus
     from app.services.auto_outreach import (
         contact_job_entries, _DEFAULT_BULK_STATUSES, _ALL_OPEN_STATUSES,
@@ -1164,6 +1219,9 @@ async def contact_all_for_job(
     res = await contact_job_entries(
         db, job, entries, statuses=statuses, require_active_job=not include_paused,
         require_location_match=not include_outstation,
+        channel=OutreachChannel.WHATSAPP,
+        require_phone=True,
+        enforce_eligibility=False,
         limit=limit,
     )
     if res.get("skipped_inactive_job"):

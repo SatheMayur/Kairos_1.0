@@ -72,6 +72,21 @@
   <div style="padding:8px 16px;font-size:11.5px;color:var(--text-muted)" id="f-count"></div>
 </div>
 
+<div class="card" id="ad-importbar" style="display:none;margin-bottom:14px">
+  <div class="filter-bar" style="align-items:center">
+    <div style="font-size:12.5px;font-weight:600;color:var(--text-primary)">Import to pipeline</div>
+    <div class="filter-group" style="min-width:220px">
+      <span class="filter-label">Target job</span>
+      <select class="filter-select" id="ad-target"><option value="">Loading jobs…</option></select>
+    </div>
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);margin:0">
+      <input type="checkbox" id="ad-autooutreach" style="width:auto"> Auto-WhatsApp on import
+    </label>
+    <button class="btn btn-primary btn-sm" id="ad-import-all" onclick="importRevealed()">Import revealed &rarr;</button>
+    <span class="text-xs text-muted" id="ad-revealed-count"></span>
+  </div>
+</div>
+
 <div id="ad-list"></div>
 
 <style>
@@ -215,11 +230,15 @@ function phoneBlock(a){
   if(a.phone){
     const p = esc(a.phone);
     const wa = p.replace(/\D/g,'');
+    const importBtn = a.imported
+      ? '<span class="badge badge-green">In pipeline</span>'
+      : (canWrite() ? '<button class="btn btn-secondary btn-sm" onclick="importOne(\''+esc(a.application_id)+'\',this)">Import</button>' : '');
     return '<div id="'+id+'" style="text-align:right">'
       + '<div style="font-weight:700;color:var(--text-primary);font-size:13px">'+p+'</div>'
       + '<div style="display:flex;gap:6px;margin-top:4px;justify-content:flex-end">'
       + '<a class="btn btn-secondary btn-sm" href="tel:'+p+'">Call</a>'
       + '<a class="btn btn-secondary btn-sm" href="https://wa.me/91'+wa+'" target="_blank" rel="noopener">WhatsApp</a>'
+      + importBtn
       + '</div></div>';
   }
   if(!canWrite()) return '';
@@ -241,6 +260,7 @@ async function revealNumber(appId, btn){
     if(rec){ rec.phone = d.phone; rec.connection_status = 'connected'; }
     const box = document.getElementById('num-' + appId);
     if(box && rec) box.outerHTML = phoneBlock(rec);
+    updateImportBar();
     return d.phone;
   }catch(e){
     if(btn){ btn.disabled=false; btn.textContent='Get Number'; }
@@ -266,6 +286,91 @@ async function revealAll(){
   if(btn){ btn.disabled=false; btn.textContent='Get all numbers'; }
   showToast('Fetched '+ok+' of '+pending.length+' numbers', ok? 'success':'error');
   applyFilters();
+}
+
+// Show/refresh the import bar based on how many numbers are revealed.
+function updateImportBar(){
+  const revealed = _allApplicants.filter(a=>a.phone);
+  const importable = revealed.filter(a=>!a.imported).length;
+  const bar = document.getElementById('ad-importbar');
+  if(!canWrite() || !revealed.length){ bar.style.display='none'; return; }
+  bar.style.display='';
+  loadTargetJobs();
+  document.getElementById('ad-revealed-count').textContent =
+    importable + ' of ' + revealed.length + ' revealed ready to import';
+  document.getElementById('ad-import-all').disabled = importable === 0;
+}
+
+// Load ACTIVE Kairos jobs into the target-job dropdown (once).
+let _jobsLoaded = false;
+async function loadTargetJobs(){
+  if(_jobsLoaded) return;
+  try{
+    const jobs = await api('/api/v1/jobs?limit=100');
+    const active = jobs.filter(j => j.status === 'ACTIVE');
+    const sel = document.getElementById('ad-target');
+    sel.innerHTML = active.length
+      ? active.map(j=>'<option value="'+j.id+'">'+esc(j.title)+(j.company?' ('+esc(j.company)+')':'')+'</option>').join('')
+      : '<option value="">No active jobs — create one first</option>';
+    _jobsLoaded = true;
+  }catch(e){
+    document.getElementById('ad-target').innerHTML = '<option value="">Could not load jobs</option>';
+  }
+}
+
+function summarizeImport(r){
+  const x = r.result || {};
+  const bits = [];
+  if(x.inserted)         bits.push(x.inserted+' added');
+  if(x.duplicates_skipped) bits.push(x.duplicates_skipped+' already in system');
+  if(x.auto_shortlisted) bits.push(x.auto_shortlisted+' shortlisted');
+  if(x.pending_review)   bits.push(x.pending_review+' pending review');
+  if(x.rejected)         bits.push(x.rejected+' low-fit');
+  if(x.outreach_queued)  bits.push(x.outreach_queued+' messaged');
+  return bits.join(' · ') || 'done';
+}
+
+function markImported(ids){
+  const set = new Set(ids.map(String));
+  _allApplicants.forEach(a=>{ if(set.has(String(a.application_id))) a.imported = true; });
+  applyFilters();
+  updateImportBar();
+}
+
+async function importOne(appId, btn){
+  const jobId = document.getElementById('ad-target').value;
+  if(!jobId){ showToast('Pick a target job first', 'error'); return; }
+  if(btn){ btn.disabled = true; btn.textContent = 'Importing…'; }
+  try{
+    const d = await api('/api/v1/apna/jobs/'+encodeURIComponent(JOB_ID)+'/import', {method:'POST',
+      body:{ target_job_id: parseInt(jobId), application_ids:[appId],
+             auto_outreach: document.getElementById('ad-autooutreach').checked }});
+    if(!d.ok){ showToast(d.message||'Import failed', 'error'); if(btn){btn.disabled=false;btn.textContent='Import';} return; }
+    showToast('Imported: '+summarizeImport(d), 'success');
+    markImported([appId]);
+  }catch(e){
+    showToast(e.message||'Import failed', 'error');
+    if(btn){ btn.disabled=false; btn.textContent='Import'; }
+  }
+}
+
+async function importRevealed(){
+  const jobId = document.getElementById('ad-target').value;
+  if(!jobId){ showToast('Pick a target job first', 'error'); return; }
+  const ids = _allApplicants.filter(a=>a.phone && !a.imported).map(a=>a.application_id);
+  if(!ids.length){ showToast('No revealed applicants to import. Get their numbers first.', 'info'); return; }
+  const jobName = document.getElementById('ad-target').selectedOptions[0].text;
+  if(!confirm('Import '+ids.length+' revealed applicant(s) into "'+jobName+'"?')) return;
+  const btn = document.getElementById('ad-import-all');
+  btn.disabled = true; btn.textContent = 'Importing '+ids.length+'…';
+  try{
+    const d = await api('/api/v1/apna/jobs/'+encodeURIComponent(JOB_ID)+'/import', {method:'POST',
+      body:{ target_job_id: parseInt(jobId), application_ids: ids,
+             auto_outreach: document.getElementById('ad-autooutreach').checked }});
+    if(!d.ok){ showToast(d.message||'Import failed', 'error'); }
+    else{ showToast('Imported '+ids.length+': '+summarizeImport(d), 'success'); markImported(ids); }
+  }catch(e){ showToast(e.message||'Import failed', 'error'); }
+  finally{ btn.disabled=false; btn.textContent='Import revealed →'; }
 }
 
 function renderApplicants(list){
@@ -353,6 +458,7 @@ async function loadApplicants(){
       (_allApplicants.length && anyPending && canWrite()) ? '' : 'none';
     populateLocations(_allApplicants);
     applyFilters();
+    updateImportBar();
     if(d.stale){
       const when = d.synced_at ? tISTdate(d.synced_at) : 'earlier';
       alertBox.innerHTML = '<div class="alert alert-warn"><b>Showing last synced applicants</b> (from '

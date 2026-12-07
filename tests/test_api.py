@@ -157,8 +157,11 @@ async def test_score_candidate_for_job(client):
 
 @pytest.mark.asyncio
 async def test_trigger_sourcing(client, db_session, monkeypatch):
-    """POST /jobs/{id}/source imports live Apna candidates without auto-outreach."""
+    """POST /jobs/{id}/source imports live Apna candidates and auto-sends WhatsApp."""
     from app.services.app_settings import set_setting
+    from sqlalchemy import select
+    from app.models.outreach import OutreachChannel, OutreachLog, OutreachStatus
+    from app.models.shortlist import ShortlistEntry, ShortlistStatus
 
     # The endpoint fast-fails without a saved Apna token.
     await set_setting(db_session, "apna_token", "eyJtoken")
@@ -173,6 +176,9 @@ async def test_trigger_sourcing(client, db_session, monkeypatch):
                     "email": "python.live@gmail.com",
                     "skills": ["Python"],
                     "location": {"cityName": "Bangalore"},
+                    "currentExperience": {"jobTitle": "Python Developer"},
+                    "totalExperienceInYears": 3.0,
+                    "currentSalary": 30000,
                 }],
                 "count": 1,
             }
@@ -187,6 +193,9 @@ async def test_trigger_sourcing(client, db_session, monkeypatch):
     job_r = await client.post("/api/v1/jobs", json={
         "title": "Python Dev",
         "skills": ["Python"],
+        "experience_min": 2.0,
+        "experience_max": 5.0,
+        "salary_min": 20000.0,
         "location": "Bangalore",
         "salary_max": 50000.0,
     })
@@ -196,10 +205,16 @@ async def test_trigger_sourcing(client, db_session, monkeypatch):
     data = r.json()
     assert "sourced" in data
     assert data["sourced"] > 0
-    assert data["approached"] == 0
-    assert data["channel"] == "none"
-    assert "Phone numbers available:" in data["message"]
-    assert "WhatsApp" not in data["message"]
+    assert data["approached"] == 1
+    assert data["channel"] == "WHATSAPP"
+    assert "sent WhatsApp outreach to 1" in data["message"]
+
+    entry = (await db_session.execute(select(ShortlistEntry))).scalar_one()
+    assert entry.status == ShortlistStatus.CONTACTED
+
+    log = (await db_session.execute(select(OutreachLog))).scalar_one()
+    assert log.channel == OutreachChannel.WHATSAPP
+    assert log.status == OutreachStatus.SENT
 
 
 @pytest.mark.asyncio
