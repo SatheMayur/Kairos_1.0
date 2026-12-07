@@ -22,7 +22,7 @@ from app.models.job import Job
 from app.models.outreach import OutreachChannel, OutreachType
 from app.config import get_settings
 from app.services.outreach import send_outreach
-from app.utils.interview_format import ist_to_utc
+from app.utils.interview_format import ist_to_utc, utc_to_ist
 from app.utils.logging import get_logger
 from app.services.interview_status import mark_interview_confirmed
 
@@ -34,24 +34,93 @@ _SLOT_HOUR_END = 17
 _SLOT_DURATION_MINUTES = 30
 
 
+SLOT_FORMAT = "%A, %d %B %Y %I:%M %p IST"
+
+
+class SlotUnavailable(Exception):
+    """The chosen slot has passed or another candidate already confirmed it."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason  # "past" | "taken"
+
+
+def parse_slot(text: str | None) -> Optional[datetime]:
+    """A stored slot string -> naive UTC, or None when it cannot be read."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        pass
+    try:
+        return ist_to_utc(datetime.strptime(raw.replace(" IST", ""), "%A, %d %B %Y %I:%M %p"))
+    except ValueError:
+        return None
+
+
 def generate_slots(
     days_ahead: int = 3,
     num_slots: int = 3,
     duration_minutes: int = _SLOT_DURATION_MINUTES,
+    taken: Optional[set] = None,
+    now: Optional[datetime] = None,
 ) -> list[datetime]:
-    """Generate `num_slots` available interview slots starting from tomorrow."""
+    """Generate `num_slots` interview slots (IST wall-clock) starting from tomorrow.
+
+    `taken` holds IST times that are already booked and must not be offered again.
+    `now` is the current UTC time (injectable for tests).
+    """
+    taken = taken or set()
     slots: list[datetime] = []
-    cursor = datetime.utcnow().replace(hour=_SLOT_HOUR_START, minute=0, second=0, microsecond=0)
+    cursor = utc_to_ist(now or datetime.utcnow()).replace(
+        hour=_SLOT_HOUR_START, minute=0, second=0, microsecond=0)
     cursor += timedelta(days=1)  # start tomorrow
     while len(slots) < num_slots:
         if cursor.weekday() < 5 and _SLOT_HOUR_START <= cursor.hour < _SLOT_HOUR_END:
-            slots.append(cursor)
+            if cursor not in taken:
+                slots.append(cursor)
             cursor += timedelta(minutes=duration_minutes * 2)
         else:
             cursor += timedelta(hours=1)
             if cursor.hour >= _SLOT_HOUR_END:
                 cursor = cursor.replace(hour=_SLOT_HOUR_START, minute=0) + timedelta(days=1)
     return slots[:num_slots]
+
+
+async def taken_slots(db: AsyncSession) -> set:
+    """IST times of upcoming interviews that are already confirmed."""
+    rows = await db.execute(
+        select(Interview.scheduled_at).where(
+            Interview.status == InterviewStatus.CONFIRMED,
+            Interview.scheduled_at.is_not(None),
+            Interview.scheduled_at > datetime.utcnow(),
+        )
+    )
+    return {utc_to_ist(dt) for (dt,) in rows.all()}
+
+
+async def ensure_slot_available(db: AsyncSession, interview: Interview, scheduled_at: datetime) -> None:
+    """Raise SlotUnavailable when the time has passed or someone else holds it."""
+    if scheduled_at <= datetime.utcnow():
+        raise SlotUnavailable("past")
+    clash = await db.execute(
+        select(Interview.id).where(
+            Interview.id != interview.id,
+            Interview.status == InterviewStatus.CONFIRMED,
+            Interview.scheduled_at == scheduled_at,
+        )
+    )
+    if clash.first():
+        raise SlotUnavailable("taken")
+
+
+async def refresh_slots(db: AsyncSession, interview: Interview) -> list[str]:
+    """Replace an interview's proposed slots with fresh, free, future ones."""
+    slot_strs = [s.strftime(SLOT_FORMAT) for s in generate_slots(taken=await taken_slots(db))]
+    interview.proposed_slots = json.dumps(slot_strs)
+    return slot_strs
 
 
 async def propose_interview_slots(
@@ -67,7 +136,7 @@ async def propose_interview_slots(
 ) -> Interview:
     """Create an Interview record and send slot-proposal message to candidate."""
     if slots is None:
-        slots = generate_slots()
+        slots = generate_slots(taken=await taken_slots(db))
 
     token = secrets.token_urlsafe(32)
     slot_strs = [s.strftime("%A, %d %B %Y %I:%M %p IST") for s in slots]
@@ -143,10 +212,8 @@ async def confirm_interview_slot(
     # Parse the IST slot string back to a datetime and store it as UTC-naive (the
     # UI's tIST and the calendar 'Z' both read scheduled_at as UTC). Without this
     # the candidate was told 10:00 AM IST but the calendar showed 3:30 PM.
-    try:
-        scheduled_at = ist_to_utc(datetime.strptime(chosen, "%A, %d %B %Y %I:%M %p IST"))
-    except ValueError:
-        scheduled_at = datetime.utcnow() + timedelta(days=2)
+    scheduled_at = parse_slot(chosen) or (datetime.utcnow() + timedelta(days=2))
+    await ensure_slot_available(db, interview, scheduled_at)
 
     mark_interview_confirmed(
         interview,

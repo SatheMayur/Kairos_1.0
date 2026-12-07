@@ -1,6 +1,8 @@
 """Interviews API — schedule, confirm, and track interview slots."""
+import html
+import json
 from typing import Optional, Literal
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Form, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -92,13 +94,60 @@ async def propose_slots(payload: InterviewCreate, db: AsyncSession = Depends(get
     return interview
 
 
-@router.get("/confirm/{token}", summary="Candidate confirmation link")
-async def confirm_slot(token: str, slot: int = 0, db: AsyncSession = Depends(get_db)):
-    """Public endpoint — candidate clicks this link to confirm their slot.
+def _confirm_page(title: str, body_html: str, status_code: int = 200):
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(status_code=status_code, content=f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<style>body{{font-family:-apple-system,'Segoe UI',sans-serif;max-width:440px;margin:40px auto;padding:0 16px;color:#161b28}}
+button{{display:block;width:100%;margin:10px 0;padding:14px;font-size:16px;border:0;border-radius:8px;background:#2563eb;color:#fff}}
+p{{line-height:1.5}}</style></head>
+<body><h2>{html.escape(title)}</h2>{body_html}</body></html>""")
 
-    ?slot=0 picks the first proposed slot (default).
+
+@router.get("/confirm/{token}", summary="Candidate confirmation page")
+async def confirm_slot_page(token: str, db: AsyncSession = Depends(get_db)):
+    """Public page — shows the proposed slots with a button for each.
+
+    Opening the link changes nothing: WhatsApp and email link previews fetch it
+    automatically, so confirming needs a deliberate button press (POST below).
     """
-    interview = await confirm_interview_slot(token=token, selected_slot_index=slot, db=db)
+    interview = (await db.execute(
+        select(Interview).where(Interview.confirmation_token == token)
+    )).scalar_one_or_none()
+    if not interview:
+        raise HTTPException(status_code=404, detail="Invalid or expired confirmation link")
+    if interview.status == InterviewStatus.CONFIRMED:
+        return _confirm_page("Interview already confirmed", "<p>Your interview is confirmed. See you then!</p>")
+    try:
+        slots = json.loads(interview.proposed_slots or "[]")
+    except Exception:
+        slots = []
+    if not slots or interview.status not in (
+        InterviewStatus.PROPOSED, InterviewStatus.AWAITING_CONFIRMATION,
+        InterviewStatus.RESCHEDULED, InterviewStatus.RESCHEDULE_REQUESTED,
+    ):
+        return _confirm_page("This link is no longer active",
+                             "<p>Please reply to our message and we will share new timings.</p>")
+    buttons = "".join(
+        f'<button name="slot" value="{i}">{html.escape(str(s))}</button>' for i, s in enumerate(slots)
+    )
+    return _confirm_page("Choose your interview time",
+                         f'<p>Tap one time to confirm it.</p><form method="post">{buttons}</form>')
+
+
+@router.post("/confirm/{token}", summary="Candidate confirms a slot")
+async def confirm_slot(token: str, slot: int = Form(0), db: AsyncSession = Depends(get_db)):
+    """Public endpoint — the button on the confirmation page posts here."""
+    from app.services.scheduling import SlotUnavailable
+    try:
+        interview = await confirm_interview_slot(token=token, selected_slot_index=slot, db=db)
+    except SlotUnavailable as exc:
+        why = "has already passed" if exc.reason == "past" else "has just been taken"
+        return _confirm_page("That time is no longer available",
+                             f"<p>Sorry, that time {why}. Please reply to our message "
+                             "and we will share new timings.</p>", status_code=409)
     if not interview:
         raise HTTPException(status_code=404, detail="Invalid or expired confirmation link")
     # Auto-add to Google Calendar (face-to-face only; never raises)
@@ -106,11 +155,13 @@ async def confirm_slot(token: str, slot: int = 0, db: AsyncSession = Depends(get
     candidate = await _get_candidate(interview.candidate_id, db)
     job = await _get_job(interview.job_id, db)
     await send_face_to_face_calendar_invite(interview, candidate, job, db=db)
-    return {
-        "message": "Interview confirmed!",
-        "scheduled_at": interview.scheduled_at,
-        "location": interview.location,
-    }
+    from app.utils.interview_format import utc_to_ist
+    when = utc_to_ist(interview.scheduled_at).strftime("%A, %d %B %Y, %I:%M %p") if interview.scheduled_at else ""
+    return _confirm_page(
+        "Interview confirmed",
+        f"<p><b>{html.escape(when)}</b></p><p>{html.escape(interview.location or '')}</p>"
+        "<p>Please arrive 10 minutes early. See you then!</p>",
+    )
 
 
 class CalendarSettingsRequest(BaseModel):

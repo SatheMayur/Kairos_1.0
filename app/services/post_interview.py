@@ -175,7 +175,11 @@ Options: Shortlist for next round / Hire / Reject (draft only — never auto-sen
             slots = json.loads(interview.proposed_slots or "[]")
         except Exception:
             slots = []
-        slot_lines = "\n".join(f"  • {s}" for s in slots) or "  (see previous email)"
+        # Never re-offer a time that has already passed: swap in fresh slots.
+        from app.services.scheduling import parse_slot, refresh_slots
+        if any((parse_slot(s) or now + timedelta(days=1)) <= now for s in slots):
+            slots = await refresh_slots(db, interview)
+        slot_lines ="\n".join(f"  • {s}" for s in slots) or "  (see previous email)"
         public_base = settings.public_app_base_url
         if public_base:
             confirm_line = f"Confirm your slot here:\n{public_base}/api/v1/interviews/confirm/{interview.confirmation_token}\n\n"

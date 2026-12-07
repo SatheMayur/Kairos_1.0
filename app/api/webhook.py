@@ -1066,6 +1066,29 @@ async def _handle_inbound(from_jid: str, body_text: str, session: str,
                     if slot_choice < len(slots_raw):
                         from datetime import datetime
                         raw_slot = slots_raw[slot_choice]
+                        # A slot that has passed, or that another candidate has
+                        # already confirmed, must not be booked: offer new times.
+                        from app.services.scheduling import (
+                            SlotUnavailable, ensure_slot_available, parse_slot, refresh_slots,
+                        )
+                        chosen_dt = parse_slot(raw_slot)
+                        if chosen_dt is not None:
+                            try:
+                                await ensure_slot_available(db, interview, chosen_dt)
+                            except SlotUnavailable:
+                                fresh = await refresh_slots(db, interview)
+                                options = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(fresh))
+                                await send_whatsapp(
+                                    reply_to,
+                                    "Sorry, that time is no longer available. "
+                                    "Please choose one of these new timings:\n\n"
+                                    f"{options}\n\nReply *1*, *2*, or *3* to book.",
+                                    db=db, conversation_id=conv.id,
+                                )
+                                await _trace(db, "SLOT_UNAVAILABLE",
+                                             f"candidate {candidate.id} picked an unavailable slot; new slots sent")
+                                await db.commit()
+                                return
                         try:
                             interview.scheduled_at = datetime.fromisoformat(raw_slot)
                         except ValueError:
