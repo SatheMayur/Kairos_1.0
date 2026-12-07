@@ -191,6 +191,19 @@ async function flushAcks() {
   }
 }
 
+// ── Durable inbound backlog ─────────────────────────────────────────────────
+// A candidate's message that could not be forwarded (server down, restarting,
+// or answering 503) used to be dropped after one attempt. It now waits on disk
+// and is retried every 15 s until the server takes it. The server de-duplicates
+// by message_id, so a repeat delivery is harmless. Logic + tests live in
+// inbound_queue.js / inbound_queue.test.js.
+const { createInboundQueue } = require('./inbound_queue');
+const inboundQueue = createInboundQueue({
+  file: path.join(__dirname, 'inbound-backlog.json'),
+  post: (payload) => axios.post(`${VERCEL}/api/v1/wa/inbound`, payload, { headers, timeout: 10000 }),
+});
+setInterval(() => { inboundQueue.flush().catch((e) => console.error('[INBOUND-Q]', e.message)); }, 15000);
+
 // ── Poll Vercel for outgoing messages ─────────────────────────────────────
 let polling = false;  // setInterval fires every 3 s regardless of how long the
                       // previous cycle took — overlapping cycles caused double polls
@@ -394,13 +407,15 @@ async function connectToWhatsApp() {
 
       console.log(`[RECV] ← ${from}: ${body.substring(0, 60)}`);
 
+      // Queued on disk and retried until the server accepts it (never dropped
+      // after a single failed attempt).
       try {
-        await axios.post(`${VERCEL}/api/v1/wa/inbound`, {
+        await inboundQueue.submit({
           from, body, session: 'default',
           push_name: msg.pushName || null,
           raw_jid: msg.key.remoteJid,   // original (lid) for diagnostics
           message_id: msg.key.id || null,   // idempotency key — dedup re-deliveries
-        }, { headers, timeout: 10000 });
+        });
       } catch (err) {
         console.error('[FORWARD ERR]', err.message);
       }
